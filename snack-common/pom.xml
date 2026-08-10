@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- =====================================================================
+     snack-common — library teknis bersama ber-versi sendiri (18 Jul 2026).
+     Repo/artefak MANDIRI, bukan modul reactor aneka-snack-system:
+     build `mvn install` di sini dulu, lalu project konsumen memakai
+     com.anekasnack:snack-common:${version} dari repo lokal (~/.m2).
+     Library murni (packaging jar, tanpa parent Boot) — versi dependency
+     Spring diambil dari import BOM spring-boot-dependencies.
+     ===================================================================== -->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>com.anekasnack</groupId>
+    <artifactId>snack-common</artifactId>
+    <!-- 1.2.0: GlobalExceptionHandler memetakan param wajib yang hilang & param salah
+         tipe ke 400 ber-`errors.fields` (dulu jatuh ke fallback 500). Perubahan
+         PERILAKU yang terlihat klien, jadi minor bump — konsumen upgrade eksplisit. -->
+    <version>1.2.0</version>
+    <packaging>jar</packaging>
+    <name>snack-common</name>
+    <description>Library teknis bersama, NOL pengetahuan domain: envelope
+        ApiResponse/PageResponse, exception + ErrorCode (interface — kode konkret
+        milik project pemakai), GlobalExceptionHandler, jembatan paging, guard
+        Redis. Reusable lintas project dan siap dibawa saat modul monolith
+        dipecah menjadi microservice.</description>
+
+    <properties>
+        <maven.compiler.release>21</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <spring-boot.version>4.1.0</spring-boot.version>
+        <!-- Library core pure Java (bukan starter) — selaras keputusan
+             aneka-snack-system. -->
+        <resilience4j.version>2.3.0</resilience4j.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <!-- Sumber versi seluruh dependency Spring di bawah. -->
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-dependencies</artifactId>
+                <version>${spring-boot.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <!-- Semua dependency Spring/resilience4j OPTIONAL: konsumen hanya membayar
+         fitur yang dipakainya, dan modul kontrak pure-Java (mis.
+         snack-platform-client) boleh bergantung ke library ini tanpa
+         menyeret Spring ke classpath-nya. -->
+    <dependencies>
+        <dependency>
+            <!-- GlobalExceptionHandler: @RestControllerAdvice + servlet API. -->
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <!-- GlobalExceptionHandler: AccessDeniedException (@PreAuthorize → 403). -->
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-core</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <!-- PageResponses (Page/Pageable) + PropertyReferenceException (sort 400). -->
+            <groupId>org.springframework.data</groupId>
+            <artifactId>spring-data-commons</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <!-- InvalidDataAccessApiUsageException (org.springframework.dao). -->
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-tx</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <!-- IdempotencyFilter: tulis envelope error JSON di dalam filter
+                 (Jackson 3 — lini tools.jackson dipakai Boot 4). -->
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <!-- RedisResilienceGuard: circuit breaker + retry. -->
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-circuitbreaker</artifactId>
+            <version>${resilience4j.version}</version>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-retry</artifactId>
+            <version>${resilience4j.version}</version>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <scope>provided</scope>
+        </dependency>
+
+        <dependency>
+            <!-- JUnit5 + Mockito + AssertJ + spring-test (MockMvc, MockHttp*).
+                 Dependency Spring main di atas ber-scope optional tetap ada di
+                 classpath test modul ini sendiri (optional hanya memutus
+                 transitivitas ke konsumen), jadi tak perlu diulang. -->
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- Test-only: GlobalExceptionHandlerTest memakai dummy controller
+                 ber-@Valid/@NotBlank untuk memicu MethodArgumentNotValid →
+                 butuh jakarta.validation-api + Hibernate Validator. Kode main
+                 tidak bergantung Bean Validation. -->
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

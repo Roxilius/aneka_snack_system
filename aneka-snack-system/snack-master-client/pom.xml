@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.anekasnack</groupId>
+        <artifactId>aneka-snack-system</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>snack-master-client</artifactId>
+    <name>snack-master-client</name>
+    <description>Kontrak publik domain master: interface + DTO (Java record).
+        Satu-satunya modul domain master yang boleh di-import modul lain (PDD 2.4.1).</description>
+
+    <!-- Sengaja tanpa dependency: kontrak harus pure Java agar tidak
+         menyeret framework ke classpath modul pemanggil. -->
+</project>

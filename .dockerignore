@@ -1,0 +1,27 @@
+# Dependencies & output (di-install/-build ulang di dalam image)
+**/node_modules
+**/.next
+**/dist
+**/build
+**/out
+**/.turbo
+**/.expo
+**/*.tsbuildinfo
+
+# Native mobile (tak relevan untuk image web)
+apps/mobile/android
+apps/mobile/ios
+
+# Backend Maven (tak relevan untuk image web)
+aneka-snack-system
+spike
+snack-common
+
+# VCS, env, logs, editor
+.git
+.github
+**/.env
+**/.env*.local
+**/*.log
+.vscode
+.idea

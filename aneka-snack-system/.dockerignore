@@ -1,0 +1,14 @@
+# Hasil build host tidak boleh ikut ke context: memperlambat build dan bisa
+# mencemari image dengan artifact yang dikompilasi JDK berbeda.
+target/
+*/target/
+**/target/
+
+.git/
+.gitignore
+.idea/
+.vscode/
+*.iml
+
+# Dokumentasi & catatan tidak dibutuhkan saat build
+*.md

@@ -1,0 +1,77 @@
+name: Backend CI
+
+# Build + test reactor Maven (15 modul) — melengkapi ci.yml yang hanya meng-cover
+# workspace pnpm. Satu perintah `mvn test` sudah menjalankan unit test, controller
+# slice, ArchUnit (penjaga batas modular monolith, PDD §2.4.2), dan seluruh *IT
+# Testcontainers — karena poms snack-platform/snack-master/snack-app menambahkan
+# `**/*IT.java` ke <includes> surefire.
+#
+# Workflow TERPISAH dari ci.yml supaya toolchain Java dan Node tidak saling
+# mengunci dan status check backend terbaca sendiri.
+
+on:
+  pull_request:
+  push:
+    branches: [main, dev, staging]
+
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MAVEN_ARGS: "-B -ntp"
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            backend:
+              - 'aneka-snack-system/**'
+              - 'snack-common/**'
+              - 'db-migration/**'
+              - '.github/workflows/backend-ci.yml'
+
+  build-test:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      # Checkout PENUH wajib: PostgresIT menyalin ../../db-migration/V001+V002 ke
+      # container lewat MountableFile.forHostPath — sparse-checkout akan memutusnya.
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+
+      # snack-common = artefak MANDIRI ber-versi sendiri (1.1.0), bukan modul reactor.
+      # Harus ada di ~/.m2 sebelum reactor di-resolve.
+      - name: Install snack-common ke repo lokal
+        run: mvn $MAVEN_ARGS install -DskipTests -f snack-common/pom.xml
+
+      # Docker tersedia di runner ubuntu-latest → Testcontainers (postgres:16) jalan.
+      - name: Build + test reactor
+        run: mvn $MAVEN_ARGS test -f aneka-snack-system/pom.xml
+
+      - name: Upload laporan surefire (saat gagal)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: |
+            aneka-snack-system/**/target/surefire-reports/**
+            snack-common/target/surefire-reports/**
+          retention-days: 7
+          if-no-files-found: ignore

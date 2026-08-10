@@ -1,0 +1,224 @@
+# Stack lokal Aneka Snack Minang: PostgreSQL + PgBouncer + Redis + backend (snack-app) + web.
+#
+#   docker compose up -d postgres redis   # infra saja (mis. saat app di-run dari IDE)
+#   docker compose up -d --build          # SELURUH stack: infra + backend + web
+#   docker compose up -d --build web      # hanya web (mode mock tak butuh backend)
+#   docker compose logs -f backend
+#
+# WEB — env dibaca dari apps/web/.env SAAT CONTAINER JALAN (tak di-bake ke image), jadi
+# image yang sama dipakai dev/SIT/prod cukup dengan mengganti isi .env.
+#
+# ⚠ SATU .env, DUA NILAI BENAR untuk API_BASE_URL — tergantung web dijalankan di mana:
+#
+#   pnpm web (host)   → API_BASE_URL=http://localhost:8080/api
+#   lewat compose     → API_BASE_URL=http://backend:8080/api    (nama service, satu network)
+#   mode mock         → kosongkan — benar di kedua konteks
+#
+# Di dalam container, `localhost` adalah container web ITU SENDIRI, bukan backend. Nilai
+# host yang lupa diganti akan tampak seperti backend mati. Sengaja TIDAK dipaksa lewat blok
+# `environment:` karena itu menang atas `env_file` dan akan diam-diam mengabaikan isi
+# apps/web/.env — termasuk membuat mode mock tak bisa dipakai lewat compose.
+#
+# Migrasi TIDAK ikut otomatis — backend memakai ddl-auto=validate, jadi
+# V001–V016 harus sudah di-apply lebih dulu (lihat db-migration/README.md),
+# kalau tidak backend gagal start dengan "table not found".
+#
+# PENTING — PORT POSTGRES 5433, BUKAN 5432:
+# mesin ini menjalankan service Windows PostgreSQL 16 lokal yang sudah
+# menguasai 5432. Container karenanya dipetakan ke 5433 agar keduanya bisa
+# hidup berdampingan.
+#
+# PGBOUNCER — koneksi APLIKASI lewat pooler @6433 (host) / pgbouncer:6432
+# (network compose); koneksi langsung postgres @5433 tetap ada untuk Flyway
+# CLI & psql (migrasi/DDL jangan lewat pooler). Run app dari IDE/maven:
+#
+#   DB_PORT=6433 mvn -pl snack-app spring-boot:run   # via PgBouncer (disarankan)
+#   DB_PORT=5433 mvn -pl snack-app spring-boot:run   # direct ke postgres
+#
+# Catatan jujur: dengan satu instance app, HikariCP sudah mem-pool koneksi —
+# PgBouncer di sini terutama pembatas jumlah koneksi ke Postgres dan kesiapan
+# multi-klien (beberapa instance app / dev tools sekaligus).
+# pool_mode=transaction butuh max_prepared_statements > 0 karena driver JDBC
+# memakai server-side prepared statement (tanpanya: error "prepared statement
+# does not exist").
+#
+# Bila DB_PORT tidak diisi, application.yml jatuh ke default 5432 dan aplikasi
+# akan menyambung ke PostgreSQL lokal Anda (skema kosong) — bukan ke container
+# ini. Gejalanya: error ddl-auto=validate "table not found" meski migrasi sudah
+# dijalankan di sini.
+#
+# Redis tetap 6379 (default application.yml, tanpa env var).
+#
+# Migrasi TIDAK dijalankan otomatis (keputusan: tanpa Flyway, skema di-apply
+# manual). Folder db-migration hanya di-mount read-only ke /migrations;
+# lihat perintah psql di README bagian bawah file ini.
+#
+#   docker compose up -d
+#   docker compose ps
+#   docker compose down       # container berhenti, data tetap (named volume)
+#   docker compose down -v    # TERMASUK hapus data — untuk reset skema dari nol
+
+services:
+  postgres:
+    # 16 menyamai PostgreSQL lokal; DB_SCHEMA.md menargetkan 14+.
+    image: postgres:16
+    container_name: aneka-snack-postgres
+    environment:
+      POSTGRES_DB: aneka_snack
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      # Timezone server UTC — DB_SCHEMA §1: server simpan UTC, klien konversi WIB
+      TZ: UTC
+    ports:
+      # host 5433 → container 5432 (5432 host dipakai PostgreSQL lokal)
+      - "5433:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      # Read-only: file migrasi tidak boleh berubah dari dalam container.
+      # Bukan /docker-entrypoint-initdb.d agar TIDAK auto-run saat start.
+      - ./db-migration:/migrations:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d aneka_snack"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  pgbouncer:
+    # Katalog bitnami/ dipindah ke Bitnami Secure Images (Sept 2025);
+    # bitnamilegacy/ = image yang sama, dibekukan publik. Env var identik.
+    image: bitnamilegacy/pgbouncer:latest
+    container_name: aneka-snack-pgbouncer
+    environment:
+      POSTGRESQL_HOST: postgres
+      POSTGRESQL_PORT: 5432
+      POSTGRESQL_USERNAME: postgres
+      POSTGRESQL_PASSWORD: postgres
+      POSTGRESQL_DATABASE: aneka_snack
+      PGBOUNCER_DATABASE: aneka_snack
+      PGBOUNCER_PORT: 6432
+      PGBOUNCER_POOL_MODE: transaction
+      # JDBC memakai server-side prepared statements; wajib > 0 di
+      # transaction pooling (pgbouncer >= 1.21).
+      PGBOUNCER_MAX_PREPARED_STATEMENTS: 200
+      PGBOUNCER_AUTH_TYPE: scram-sha-256
+    ports:
+      # host 6433 → container 6432 (aplikasi lewat sini; Flyway tetap 5433)
+      - "6433:6432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # Image tanpa psql/nc; cek TCP via bash bawaan.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6432"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7
+    container_name: aneka-snack-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./aneka-snack-system
+      dockerfile: Dockerfile
+    image: aneka-snack-backend:latest
+    container_name: aneka-snack-backend
+    environment:
+      # Aplikasi menyambung lewat PgBouncer (nama service + port INTERNAL
+      # container), bukan langsung ke postgres.
+      DB_HOST: pgbouncer
+      DB_PORT: 6432
+      DB_NAME: aneka_snack
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      SERVER_PORT: 8080
+      # Ganti di production; default application.yml hanya untuk dev.
+      JWT_SECRET: aneka-snack-dev-secret-change-in-production-0123456789
+      COOKIE_SECURE: "false"
+      TZ: UTC
+    ports:
+      - "8080:8080"
+    depends_on:
+      # Menunggu healthcheck, bukan sekadar "container start": ddl-auto=validate
+      # gagal bila Postgres belum siap menerima koneksi.
+      postgres:
+        condition: service_healthy
+      pgbouncer:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    # Context = ROOT monorepo (bukan apps/web): image butuh paket @anekasnack/*
+    # + pnpm-lock root. Dockerfile-nya tetap tinggal di apps/web/.
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    image: anekasnack-web:latest
+    container_name: aneka-snack-web
+    ports:
+      - "3000:3000"
+    # Lihat catatan API_BASE_URL di header file ini.
+    env_file:
+      - path: ./apps/web/.env
+        required: false
+    # SENGAJA tanpa depends_on: mode mock jalan penuh tanpa backend, dan depends_on
+    # akan memaksa `up -d web` ikut menarik seluruh infra. Bila backend belum siap,
+    # BFF sekadar mengembalikan data kosong sampai backend hidup.
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  redis-data:
+# ---------------------------------------------------------------------
+# Menjalankan migrasi — dua cara, pilih salah satu (JANGAN campur: psql tidak
+# mengisi flyway_schema_history, sehingga `flyway migrate` sesudahnya menolak
+# skema yang sudah terisi).
+#
+# A. Flyway CLI (lihat db-migration/configfile.conf):
+#
+#   cd db-migration
+#   flyway -configFiles=configfile.conf migrate
+#   flyway -configFiles=configfile.conf info
+#
+# B. psql manual — SELURUH berkas, urut nomor (tanpa tabel history).
+#    Susunannya init + seed per schema; lihat db-migration/README.md.
+#
+#   bash / Git Bash:
+#
+#   for f in db-migration/V*.sql; do
+#     docker compose exec -T postgres psql -U postgres -d aneka_snack #       -v ON_ERROR_STOP=1 -f "/migrations/$(basename $f)"
+#   done
+#
+#   PowerShell (Git Bash memelintir path /migrations jadi C:/Program Files/Git/...):
+#
+#   Get-ChildItem db-migration\*.sql | Sort-Object Name | ForEach-Object {
+#     docker exec aneka-snack-postgres psql -U postgres -d aneka_snack `
+#       -v ON_ERROR_STOP=1 -f "/migrations/$($_.Name)"
+#   }
+#
+# Verifikasi cepat:
+#   docker compose exec postgres psql -U postgres -d aneka_snack -c '\dt'
+#   docker compose exec postgres psql -U postgres -d aneka_snack \
+#     -c 'SELECT email FROM users;'
+#
+# Catatan: V005 mencoba mengaktifkan pg_cron bila tersedia. Image postgres:14
+# resmi tidak memuatnya, dan skrip sudah menangani ketiadaan itu tanpa error —
+# cleanup harian tinggal dipanggil manual lewat fn_cleanup_expired_tokens().
+# ---------------------------------------------------------------------

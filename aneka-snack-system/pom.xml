@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- =====================================================================
+     Parent POM — Aneka Snack Minang (modular monolith, PDD §2.4.1)
+     8 modul impl + 6 modul client + 1 modul app = 15 modul Maven.
+     Spring Boot 4.1 / Java 21 LTS (keputusan PDD §2.4.1).
+     ===================================================================== -->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.0</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.anekasnack</groupId>
+    <artifactId>aneka-snack-system</artifactId>
+    <version>0.0.1-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <name>aneka-snack-system</name>
+    <description>Sistem Inventory dan Penjualan UMKM Aneka Snack Minang — backend modular monolith</description>
+
+    <properties>
+        <java.version>21</java.version>
+        <archunit.version>1.4.2</archunit.version>
+        <!-- springdoc 3.x = lini untuk Spring Boot 4 / Spring Framework 7;
+             lini 2.x hanya untuk Boot 3 dan tidak kompatibel. -->
+        <springdoc.version>3.0.3</springdoc.version>
+        <!-- Dipakai sebagai library core (pure Java), BUKAN starter Spring —
+             menghindari isu kompatibilitas AOP starter dengan Boot 4.1. -->
+        <resilience4j.version>2.3.0</resilience4j.version>
+        <!-- Library eksternal ber-versi sendiri (repo terpisah di
+             ../snack-common) — `mvn install` di sana dulu bila belum ada
+             di repo lokal (~/.m2). -->
+        <snack-common.version>1.2.0</snack-common.version>
+    </properties>
+
+    <modules>
+        <module>snack-platform-client</module>
+        <module>snack-platform</module>
+        <module>snack-auth-client</module>
+        <module>snack-auth</module>
+        <module>snack-master-client</module>
+        <module>snack-master</module>
+        <module>snack-stock-client</module>
+        <module>snack-stock</module>
+        <module>snack-trip-client</module>
+        <module>snack-trip</module>
+        <module>snack-notification-client</module>
+        <module>snack-notification</module>
+        <module>snack-sales</module>
+        <module>snack-reporting</module>
+        <module>snack-app</module>
+    </modules>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>com.anekasnack</groupId>
+                <artifactId>snack-common</artifactId>
+                <version>${snack-common.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.tngtech.archunit</groupId>
+                <artifactId>archunit-junit5</artifactId>
+                <version>${archunit.version}</version>
+                <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.springdoc</groupId>
+                <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+                <version>${springdoc.version}</version>
+            </dependency>
+            <dependency>
+                <!-- Anotasi @ParameterObject utk modul domain (render Pageable
+                     sebagai query param page/size/sort di Swagger). -->
+                <groupId>org.springdoc</groupId>
+                <artifactId>springdoc-openapi-starter-common</artifactId>
+                <version>${springdoc.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.resilience4j</groupId>
+                <artifactId>resilience4j-circuitbreaker</artifactId>
+                <version>${resilience4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.resilience4j</groupId>
+                <artifactId>resilience4j-retry</artifactId>
+                <version>${resilience4j.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <build>
+        <plugins>
+            <plugin>
+                <!-- Meng-ekspos path jar dependency sebagai property
+                     ${org.mockito:mockito-core:jar} untuk argLine di bawah. -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>properties</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <!-- Mockito dipasang sebagai java agent eksplisit — JDK mendatang
+                     melarang self-attach inline-mock-maker (warning saat test).
+                     Modul -client tanpa test tidak fork JVM, argLine tak terpakai
+                     di sana. -Xshare:off meredam warning CDS akibat javaagent. -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <argLine>-javaagent:${org.mockito:mockito-core:jar} -Xshare:off</argLine>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- =====================================================================
+     snack-app — modul perakit (PDD §2.4.1).
+     Berisi @SpringBootApplication + application.yml + ArchitectureTest.
+     Perakitan modul terjadi lewat daftar <dependencies> di bawah;
+     component/entity/repository scan otomatis karena semua modul berada
+     di package turunan com.anekasnack.
+     ===================================================================== -->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.anekasnack</groupId>
+        <artifactId>aneka-snack-system</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>snack-app</artifactId>
+    <name>snack-app</name>
+    <description>Modul perakit: @SpringBootApplication, konfigurasi, dan uji arsitektur (ArchUnit)</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-platform</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-auth</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-master</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-stock</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-trip</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-notification</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-sales</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-reporting</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <!-- Driver database; skema di-manage manual dari ../db-migration
+             (keputusan 15 Jul 2026 — tanpa Flyway di backend). -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- Swagger UI + /v3/api-docs. Ditaruh di modul perakit: springdoc
+             memindai controller SELURUH modul lewat handler mapping, sehingga
+             tidak perlu menambah dependency ke tiap modul domain. -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit-junit5</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- SchemaValidationIT punya container sendiri (bukan extend
+                 PostgresIT bersama): snack-app sudah punya @SpringBootApplication
+                 sebagai anchor, dan menarik test-jar snack-platform justru
+                 membawa TestBootConfig-nya ikut ter-scan → repository ganda. -->
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-testcontainers</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <!-- Default surefire hanya *Test; SchemaValidationIT ikut
+                     `mvn test` agar validasi skema seluruh entity jalan tanpa
+                     fase verify terpisah (pola snack-platform/master). Butuh Docker. -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <includes>
+                        <include>**/*Test.java</include>
+                        <include>**/*IT.java</include>
+                    </includes>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

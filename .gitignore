@@ -1,0 +1,43 @@
+# dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# builds
+dist/
+build/
+.next/
+out/
+*.tsbuildinfo
+
+# turbo
+.turbo/
+
+# expo / react native
+.expo/
+.expo-shared/
+*.orig.*
+web-build/
+# hasil `expo prebuild` — ephemeral, tetap managed workflow (jangan di-commit)
+apps/mobile/android/
+apps/mobile/ios/
+# keystore signing Android — JANGAN PERNAH di-commit (simpan di GitHub Secrets)
+*.jks
+*.keystore
+
+# env
+.env
+.env*.local
+!.env.example
+
+# logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# misc
+.DS_Store
+*.pem
+coverage/
+.idea/

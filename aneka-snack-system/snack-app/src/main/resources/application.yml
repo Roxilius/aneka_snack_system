@@ -1,0 +1,71 @@
+# =====================================================================
+# Konfigurasi Aneka Snack Minang — snack-app
+#
+# CATATAN MIGRASI SKEMA (keputusan 15 Jul 2026, deviasi dari PDD §2.4.1):
+# Flyway TIDAK dijalankan dari backend. Skema database di-apply manual
+# dari luar aplikasi, file: aneka_snack_system/db-migration/V001..V005.
+# Konsekuensinya ddl-auto=validate: aplikasi menolak boot bila skema DB
+# tidak cocok dengan JPA entity — pengaman satu-satunya di sisi backend.
+# =====================================================================
+spring:
+  application:
+    name: aneka-snack-system
+
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:aneka_snack}
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+
+  jpa:
+    hibernate:
+      ddl-auto: validate   # skema dikelola manual via db-migration, JANGAN ubah ke update/create
+    open-in-view: false     # hindari lazy-load di luar transaksi (anti-pattern OSIV)
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC    # DB_SCHEMA §1: server simpan UTC, klien konversi WIB
+
+  data:
+    redis:
+      # Redis dipakai lewat StringRedisTemplate saja (sesi web, refresh token,
+      # cache izin) — tidak ada Redis repository. Tanpa ini, Spring Data
+      # memindai interface repository JPA dan memperingatkan "Could not safely
+      # identify store assignment for repository candidate ...".
+      repositories:
+        enabled: false
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      # Timeout pendek WAJIB untuk fallback-ke-DB: default command timeout
+      # Lettuce 60 dtk — saat Redis mati, tiap request akan menggantung
+      # 1 menit sebelum jatuh ke DB. 2 dtk = batas atas latensi degraded mode.
+      timeout: 2s
+      connect-timeout: 2s
+
+# ---------------------------------------------------------------------
+# Auth (FR-AUTH): refresh token disimpan HANYA di Redis (keputusan
+# 15 Jul 2026, deviasi dari DB_SCHEMA §3.1 — tabel refresh_tokens tidak
+# dipakai backend; TTL Redis menggantikan fn_cleanup_expired_tokens).
+# ---------------------------------------------------------------------
+app:
+  jwt:
+    # HS256 mewajibkan secret >= 32 byte; default HANYA untuk dev lokal
+    secret: ${JWT_SECRET:aneka-snack-dev-secret-change-in-production-0123456789}
+    access-ttl: ${JWT_ACCESS_TTL:1h}      # API_CONTRACT §2.5: access 1 jam
+    refresh-ttl: ${JWT_REFRESH_TTL:30d}   # API_CONTRACT §2.5: refresh 30 hari
+  auth:
+    cookie-secure: ${COOKIE_SECURE:false} # true di production (HTTPS)
+
+server:
+  port: ${SERVER_PORT:8080}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html          # redirect ke /swagger-ui/index.html
+    operations-sorter: method
+    tags-sorter: alpha
+  api-docs:
+    path: /v3/api-docs
+
+logging:
+  level:
+    com.anekasnack: DEBUG

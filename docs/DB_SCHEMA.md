@@ -1,0 +1,1696 @@
+# Database Schema
+## Sistem Inventory & Penjualan Aneka Snack Minang
+
+| Atribut | Nilai |
+|---|---|
+| **Versi** | 1.1 |
+| **Tanggal** | 16 Juli 2026 (amandemen: `refresh_tokens` tidak dipakai backend — lihat §3.1) |
+| **Target DBMS** | PostgreSQL 14+ |
+| **Migration Tool** | Migrasi manual `db-migration/V001..V016` — satu berkas init + satu seed per schema (keputusan 15 Jul 2026 tanpa Flyway; backend `ddl-auto=validate`). Susunan & urutan seed: `db-migration/README.md` |
+| **Penulis** | Fajri Khairan Masti |
+
+Dokumen ini berisi:
+1. Konvensi penamaan & tipe data
+2. ERD (Entity Relationship Diagram)
+3. DDL lengkap per tabel (45 tabel)
+4. Kamus data
+5. Katalog enum
+6. Strategi indexing
+7. Trigger & constraint khusus
+8. Strategi penomoran dokumen (`document_sequences`)
+9. Seed data
+10. Strategi migrasi
+11. Catatan untuk developer backend
+
+---
+
+## 1. Konvensi
+
+| Aspek | Konvensi |
+|---|---|
+| **Schema** | **Satu schema per modul Maven**: `auth`, `platform`, `master`, `stock`, `trip`, `sales`, `notification`, `reporting`. Tidak ada tabel di `public` |
+| Penamaan tabel | `snake_case`, plural, **selalu berkualifikasi schema** (mis. `auth.users`, `master.products`) |
+| Penamaan kolom | `snake_case` |
+| Primary key | `id UUID` (default `gen_random_uuid()` dari `pgcrypto`) |
+| Foreign key | nama_tabel_referensi tunggal + `_id` (mis. `outlet_id`, `created_by_user_id`) |
+| Timestamp wajib | `created_at TIMESTAMP NOT NULL DEFAULT NOW()`, `updated_at TIMESTAMP NOT NULL DEFAULT NOW()` |
+| Soft delete | `deleted_at TIMESTAMP NULL` (default NULL; row aktif = NULL) |
+| Currency | Integer Rupiah (no decimal), bigint untuk total agregat |
+| Enum | Disimpan sebagai `VARCHAR` dengan CHECK constraint (lebih portable daripada PostgreSQL ENUM type), UPPERCASE_SNAKE_CASE |
+| Boolean | `BOOLEAN NOT NULL DEFAULT FALSE` |
+| Audit user | Kolom `created_by_user_id` dan `updated_by_user_id` di tabel transaksional. **Tanpa FK** bila tabelnya di modul lain — lihat aturan FK di bawah |
+| Indeks | btree default; partial index untuk filtered query; composite untuk lookup multi-kolom |
+| Charset | UTF-8 (UTF8) |
+| Timezone | `TIMESTAMP` tanpa timezone (server simpan UTC, frontend convert ke WIB) |
+
+### Foreign key lintas modul: DILARANG (8 Agu 2026)
+
+FK hanya boleh menunjuk tabel **di schema yang sama**. Relasi ke tabel modul lain disimpan
+sebagai `UUID` polos tanpa constraint; integritasnya dijaga service lewat interface `-client`.
+
+Alasannya bukan kerapian. Nama schema saja tidak memutus kopling — PostgreSQL dengan senang
+hati membuat FK lintas schema. Yang mengunci modul jadi satu deployment adalah
+**constraint**-nya, jadi itulah yang dilepas: **61 FK lintas modul** dihapus saat pemisahan.
+Setelah itu sebuah modul bisa dipindah ke database atau service tersendiri tanpa membongkar
+tabel modul lain.
+
+Harga yang dibayar, sadar: PostgreSQL tidak lagi mencegah baris yatim lintas modul (mis.
+menghapus produk yang masih dirujuk `stock.stock_movements`). Pencegahannya pindah ke service
+— polanya `CategoryServiceImpl.delete`, yang menolak menghapus kategori yang masih dipakai
+produk lewat `existsByCategoryId`.
+
+Ditegakkan **`SchemaBoundaryIT`** (snack-app), yang membaca `pg_constraint` pada skema hasil
+migrasi asli. Aturan tanpa penegak akan bocor: satu `REFERENCES` yang lolos tidak terlihat di
+review DDL sepanjang 900 baris.
+
+Berlaku juga untuk **VIEW** — dan sejak 10 Agu 2026 sistem ini **tidak punya view agregat
+sama sekali**. `receivables` (V004) adalah yang terakhir; ia dibongkar menjadi satu query
+native di `ReceivableRepository.summarize` dan berkas migrasinya dihapus. Alasannya bukan
+soal benar/salah view, melainkan jumlah tempat: dengan keputusan 8 Agu melarang view lintas
+modul, ia tersisa sebagai satu-satunya pengecualian — dan pengecualian tunggal adalah tempat
+aturan bisa ditulis dua kali tanpa ada yang menyadarinya. Nama outlet tetap diisi service
+lewat `OutletClient`.
+
+Aktifkan extension PostgreSQL:
+```sql
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";  -- untuk gen_random_uuid()
+```
+
+---
+
+## 2. Entity Relationship Diagram (ERD)
+
+```mermaid
+erDiagram
+    users ||--o{ refresh_tokens : has
+    users }o--|| roles : has
+    roles ||--o{ role_permissions : grants
+    permissions ||--o{ role_permissions : in
+
+    categories ||--o{ products : groups
+    price_codes ||--o{ price_code_items : contains
+    products ||--o{ price_code_items : priced_in
+    price_codes ||--o{ outlets : prices
+
+    routes ||--o{ route_outlets : contains
+    outlets ||--o{ route_outlets : belongs
+    routes ||--o{ trips : scheduled_in
+    users ||--o{ trips : driven_by
+
+    trips ||--o{ trip_van_loadings : has
+    trip_van_loadings ||--o{ trip_van_loading_items : has
+    products ||--o{ trip_van_loading_items : moves
+
+    trips ||--o{ cargo_shipments : sends
+    cargo_shipments ||--o{ cargo_shipment_items : has
+    cargo_shipments ||--o{ cargo_pickups : picked_in
+    cargo_shipments ||--o{ cargo_titip_balances : titipped
+
+    trips ||--o{ activities : visits
+    outlets ||--o{ activities : visited
+    activities ||--o{ activity_photos : has
+    activities ||--o{ activity_stock_returns : has
+    activities ||--o{ quotations : creates
+
+    quotations ||--o{ quotation_items : has
+    quotations ||--|| invoices : becomes
+    invoices ||--o{ invoice_items : has
+
+    receipts ||--o{ receipt_invoice_allocations : allocates
+    invoices ||--o{ receipt_invoice_allocations : paid_by
+    receipts ||--o{ receipt_evidences : has
+
+    invoices ||--o{ refunds : refunded_in
+    refunds ||--o{ refund_items : has
+    refunds ||--|| refund_approvals : approved_in
+    outlets ||--o{ customer_credit_balances : credited
+
+    activities ||--o{ foc_transactions : gives
+    outlets ||--o{ foc_transactions : received_by
+    foc_transactions ||--o{ foc_items : has
+    foc_transactions ||--o{ foc_photos : has
+
+    trips ||--o{ trip_expenses : incurs
+    trips ||--o{ trip_closures : closed_by
+
+    stock_locations ||--o{ stock_movements : in
+    stock_locations ||--o{ stock_balances : holds
+    products ||--o{ stock_movements : moves
+    products ||--o{ stock_balances : stored
+
+    stock_opnames ||--o{ stock_opname_items : has
+    production_batches ||--o{ stock_movements : generates
+
+    users ||--o{ audit_logs : performs
+    users ||--o{ notifications : receives
+    users ||--o{ bulk_imports : uploads
+    users ||--o{ system_settings : updates
+```
+
+> **Catatan**: ERD di atas adalah versi tingkat tinggi; relasi minor (mis. audit FK ke `users`) di-elide. Detail FK lengkap ada di DDL §3.
+
+---
+
+## 3. DDL Tabel
+
+Urutan create disusun supaya FK tidak mengalami referensi forward.
+
+### 3.1 Auth & RBAC
+
+```sql
+CREATE TABLE roles (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name            VARCHAR(50) NOT NULL UNIQUE,        -- OWNER, WAREHOUSE_STAFF, SALES_STAFF
+    description     VARCHAR(200),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE permissions (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    resource        VARCHAR(50) NOT NULL,               -- outlet, refund, trip, dst.
+    action          VARCHAR(50) NOT NULL,               -- create, update, approve, dst.
+    description     VARCHAR(200),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    UNIQUE (resource, action)
+);
+
+CREATE TABLE role_permissions (
+    role_id         UUID NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+    permission_id   UUID NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (role_id, permission_id)
+);
+
+CREATE TABLE users (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email           VARCHAR(120) NOT NULL UNIQUE,
+    password_hash   VARCHAR(255) NOT NULL,              -- bcrypt
+    full_name       VARCHAR(120) NOT NULL,
+    phone           VARCHAR(20),
+    role_id         UUID NOT NULL REFERENCES roles(id),
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    last_login_at   TIMESTAMP,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    deleted_at      TIMESTAMP
+);
+
+CREATE INDEX idx_users_role_id ON users(role_id);
+CREATE INDEX idx_users_active ON users(is_active) WHERE deleted_at IS NULL;
+```
+
+> **Amandemen 16 Juli 2026 — tabel `refresh_tokens` tidak dipakai backend.**
+> Refresh token disimpan HANYA di **Redis** (keputusan implementasi FR-AUTH,
+> lihat [API_CONTRACT.md §2.5](API_CONTRACT.md)):
+> - `auth:refresh:{sha256}` → JSON `{userId, userAgent, ipAddress, createdAt}`, TTL 30 hari
+> - `auth:user-refresh:{userId}` → SET hash token aktif (logout revoke-all)
+> - `web:session:{sid}` → sesi web opaque (JWT server-side), TTL 30 hari
+>
+> Kadaluwarsa ditangani TTL Redis — cleanup job §6.3/§7.3 untuk refresh_tokens
+> serta `fn_cleanup_expired_tokens` (V005) menjadi no-op untuk tabel ini.
+> DDL di bawah tetap dipertahankan di V001 (tabel ada di DB, entity JPA
+> `RefreshToken` tetap lolos `ddl-auto=validate`) sebagai cadangan bila
+> suatu saat dibutuhkan persistensi/audit token di PostgreSQL.
+
+```sql
+CREATE TABLE refresh_tokens (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash      VARCHAR(255) NOT NULL UNIQUE,       -- SHA-256 hash, jangan simpan plain
+    expires_at      TIMESTAMP NOT NULL,
+    revoked_at      TIMESTAMP,
+    user_agent      VARCHAR(255),
+    ip_address      VARCHAR(45),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_refresh_tokens_user_id ON refresh_tokens(user_id);
+CREATE INDEX idx_refresh_tokens_expires_at ON refresh_tokens(expires_at) WHERE revoked_at IS NULL;
+
+CREATE TABLE idempotency_keys (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    key             VARCHAR(36) NOT NULL UNIQUE,        -- UUID v4 string
+    user_id         UUID REFERENCES users(id),
+    method          VARCHAR(10) NOT NULL,                -- POST/PUT/PATCH/DELETE
+    path            VARCHAR(200) NOT NULL,
+    request_hash    VARCHAR(64),                         -- SHA-256 dari request body
+    response_status INTEGER NOT NULL,
+    response_body   TEXT NOT NULL,                       -- JSON cached
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    expires_at      TIMESTAMP NOT NULL                   -- TTL 24h (created_at + interval '24 hours')
+);
+
+CREATE INDEX idx_idempotency_keys_expires_at ON idempotency_keys(expires_at);
+```
+
+### 3.2 Document Sequences (Penomoran Dokumen)
+
+```sql
+CREATE TABLE document_sequences (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    prefix          VARCHAR(4) NOT NULL,                 -- SI, IN, OR, RF, EX, OP, TR, CG, PB
+    year            INTEGER NOT NULL,                    -- yyyy (mis. 2026)
+    last_seq        INTEGER NOT NULL DEFAULT 0,
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    UNIQUE (prefix, year)
+);
+
+CREATE INDEX idx_document_sequences_prefix_year ON document_sequences(prefix, year);
+```
+
+### 3.3 Master Data
+
+```sql
+CREATE TABLE categories (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name            VARCHAR(100) NOT NULL,
+    description     TEXT,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    deleted_at      TIMESTAMP,
+    UNIQUE (name) WHERE deleted_at IS NULL
+);
+
+CREATE TABLE products (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    sku             VARCHAR(50) NOT NULL UNIQUE,                 -- global, termasuk baris soft-deleted: SKU terhapus tak bisa dipakai ulang
+    name            VARCHAR(200) NOT NULL,
+    category_id     UUID NOT NULL REFERENCES categories(id),
+    base_price      BIGINT NOT NULL CHECK (base_price >= 0),    -- default jika outlet belum di-set
+    unit            VARCHAR(20) NOT NULL DEFAULT 'pcs',          -- pcs, kg, dus
+    description     TEXT,
+    low_stock_threshold INTEGER NOT NULL DEFAULT 0,
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    deleted_at      TIMESTAMP
+);
+
+CREATE INDEX idx_products_category_id ON products(category_id);
+CREATE INDEX idx_products_active ON products(is_active) WHERE deleted_at IS NULL;
+-- Trigram (extension pg_trgm): search LIKE '%kata%' tak terlayani btree.
+CREATE INDEX idx_products_name_trgm ON products USING gin (lower(name) gin_trgm_ops);
+CREATE INDEX idx_products_sku_trgm ON products USING gin (lower(sku) gin_trgm_ops);
+
+-- Master provinsi (V001). Dulu `outlets.province` teks bebas, padahal filter daftar
+-- outlet membandingkannya PERSIS: satu huruf beda pada input sales menghasilkan daftar
+-- kosong yang terbaca sebagai "tidak ada outlet". Data referensi murni — tanpa
+-- deleted_at, tanpa CRUD; yang berhenti dipakai cukup di-set is_active = FALSE agar
+-- outlet lama tetap punya provinsi yang bisa dibaca.
+CREATE TABLE provinces (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code            VARCHAR(2) NOT NULL UNIQUE,          -- kode wilayah BPS, mis. '11' = Aceh
+    name            VARCHAR(100) NOT NULL UNIQUE,
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_provinces_name_trgm ON provinces USING gin (lower(name) gin_trgm_ops);
+
+-- Daftar harga BERNAMA (API_CONTRACT §4.6). Harga ditetapkan per GOLONGAN
+-- pelanggan (grosir/eceran), bukan per toko — model lama (harga per pasangan
+-- outlet×produk di `outlet_product_prices`) memaksa owner menyalin angka yang
+-- sama ke puluhan outlet, dan menaikkan harga grosir berarti menyunting setiap
+-- outlet satu per satu.
+CREATE TABLE price_codes (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code        VARCHAR(10) NOT NULL,               -- mis. 'A', 'GROSIR'
+    name        VARCHAR(100) NOT NULL,
+    description TEXT,
+    is_active   BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at  TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMP NOT NULL DEFAULT NOW(),
+    deleted_at  TIMESTAMP
+);
+
+-- Unik antar baris AKTIF saja (pola `categories`): PostgreSQL tak punya partial
+-- UNIQUE sebagai table constraint. Kode milik price code terhapus boleh dipakai lagi.
+CREATE UNIQUE INDEX uq_price_codes_code_active ON price_codes(lower(code)) WHERE deleted_at IS NULL;
+CREATE INDEX idx_price_codes_name_trgm ON price_codes USING gin (lower(name) gin_trgm_ops);
+
+-- SEBAGIAN produk saja. Produk tanpa baris di sini memakai `products.base_price` —
+-- tanpa aturan itu, setiap produk baru menciptakan pekerjaan di semua price code
+-- sekaligus dan yang terlewat jadi lubang senyap. TIDAK punya dimensi waktu:
+-- penjadwalan/riwayat harga di luar cakupan (invoice menyimpan harganya sendiri).
+CREATE TABLE price_code_items (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    price_code_id UUID NOT NULL REFERENCES price_codes(id) ON DELETE CASCADE,
+    product_id    UUID NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    price         BIGINT NOT NULL CHECK (price >= 0),
+    created_at    TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMP NOT NULL DEFAULT NOW(),
+    UNIQUE (price_code_id, product_id)
+);
+
+CREATE INDEX idx_price_code_items_product ON price_code_items(product_id);
+
+CREATE TABLE outlets (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code            VARCHAR(20) UNIQUE,                  -- nullable, owner bisa assign code custom
+    name            VARCHAR(200) NOT NULL,
+    address         TEXT NOT NULL,
+    city            VARCHAR(100) NOT NULL,
+    province_id     UUID NOT NULL REFERENCES provinces(id),
+    price_code_id   UUID REFERENCES price_codes(id),     -- nullable: kosong = pakai base_price
+    contact_person  VARCHAR(100),
+    contact_phone   VARCHAR(20),
+    latitude        DECIMAL(10, 7),
+    longitude       DECIMAL(10, 7),
+    status          VARCHAR(30) NOT NULL DEFAULT 'PENDING_APPROVAL'
+                    CHECK (status IN ('PENDING_APPROVAL', 'ACTIVE', 'INACTIVE')),
+    created_by_user_id UUID NOT NULL REFERENCES users(id),
+    approved_by_user_id UUID REFERENCES users(id),
+    approved_at     TIMESTAMP,
+    approval_notes  TEXT,                                -- catatan opsional saat approve (API_CONTRACT §4.5)
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    deleted_at      TIMESTAMP
+);
+
+CREATE INDEX idx_outlets_status ON outlets(status) WHERE deleted_at IS NULL;
+CREATE INDEX idx_outlets_city_province ON outlets(province_id, city);
+CREATE INDEX idx_outlets_name_trgm ON outlets USING gin (lower(name) gin_trgm_ops);
+CREATE INDEX idx_outlets_price_code ON outlets(price_code_id);
+
+CREATE TABLE routes (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name            VARCHAR(100) NOT NULL,                       -- "Rute Aceh", "Rute Sumbar"
+    description     TEXT,
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    deleted_at      TIMESTAMP
+);
+
+-- Nama rute unik antar baris AKTIF, case-insensitive — sejajar uq_categories_name_active
+-- dan uq_price_codes_code_active. Tanpa ini dua "Rute Aceh" bisa hidup berdampingan dan
+-- owner tak punya cara membedakannya di dropdown mana pun. Partial (WHERE deleted_at IS
+-- NULL) supaya nama rute yang sudah dihapus bisa dipakai lagi.
+CREATE UNIQUE INDEX uq_routes_name_active ON routes(lower(name))
+    WHERE deleted_at IS NULL;
+
+CREATE TABLE route_outlets (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    route_id        UUID NOT NULL REFERENCES routes(id) ON DELETE CASCADE,
+    outlet_id       UUID NOT NULL REFERENCES outlets(id) ON DELETE CASCADE,
+    sequence_order  INTEGER NOT NULL DEFAULT 0,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    UNIQUE (route_id, outlet_id)
+);
+
+CREATE INDEX idx_route_outlets_route ON route_outlets(route_id, sequence_order);
+```
+
+### 3.4 Stock & Production
+
+```sql
+CREATE TABLE stock_locations (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    type            VARCHAR(30) NOT NULL
+                    CHECK (type IN ('WAREHOUSE', 'VAN', 'CARGO_IN_TRANSIT', 'CARGO_TITIP')),
+    name            VARCHAR(100) NOT NULL,                       -- "Gudang Utama", "Van Sales A"
+    owner_user_id   UUID REFERENCES users(id),                   -- diisi bila VAN (sales pemilik)
+    metadata        JSONB,                                        -- mis. lokasi cargo titip (loket city, no resi)
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_stock_locations_type ON stock_locations(type) WHERE is_active = TRUE;
+
+CREATE TABLE production_batches (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- PB-MMyy-NNNNNN
+    product_id      UUID NOT NULL REFERENCES products(id),
+    qty             INTEGER NOT NULL CHECK (qty > 0),
+    batch_code      VARCHAR(50) NOT NULL,
+    production_date DATE NOT NULL,
+    expiry_date     DATE,                                         -- nullable, kalau ada estimasi
+    notes           TEXT,
+    warehouse_location_id UUID NOT NULL REFERENCES stock_locations(id),
+    created_by_user_id UUID NOT NULL REFERENCES users(id),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_production_batches_product ON production_batches(product_id, production_date);
+
+CREATE TABLE stock_movements (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    product_id      UUID NOT NULL REFERENCES products(id),
+    from_location_id UUID REFERENCES stock_locations(id),         -- nullable untuk IN dari production
+    to_location_id  UUID REFERENCES stock_locations(id),          -- nullable untuk OUT (final loss)
+    qty             INTEGER NOT NULL CHECK (qty > 0),
+    condition       VARCHAR(20) NOT NULL
+                    CHECK (condition IN ('GOOD', 'OBBF', 'SPOILED')),
+    movement_type   VARCHAR(20) NOT NULL
+                    CHECK (movement_type IN ('IN', 'OUT', 'ADJUSTMENT', 'TRANSFER')),
+    ref_type        VARCHAR(30) NOT NULL
+                    CHECK (ref_type IN ('PRODUCTION', 'VAN_LOADING', 'CARGO_SHIPMENT',
+                                        'CARGO_PICKUP', 'CARGO_TITIP', 'QUOTATION',
+                                        'RETURN', 'OPNAME_ADJUSTMENT', 'FOC', 'MANUAL')),
+    ref_id          UUID,                                         -- FK virtual ke entity ref
+    notes           TEXT,
+    created_by_user_id UUID NOT NULL REFERENCES users(id),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_stock_movements_product_loc_date ON stock_movements(product_id, to_location_id, created_at);
+CREATE INDEX idx_stock_movements_ref ON stock_movements(ref_type, ref_id);
+
+CREATE TABLE stock_balances (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    product_id      UUID NOT NULL REFERENCES products(id),
+    location_id     UUID NOT NULL REFERENCES stock_locations(id),
+    condition       VARCHAR(20) NOT NULL
+                    CHECK (condition IN ('GOOD', 'OBBF', 'SPOILED')),
+    qty             INTEGER NOT NULL CHECK (qty >= 0),
+    last_movement_at TIMESTAMP,
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    UNIQUE (product_id, location_id, condition)
+);
+
+CREATE INDEX idx_stock_balances_location ON stock_balances(location_id);
+CREATE INDEX idx_stock_balances_low ON stock_balances(product_id, qty) WHERE condition = 'GOOD';
+
+CREATE TABLE stock_opnames (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- OP-MMyy-NNNNNN
+    location_id     UUID NOT NULL REFERENCES stock_locations(id),
+    opname_date     DATE NOT NULL DEFAULT CURRENT_DATE,
+    trip_id         UUID,                                         -- nullable, diisi jika opname akhir trip van
+    notes           TEXT,
+    status          VARCHAR(20) NOT NULL DEFAULT 'DRAFT'
+                    CHECK (status IN ('DRAFT', 'COMPLETED')),
+    created_by_user_id UUID NOT NULL REFERENCES users(id),
+    completed_at    TIMESTAMP,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_stock_opnames_location_date ON stock_opnames(location_id, opname_date);
+
+CREATE TABLE stock_opname_items (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    opname_id       UUID NOT NULL REFERENCES stock_opnames(id) ON DELETE CASCADE,
+    product_id      UUID NOT NULL REFERENCES products(id),
+    condition       VARCHAR(20) NOT NULL
+                    CHECK (condition IN ('GOOD', 'OBBF', 'SPOILED')),
+    system_qty      INTEGER NOT NULL,                             -- qty di sistem saat opname
+    actual_qty      INTEGER NOT NULL,                             -- qty fisik
+    discrepancy     INTEGER GENERATED ALWAYS AS (actual_qty - system_qty) STORED,
+    notes           TEXT,
+    UNIQUE (opname_id, product_id, condition)
+);
+```
+
+### 3.5 Trip & Cargo
+
+```sql
+CREATE TABLE trips (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    route_id        UUID NOT NULL REFERENCES routes(id),
+    sales_user_id   UUID NOT NULL REFERENCES users(id),
+    van_location_id UUID NOT NULL REFERENCES stock_locations(id),  -- VAN type
+    planned_start_date DATE NOT NULL,
+    planned_end_date DATE,
+    actual_start_at TIMESTAMP,
+    actual_end_at   TIMESTAMP,
+    status          VARCHAR(20) NOT NULL DEFAULT 'PLANNED'
+                    CHECK (status IN ('PLANNED', 'IN_PROGRESS', 'CLOSED')),
+    notes           TEXT,
+    created_by_user_id UUID NOT NULL REFERENCES users(id),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_trips_sales_status ON trips(sales_user_id, status);
+CREATE INDEX idx_trips_route ON trips(route_id);
+
+CREATE TABLE trip_van_loadings (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    trip_id         UUID NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+    loaded_at       TIMESTAMP NOT NULL DEFAULT NOW(),
+    notes           TEXT,
+    created_by_user_id UUID NOT NULL REFERENCES users(id),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_trip_van_loadings_trip ON trip_van_loadings(trip_id);
+
+CREATE TABLE trip_van_loading_items (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    loading_id      UUID NOT NULL REFERENCES trip_van_loadings(id) ON DELETE CASCADE,
+    product_id      UUID NOT NULL REFERENCES products(id),
+    qty             INTEGER NOT NULL CHECK (qty > 0),
+    condition       VARCHAR(20) NOT NULL DEFAULT 'GOOD'
+                    CHECK (condition IN ('GOOD', 'OBBF', 'SPOILED')),
+    UNIQUE (loading_id, product_id, condition)
+);
+
+CREATE TABLE trip_expenses (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- EX-MMyy-NNNNNN
+    trip_id         UUID NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+    category        VARCHAR(20) NOT NULL
+                    CHECK (category IN ('FUEL', 'FOOD', 'TOLL', 'PARKING',
+                                        'LODGING', 'CIGARETTE', 'OTHER')),
+    amount          BIGINT NOT NULL CHECK (amount > 0),
+    notes           TEXT,
+    photo_url       VARCHAR(500),                                 -- bukti foto struk (opsional)
+    spent_at        TIMESTAMP NOT NULL DEFAULT NOW(),
+    created_by_user_id UUID NOT NULL REFERENCES users(id),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_trip_expenses_trip ON trip_expenses(trip_id, spent_at);
+
+CREATE TABLE trip_closures (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- TR-MMyy-NNNNNN
+    trip_id         UUID NOT NULL UNIQUE REFERENCES trips(id),
+    total_sales     BIGINT NOT NULL DEFAULT 0,
+    total_cash_collected BIGINT NOT NULL DEFAULT 0,
+    total_transfer_collected BIGINT NOT NULL DEFAULT 0,
+    total_outstanding_receivable BIGINT NOT NULL DEFAULT 0,
+    total_expense   BIGINT NOT NULL DEFAULT 0,
+    cash_deposited  BIGINT NOT NULL DEFAULT 0,                   -- yang sales setor ke owner
+    notes           TEXT,
+    closed_by_user_id UUID NOT NULL REFERENCES users(id),
+    closed_at       TIMESTAMP NOT NULL DEFAULT NOW(),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE cargo_shipments (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- CG-MMyy-NNNNNN
+    trip_id         UUID NOT NULL REFERENCES trips(id),
+    expedition       VARCHAR(100) NOT NULL,                       -- "Indah Cargo", "JNT", "JNE"
+    tracking_no     VARCHAR(100),
+    destination_city VARCHAR(100) NOT NULL,
+    destination_loket VARCHAR(200),
+    shipped_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    estimated_arrival_at TIMESTAMP,
+    status          VARCHAR(20) NOT NULL DEFAULT 'IN_TRANSIT'
+                    CHECK (status IN ('IN_TRANSIT', 'ARRIVED', 'PICKED_UP', 'CANCELED')),
+    notes           TEXT,
+    created_by_user_id UUID NOT NULL REFERENCES users(id),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_cargo_shipments_trip_status ON cargo_shipments(trip_id, status);
+
+CREATE TABLE cargo_shipment_items (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    shipment_id     UUID NOT NULL REFERENCES cargo_shipments(id) ON DELETE CASCADE,
+    product_id      UUID NOT NULL REFERENCES products(id),
+    qty             INTEGER NOT NULL CHECK (qty > 0),
+    condition       VARCHAR(20) NOT NULL DEFAULT 'GOOD'
+                    CHECK (condition IN ('GOOD', 'OBBF', 'SPOILED'))
+);
+
+CREATE TABLE cargo_pickups (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    shipment_id     UUID NOT NULL REFERENCES cargo_shipments(id),
+    picked_at       TIMESTAMP NOT NULL DEFAULT NOW(),
+    notes           TEXT,
+    created_by_user_id UUID NOT NULL REFERENCES users(id)
+);
+
+CREATE TABLE cargo_titip_balances (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    shipment_id     UUID NOT NULL REFERENCES cargo_shipments(id),
+    product_id      UUID NOT NULL REFERENCES products(id),
+    qty             INTEGER NOT NULL CHECK (qty > 0),
+    titip_location_id UUID NOT NULL REFERENCES stock_locations(id),  -- type CARGO_TITIP
+    titiped_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    picked_at       TIMESTAMP,                                       -- nullable jika belum diambil
+    notes           TEXT
+);
+```
+
+### 3.6 Activity
+
+```sql
+CREATE TABLE activities (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    trip_id         UUID NOT NULL REFERENCES trips(id),
+    outlet_id       UUID NOT NULL REFERENCES outlets(id),
+    check_in_at     TIMESTAMP NOT NULL DEFAULT NOW(),
+    check_in_lat    DECIMAL(10, 7),
+    check_in_lng    DECIMAL(10, 7),
+    completed_at    TIMESTAMP,
+    canceled_at     TIMESTAMP,
+    cancel_reason   TEXT,
+    status          VARCHAR(20) NOT NULL DEFAULT 'STARTED'
+                    CHECK (status IN ('STARTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELED')),
+    notes           TEXT,
+    sales_user_id   UUID NOT NULL REFERENCES users(id),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_activities_trip_status ON activities(trip_id, status);
+CREATE INDEX idx_activities_outlet ON activities(outlet_id, check_in_at);
+
+CREATE TABLE activity_photos (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    activity_id     UUID NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+    photo_url       VARCHAR(500) NOT NULL,
+    caption         VARCHAR(200),
+    captured_at     TIMESTAMP NOT NULL DEFAULT NOW(),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_activity_photos_activity ON activity_photos(activity_id);
+
+CREATE TABLE activity_stock_returns (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    activity_id     UUID NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+    quotation_id    UUID,                                         -- referensi ke quotation yang di-balance
+    product_id      UUID NOT NULL REFERENCES products(id),
+    qty_good        INTEGER NOT NULL DEFAULT 0 CHECK (qty_good >= 0),
+    qty_obbf        INTEGER NOT NULL DEFAULT 0 CHECK (qty_obbf >= 0),
+    qty_spoiled     INTEGER NOT NULL DEFAULT 0 CHECK (qty_spoiled >= 0),
+    notes           TEXT,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    CHECK (qty_good + qty_obbf + qty_spoiled > 0)
+);
+
+CREATE INDEX idx_activity_stock_returns_activity ON activity_stock_returns(activity_id);
+CREATE INDEX idx_activity_stock_returns_quotation ON activity_stock_returns(quotation_id);
+```
+
+### 3.7 Sales: Quotation, Invoice, Receipt
+
+```sql
+CREATE TABLE quotations (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- SI-MMyy-NNNNNN
+    activity_id     UUID REFERENCES activities(id),               -- nullable jika walk-in
+    outlet_id       UUID REFERENCES outlets(id),                  -- nullable jika walk-in (anonim)
+    trip_id         UUID NOT NULL REFERENCES trips(id),
+    customer_name   VARCHAR(120),                                 -- untuk walk-in (opsional)
+    customer_phone  VARCHAR(20),                                  -- untuk walk-in (opsional)
+    is_walk_in      BOOLEAN NOT NULL DEFAULT FALSE,
+    status          VARCHAR(20) NOT NULL DEFAULT 'PENDING'
+                    CHECK (status IN ('PENDING', 'SUCCESS')),
+    is_returned     BOOLEAN NOT NULL DEFAULT FALSE,
+    subtotal        BIGINT NOT NULL DEFAULT 0,
+    notes           TEXT,
+    created_by_user_id UUID NOT NULL REFERENCES users(id),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    CONSTRAINT quotations_walk_in_or_outlet
+        CHECK ((is_walk_in = TRUE AND outlet_id IS NULL) OR (is_walk_in = FALSE AND outlet_id IS NOT NULL))
+);
+
+CREATE INDEX idx_quotations_outlet_status ON quotations(outlet_id, status);
+CREATE INDEX idx_quotations_trip ON quotations(trip_id);
+CREATE INDEX idx_quotations_activity ON quotations(activity_id);
+
+CREATE TABLE quotation_items (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    quotation_id    UUID NOT NULL REFERENCES quotations(id) ON DELETE CASCADE,
+    product_id      UUID NOT NULL REFERENCES products(id),
+    qty             INTEGER NOT NULL CHECK (qty > 0),
+    unit_price      BIGINT NOT NULL CHECK (unit_price >= 0),     -- snapshot
+    subtotal        BIGINT GENERATED ALWAYS AS (qty * unit_price) STORED,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_quotation_items_quotation ON quotation_items(quotation_id);
+
+CREATE TABLE invoices (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- IN-MMyy-NNNNNN
+    quotation_id    UUID NOT NULL UNIQUE REFERENCES quotations(id),
+    outlet_id       UUID REFERENCES outlets(id),                  -- nullable jika walk-in
+    trip_id         UUID NOT NULL REFERENCES trips(id),
+    total_amount    BIGINT NOT NULL CHECK (total_amount >= 0),
+    paid_amount     BIGINT NOT NULL DEFAULT 0 CHECK (paid_amount >= 0),
+    status          VARCHAR(20) NOT NULL DEFAULT 'UNPAID'
+                    CHECK (status IN ('UNPAID', 'PARTIAL', 'PAID', 'VOID')),
+    issued_at       TIMESTAMP NOT NULL DEFAULT NOW(),
+    due_date        DATE,                                         -- jatuh tempo (NULL = cash/walk-in)
+    notes           TEXT,
+    created_by_user_id UUID NOT NULL REFERENCES users(id),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    CHECK (paid_amount <= total_amount)
+);
+
+CREATE INDEX idx_invoices_outlet_status ON invoices(outlet_id, status);
+CREATE INDEX idx_invoices_trip ON invoices(trip_id);
+CREATE INDEX idx_invoices_due_date ON invoices(due_date) WHERE status IN ('UNPAID', 'PARTIAL');
+
+CREATE TABLE invoice_items (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    invoice_id      UUID NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+    product_id      UUID NOT NULL REFERENCES products(id),
+    qty             INTEGER NOT NULL CHECK (qty > 0),
+    unit_price      BIGINT NOT NULL CHECK (unit_price >= 0),     -- snapshot
+    subtotal        BIGINT GENERATED ALWAYS AS (qty * unit_price) STORED,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_invoice_items_invoice ON invoice_items(invoice_id);
+
+CREATE TABLE receipts (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- OR-MMyy-NNNNNN
+    outlet_id       UUID REFERENCES outlets(id),                  -- nullable jika walk-in
+    trip_id         UUID NOT NULL REFERENCES trips(id),
+    is_walk_in      BOOLEAN NOT NULL DEFAULT FALSE,
+    total_amount    BIGINT NOT NULL CHECK (total_amount > 0),
+    cash_amount     BIGINT NOT NULL DEFAULT 0 CHECK (cash_amount >= 0),
+    transfer_amount BIGINT NOT NULL DEFAULT 0 CHECK (transfer_amount >= 0),
+    transfer_ref    VARCHAR(100),                                 -- nomor ref transfer/QRIS
+    notes           TEXT,
+    received_by_user_id UUID NOT NULL REFERENCES users(id),
+    received_at     TIMESTAMP NOT NULL DEFAULT NOW(),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    CHECK (cash_amount + transfer_amount = total_amount),
+    CHECK (transfer_amount = 0 OR transfer_ref IS NOT NULL)
+);
+
+CREATE INDEX idx_receipts_outlet ON receipts(outlet_id, received_at);
+CREATE INDEX idx_receipts_trip ON receipts(trip_id);
+
+CREATE TABLE receipt_invoice_allocations (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    receipt_id      UUID NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
+    invoice_id      UUID NOT NULL REFERENCES invoices(id),
+    allocated_amount BIGINT NOT NULL CHECK (allocated_amount > 0),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    UNIQUE (receipt_id, invoice_id)
+);
+
+CREATE INDEX idx_receipt_alloc_invoice ON receipt_invoice_allocations(invoice_id);
+
+CREATE TABLE receipt_evidences (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    receipt_id      UUID NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
+    evidence_url    VARCHAR(500) NOT NULL,                       -- foto bukti transfer/QRIS
+    evidence_type   VARCHAR(30) NOT NULL DEFAULT 'TRANSFER_PROOF',
+    uploaded_at     TIMESTAMP NOT NULL DEFAULT NOW(),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_receipt_evidences_receipt ON receipt_evidences(receipt_id);
+```
+
+### 3.8 FOC (Free of Charge)
+
+```sql
+CREATE TABLE foc_transactions (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- FC-MMyy-NNNNNN
+    activity_id     UUID REFERENCES activities(id),               -- nullable jika walk-in
+    outlet_id       UUID REFERENCES outlets(id),                  -- nullable jika walk-in (anonim)
+    trip_id         UUID NOT NULL REFERENCES trips(id),
+    is_walk_in      BOOLEAN NOT NULL DEFAULT FALSE,
+    recipient_name  VARCHAR(120),                                 -- untuk walk-in (opsional)
+    recipient_phone VARCHAR(20),                                  -- untuk walk-in (opsional)
+    reason          VARCHAR(40) NOT NULL DEFAULT 'OTHER'
+                    CHECK (reason IN ('SAMPLE', 'PROMO', 'BONUS', 'COMPLAINT_COMPENSATION', 'OTHER')),
+    total_value     BIGINT NOT NULL DEFAULT 0,                    -- nilai informasi (qty × unit_price), bukan revenue
+    notes           TEXT,
+    given_by_user_id UUID NOT NULL REFERENCES users(id),
+    given_at        TIMESTAMP NOT NULL DEFAULT NOW(),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    CONSTRAINT foc_walk_in_or_outlet
+        CHECK ((is_walk_in = TRUE AND outlet_id IS NULL) OR (is_walk_in = FALSE AND outlet_id IS NOT NULL))
+);
+
+CREATE INDEX idx_foc_transactions_activity ON foc_transactions(activity_id);
+CREATE INDEX idx_foc_transactions_outlet ON foc_transactions(outlet_id);
+CREATE INDEX idx_foc_transactions_trip ON foc_transactions(trip_id, given_at);
+
+CREATE TABLE foc_items (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    foc_transaction_id UUID NOT NULL REFERENCES foc_transactions(id) ON DELETE CASCADE,
+    product_id      UUID NOT NULL REFERENCES products(id),
+    qty             INTEGER NOT NULL CHECK (qty > 0),
+    unit_price      BIGINT NOT NULL CHECK (unit_price >= 0),     -- snapshot harga (untuk track nilai FOC)
+    subtotal        BIGINT GENERATED ALWAYS AS (qty * unit_price) STORED,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_foc_items_foc ON foc_items(foc_transaction_id);
+
+CREATE TABLE foc_photos (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    foc_transaction_id UUID NOT NULL REFERENCES foc_transactions(id) ON DELETE CASCADE,
+    photo_url       VARCHAR(500) NOT NULL,
+    caption         VARCHAR(200),
+    captured_at     TIMESTAMP NOT NULL DEFAULT NOW(),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_foc_photos_foc ON foc_photos(foc_transaction_id);
+```
+
+**Catatan business rule (di-handle service layer):**
+- Wajib minimal 1 record `foc_photos` per `foc_transactions` (validasi di `FocService` saat create).
+- FOC mengurangi stok van: setiap item generate `stock_movements` OUT dari van (movement_type = OUT, ref_type = baru `FOC`).
+- Karena ref_type `FOC` baru, perlu ditambah ke CHECK constraint `stock_movements.ref_type` (lihat §3.4) saat migration.
+
+### 3.9 Refund
+
+```sql
+CREATE TABLE refunds (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- RF-MMyy-NNNNNN
+    invoice_id      UUID NOT NULL REFERENCES invoices(id),
+    outlet_id       UUID NOT NULL REFERENCES outlets(id),
+    trip_id         UUID REFERENCES trips(id),                    -- nullable jika refund di luar trip
+    refund_method   VARCHAR(10) NOT NULL
+                    CHECK (refund_method IN ('CASH', 'CREDIT')),
+    total_amount    BIGINT NOT NULL CHECK (total_amount > 0),
+    status          VARCHAR(30) NOT NULL DEFAULT 'PENDING_APPROVAL'
+                    CHECK (status IN ('PENDING_APPROVAL', 'APPROVED', 'REJECTED')),
+    reason          TEXT NOT NULL,
+    requested_by_user_id UUID NOT NULL REFERENCES users(id),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_refunds_status ON refunds(status);
+CREATE INDEX idx_refunds_outlet ON refunds(outlet_id);
+
+CREATE TABLE refund_items (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    refund_id       UUID NOT NULL REFERENCES refunds(id) ON DELETE CASCADE,
+    product_id      UUID NOT NULL REFERENCES products(id),
+    qty             INTEGER NOT NULL CHECK (qty > 0),
+    unit_price      BIGINT NOT NULL CHECK (unit_price >= 0),
+    condition       VARCHAR(20) NOT NULL DEFAULT 'SPOILED'
+                    CHECK (condition IN ('GOOD', 'OBBF', 'SPOILED')),
+    subtotal        BIGINT GENERATED ALWAYS AS (qty * unit_price) STORED
+);
+
+CREATE TABLE refund_approvals (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    refund_id       UUID NOT NULL UNIQUE REFERENCES refunds(id),
+    decision        VARCHAR(10) NOT NULL
+                    CHECK (decision IN ('APPROVED', 'REJECTED')),
+    decided_by_user_id UUID NOT NULL REFERENCES users(id),
+    decided_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    notes           TEXT,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+```
+
+### 3.10 Receivable & Customer Credit
+
+```sql
+CREATE TABLE customer_credit_balances (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    outlet_id       UUID NOT NULL UNIQUE REFERENCES outlets(id),
+    balance         BIGINT NOT NULL DEFAULT 0,
+    last_updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- Receivable & status overdue di-compute by view + background job (tidak perlu tabel agregat fisik).
+-- Untuk performa, bisa juga materialized view.
+CREATE OR REPLACE VIEW receivables AS
+SELECT
+    o.id AS outlet_id,
+    o.name AS outlet_name,
+    COUNT(i.id) FILTER (WHERE i.status IN ('UNPAID', 'PARTIAL')) AS outstanding_invoice_count,
+    COALESCE(SUM(i.total_amount - i.paid_amount) FILTER (WHERE i.status IN ('UNPAID', 'PARTIAL')), 0) AS outstanding_amount,
+    COALESCE(ccb.balance, 0) AS credit_balance,
+    GREATEST(COALESCE(SUM(i.total_amount - i.paid_amount) FILTER (WHERE i.status IN ('UNPAID', 'PARTIAL')), 0) - COALESCE(ccb.balance, 0), 0) AS net_receivable,
+    MIN(i.due_date) FILTER (WHERE i.status IN ('UNPAID', 'PARTIAL')) AS oldest_due_date,
+    CASE
+        WHEN MIN(i.due_date) FILTER (WHERE i.status IN ('UNPAID', 'PARTIAL')) < CURRENT_DATE - INTERVAL '30 days' THEN 'OVERDUE'
+        WHEN COALESCE(SUM(i.total_amount - i.paid_amount) FILTER (WHERE i.status IN ('UNPAID', 'PARTIAL')), 0) = 0 THEN 'PAID'
+        WHEN BOOL_OR(i.status = 'PARTIAL') FILTER (WHERE i.status IN ('UNPAID', 'PARTIAL')) THEN 'PARTIAL'
+        ELSE 'PENDING'
+    END AS status
+FROM outlets o
+LEFT JOIN invoices i ON i.outlet_id = o.id
+LEFT JOIN customer_credit_balances ccb ON ccb.outlet_id = o.id
+WHERE o.deleted_at IS NULL
+GROUP BY o.id, o.name, ccb.balance;
+```
+
+### 3.11 Owner Tools (Audit Log, System Settings, Notifications, Bulk Imports)
+
+```sql
+-- =================================================================
+-- 3.11.A audit_logs
+-- Track perubahan entity sensitif (outlet, harga, user, refund, settings)
+-- =================================================================
+CREATE TABLE audit_logs (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    entity_type     VARCHAR(50) NOT NULL,                   -- 'outlets', 'price_codes', 'users', 'refunds', 'system_settings', 'products'
+    entity_id       UUID NOT NULL,
+    action          VARCHAR(20) NOT NULL
+                    CHECK (action IN ('CREATE', 'UPDATE', 'DELETE', 'APPROVE', 'REJECT')),
+    before_json     JSONB,                                  -- nullable untuk action=CREATE
+    after_json      JSONB,                                  -- nullable untuk action=DELETE
+    summary         VARCHAR(255),                           -- ringkasan 1-line untuk list view (mis. "price 12000 → 13000")
+    user_id         UUID REFERENCES users(id),              -- siapa yang melakukan (NULL untuk system action)
+    ip_address      VARCHAR(45),
+    user_agent      VARCHAR(255),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_audit_logs_entity ON audit_logs(entity_type, entity_id, created_at DESC);
+CREATE INDEX idx_audit_logs_user ON audit_logs(user_id, created_at DESC);
+CREATE INDEX idx_audit_logs_action_date ON audit_logs(action, created_at DESC);
+CREATE INDEX idx_audit_logs_created_at ON audit_logs(created_at);
+
+-- Retention cleanup (cron monthly):
+-- DELETE FROM audit_logs WHERE created_at < NOW() - INTERVAL '12 months';
+
+-- =================================================================
+-- 3.11.B system_settings
+-- Key-value config global, diakses backend (cached) dan editable owner
+-- =================================================================
+CREATE TABLE system_settings (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    key             VARCHAR(100) NOT NULL UNIQUE,
+    value           TEXT NOT NULL,                          -- always TEXT, FE/BE parse by value_type
+    value_type      VARCHAR(20) NOT NULL DEFAULT 'STRING'
+                    CHECK (value_type IN ('STRING', 'INTEGER', 'BOOLEAN', 'ENUM', 'URL', 'JSON')),
+    enum_options    TEXT,                                   -- comma-separated, hanya untuk value_type=ENUM
+    description     VARCHAR(500),
+    category        VARCHAR(50) NOT NULL DEFAULT 'GENERAL', -- 'UMKM_INFO', 'DEFAULT_VALUES', 'OPERATIONAL'
+    is_editable     BOOLEAN NOT NULL DEFAULT TRUE,          -- false untuk read-only (mis. system version)
+    updated_by_user_id UUID REFERENCES users(id),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_system_settings_category ON system_settings(category);
+
+-- =================================================================
+-- 3.11.C notifications
+-- Notifikasi in-app per user, polled by FE
+-- =================================================================
+CREATE TABLE notifications (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    recipient_user_id UUID NOT NULL REFERENCES users(id),
+    type            VARCHAR(50) NOT NULL
+                    CHECK (type IN ('OUTLET_PENDING', 'REFUND_PENDING', 'LOW_STOCK',
+                                    'TRIP_SYNC_ERROR', 'OVERDUE_RECEIVABLE', 'GENERIC')),
+    title           VARCHAR(200) NOT NULL,
+    body            VARCHAR(500),
+    link            VARCHAR(500),                           -- target path/URL untuk navigasi click
+    metadata        JSONB,                                  -- extra data (entity_id, dll)
+    read_at         TIMESTAMP,                              -- NULL = unread
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_notifications_recipient_unread ON notifications(recipient_user_id, read_at, created_at DESC)
+    WHERE read_at IS NULL;
+CREATE INDEX idx_notifications_recipient_all ON notifications(recipient_user_id, created_at DESC);
+
+-- Retention cleanup (cron monthly):
+-- DELETE FROM notifications WHERE created_at < NOW() - INTERVAL '30 days';
+
+-- =================================================================
+-- 3.11.D bulk_imports
+-- History upload bulk import master data (outlets, products, prices)
+-- =================================================================
+CREATE TABLE bulk_imports (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    target_entity   VARCHAR(50) NOT NULL
+                    CHECK (target_entity IN ('outlets', 'products', 'price_code_items')),
+    file_name       VARCHAR(255) NOT NULL,
+    file_url        VARCHAR(500),                           -- URL file CSV asli (untuk audit)
+    total_rows      INTEGER NOT NULL DEFAULT 0,
+    valid_rows      INTEGER NOT NULL DEFAULT 0,
+    error_rows      INTEGER NOT NULL DEFAULT 0,
+    errors_json     JSONB,                                  -- [{line, reason}, ...]
+    status          VARCHAR(20) NOT NULL DEFAULT 'DRAFT'
+                    CHECK (status IN ('DRAFT', 'CONFIRMED', 'FAILED', 'CANCELED')),
+                                                            -- DRAFT = uploaded+validated, belum confirm
+                                                            -- CONFIRMED = sudah commit partial
+                                                            -- FAILED = error fatal saat commit
+                                                            -- CANCELED = user batal
+    confirmed_at    TIMESTAMP,
+    created_by_user_id UUID NOT NULL REFERENCES users(id),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_bulk_imports_entity_status ON bulk_imports(target_entity, status, created_at DESC);
+CREATE INDEX idx_bulk_imports_user ON bulk_imports(created_by_user_id);
+```
+
+---
+
+## 3.12 Perubahan skema dari pendalaman alur bisnis (Juli 2026)
+
+Bagian ini merangkum perubahan skema yang muncul setelah alur bisnis didalami bersama owner. Semuanya sudah diterapkan ke berkas `initial_<schema>_schema` yang bersangkutan (§10.1) dan entity JPA-nya; database sudah dibuat ulang dan diverifikasi lewat SchemaValidationIT (seluruh entity cocok dengan skema). Blok DDL di bawah adalah ringkasan perubahannya.
+
+### 3.12.1 Packing list per kardus/plastik (van loading, cargo, titip)
+Satuan **akuntansi & jual tetap pcs** (`stock_balances`, `stock_movements`, quotation/invoice/receipt/FOC/swap,
+opname, ambil titip = agregat pcs). Dokumen **bulk** jadi **packing list**: tiap **kardus/plastik = 1 baris**;
+**boleh banyak baris per produk** (isi kardus variatif; identitas kardus TIDAK dilacak di stok). Delta
+diterapkan **inline pada CREATE TABLE** saat edit V001 (ALTER di bawah hanya untuk menegaskan perubahannya):
+
+```sql
+-- trip_van_loading_items: + packing, + lepas unique per-produk (kini multi-baris/produk)
+ALTER TABLE trip_van_loading_items
+    ADD COLUMN package_label VARCHAR(50),                      -- opsional, mis. 'Kardus A'
+    ADD COLUMN package_type  VARCHAR(20) NOT NULL DEFAULT 'KARDUS'
+        CHECK (package_type IN ('KARDUS','PLASTIK','LOOSE')),  -- PLASTIK = "tim"
+    ADD COLUMN weight_kg     NUMERIC(10,3),                    -- opsional, berat baris (kg)
+    DROP CONSTRAINT trip_van_loading_items_loading_id_product_id_condition_key;
+
+-- cargo_shipment_items: + packing (tak punya unique per-produk → tak perlu drop)
+ALTER TABLE cargo_shipment_items
+    ADD COLUMN package_label VARCHAR(50),
+    ADD COLUMN package_type  VARCHAR(20) NOT NULL DEFAULT 'KARDUS'
+        CHECK (package_type IN ('KARDUS','PLASTIK','LOOSE')),
+    ADD COLUMN weight_kg     NUMERIC(10,3);
+
+-- cargo_shipments: berat total (tarif ekspedisi)
+ALTER TABLE cargo_shipments ADD COLUMN total_weight_kg NUMERIC(10,3);
+
+-- Item titip = stock_titip_items (§3.12.2), sudah membawa kolom packing yang sama.
+```
+**Efek stok**: van-loading / cargo / titip menghasilkan `StockMovement` **agregat per (product, condition)** —
+mis. 2 baris kardus sanjai (100+78) → SATU movement TRANSFER 178 pcs. Baris packing hidup di dokumen bulk,
+bukan di ledger stok.
+
+### 3.12.2 Titip barang (parkir stok) — beda dari konsinyasi; tabel generik `stock_titips`
+"Titip barang" = parkir stok saat van/cargo penuh, di tempat **arbitrer** (loket/outlet/rumah kenalan), **tidak
+dijual**, diambil lagi (**sebagian**, **lintas-trip**). Beda dari **konsinyasi** (`quotations.status='PENDING'`).
+**Menggantikan `cargo_titip_balances` (§3.5)** dengan mekanisme generik header+item:
+
+```sql
+-- Lokasi titip = stock_locations tipe CARGO_TITIP dibuat ON-DEMAND
+--   (name = deskripsi bebas 'Rumah Pak Budi–Medan'; metadata = {kind:'LOKET'|'OUTLET'|'OTHER', ...}).
+CREATE TABLE stock_titips (
+    id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    trip_id            UUID NOT NULL REFERENCES trips(id),
+    source_location_id UUID NOT NULL REFERENCES stock_locations(id),  -- asal: VAN (umum) / CARGO_IN_TRANSIT
+    titip_location_id  UUID NOT NULL REFERENCES stock_locations(id),  -- CARGO_TITIP ad-hoc
+    created_by_user_id UUID NOT NULL REFERENCES users(id),
+    titiped_at         TIMESTAMP NOT NULL DEFAULT NOW(),
+    notes              TEXT,
+    status             VARCHAR(20) NOT NULL DEFAULT 'OPEN'
+                       CHECK (status IN ('OPEN','PICKED_UP')),         -- PICKED_UP saat semua item habis diambil
+    created_at         TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at         TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE TABLE stock_titip_items (            -- packing list (§3.12.1)
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    titip_id        UUID NOT NULL REFERENCES stock_titips(id) ON DELETE CASCADE,
+    package_label   VARCHAR(50),
+    package_type    VARCHAR(20) NOT NULL DEFAULT 'KARDUS'
+                    CHECK (package_type IN ('KARDUS','PLASTIK','LOOSE')),
+    product_id      UUID NOT NULL REFERENCES products(id),
+    condition       VARCHAR(20) NOT NULL CHECK (condition IN ('GOOD','OBBF','SPOILED')),
+    qty             INTEGER NOT NULL CHECK (qty > 0),                  -- pcs dititip
+    picked_qty      INTEGER NOT NULL DEFAULT 0
+                    CHECK (picked_qty >= 0 AND picked_qty <= qty),     -- ambil sebagian
+    weight_kg       NUMERIC(10,3)
+);
+CREATE INDEX idx_stock_titips_trip ON stock_titips(trip_id, status);
+-- Titip: movement OUT source_location → IN titip_location (ref_type=CARGO_TITIP, ref_id=titip.id), agregat pcs.
+-- Ambil: naikkan picked_qty; movement OUT titip_location → IN van (trip berjalan). Sisa (qty−picked_qty)
+--        outstanding LINTAS-TRIP; status → PICKED_UP saat semua terambil.
+-- DIHAPUS: cargo_titip_balances (§3.5) — digantikan stock_titips(+items).
+```
+
+### 3.12.3 Permintaan top-up (sales → warehouse)
+```sql
+CREATE TABLE topup_requests (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    trip_id         UUID NOT NULL REFERENCES trips(id),
+    requested_by_user_id UUID NOT NULL REFERENCES users(id),
+    destination     VARCHAR(200),                                -- usulan loket/kota tujuan
+    notes           TEXT,
+    status          VARCHAR(20) NOT NULL DEFAULT 'PENDING'
+                    CHECK (status IN ('PENDING','FULFILLED','PARTIALLY_FULFILLED','REJECTED')),
+    reject_reason   TEXT,
+    cargo_shipment_id UUID REFERENCES cargo_shipments(id),       -- diisi saat WH memenuhi
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE TABLE topup_request_items (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    request_id      UUID NOT NULL REFERENCES topup_requests(id) ON DELETE CASCADE,
+    product_id      UUID NOT NULL REFERENCES products(id),
+    qty             INTEGER NOT NULL CHECK (qty > 0)             -- pcs
+);
+-- Efek: notifikasi type baru TOPUP_PENDING ke warehouse (lihat notifications). WH input tujuan aktual di
+-- cargo_shipments (kesepakatan dgn sales). Tidak menggerakkan stok (cargo shipment yang menggerakkan).
+```
+
+### 3.12.4 Swap (tukar barang direct-sale) + ref_type SWAP
+Retur **1:1** atas direct-sale yang sudah dibayar: X unit rusak IN van + X GOOD OUT van, **nol uang**, invoice
+asal tak berubah, **foto wajib**.
+```sql
+-- stock_movements.ref_type CHECK: TAMBAH 'SWAP'
+--   (PRODUCTION, VAN_LOADING, CARGO_SHIPMENT, CARGO_PICKUP, CARGO_TITIP, QUOTATION, RETURN,
+--    OPNAME_ADJUSTMENT, FOC, SWAP, MANUAL)
+CREATE TABLE swaps (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    invoice_id      UUID NOT NULL REFERENCES invoices(id),       -- invoice direct-sale asal
+    outlet_id       UUID NOT NULL REFERENCES outlets(id),
+    trip_id         UUID NOT NULL REFERENCES trips(id),
+    activity_id     UUID REFERENCES activities(id),
+    created_by_user_id UUID NOT NULL REFERENCES users(id),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE TABLE swap_items (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    swap_id         UUID NOT NULL REFERENCES swaps(id) ON DELETE CASCADE,
+    product_id      UUID NOT NULL REFERENCES products(id),
+    qty             INTEGER NOT NULL CHECK (qty > 0),            -- 1:1 (masuk = keluar)
+    returned_condition VARCHAR(20) NOT NULL
+                    CHECK (returned_condition IN ('GOOD','OBBF','SPOILED'))  -- kondisi barang masuk
+);
+CREATE TABLE swap_photos (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    swap_id         UUID NOT NULL REFERENCES swaps(id) ON DELETE CASCADE,
+    photo_url       VARCHAR(500) NOT NULL
+);
+-- Efek stok: per item → movement IN van (qty, returned_condition, ref_type=SWAP, ref_id=swap.id) +
+--            movement OUT van (qty, GOOD, ref_type=SWAP, ref_id=swap.id). Nol uang, invoice asal tetap.
+```
+
+### 3.12.5 Ringkas perubahan enum/kolom
+- `stock_movements.ref_type` += `SWAP` → set final: `PRODUCTION, VAN_LOADING, CARGO_SHIPMENT, CARGO_PICKUP,
+  CARGO_TITIP, QUOTATION, RETURN, OPNAME_ADJUSTMENT, FOC, SWAP, MANUAL`.
+- `notifications.type` += `TOPUP_PENDING`.
+- `activities.status` **−`IN_PROGRESS`** → `('STARTED','COMPLETED','CANCELED')` (§3.12.7.4).
+- `cargo_shipments.status` **−`ARRIVED`** → `('IN_TRANSIT','PICKED_UP','CANCELED')` (§3.12.7.3).
+- `cargo_shipments` += `total_weight_kg`; item bulk (`trip_van_loading_items`, `cargo_shipment_items`,
+  `stock_titip_items`) += `package_label`/`package_type`/`weight_kg`; **drop UNIQUE per-produk** di
+  `trip_van_loading_items` (kini multi-baris/produk).
+- **Tabel baru**: `stock_titips`(+`stock_titip_items`), `topup_requests`(+`topup_request_items`),
+  `swaps`(+`swap_items`,+`swap_photos`).
+- **Tabel dihapus**: `cargo_titip_balances` → digantikan `stock_titips`(+items) yang generik (titip dari VAN
+  atau CARGO_IN_TRANSIT, lokasi ad-hoc, ambil sebagian, lintas-trip).
+- **Konsinyasi & titip barang outstanding = lintas-trip** (trip close tidak menutupnya).
+- **Total jumlah tabel**: 49 − 1 (`cargo_titip_balances`) + 7 (`stock_titips`, `stock_titip_items`,
+  `topup_requests`, `topup_request_items`, `swaps`, `swap_items`, `swap_photos`) = **55 tabel + 1 view**
+  setelah amandemen diterapkan.
+
+### 3.12.6 Penegasan model
+Menutup ambiguitas yang muncul saat menelusuri alur produksi→jual→tutup-trip:
+
+1. **VAN = satu `stock_locations` per sales** (`type=VAN`, `owner_user_id=sales`), **dipakai ulang lintas
+   trip** dan di-nol-kan tiap tutup-trip (bukan dibuat van baru per trip). `trips.van_location_id` menunjuk van
+   itu. Konsinyasi OUT di trip N & retur IN di trip N+1 mengenai **lokasi van yang sama**.
+2. **Outlet BUKAN `stock_location`.** Penjualan (direct **&** konsinyasi), FOC, dan walk-in → movement
+   **OUT van, `to_location_id = NULL`** (`ref_type = QUOTATION` untuk jual, `FOC` untuk FOC): barang keluar dari
+   stok sistem (terjual / fisik di tangan outlet). **Stok di outlet TIDAK dilacak di `stock_balances`.**
+   Konsinyasi yang **belum laku** dilacak lewat **Quotation `PENDING`** (qty titip), bukan stok. Balance-stock
+   retur → movement **IN van, `from_location_id = NULL`** (barang kembali dari outlet).
+3. **Titip barang persist lintas-trip.** Lokasi `CARGO_TITIP` tetap berisi sampai diambil; **tutup-trip HANYA
+   mengosongkan van**, tidak menyentuh lokasi titip. **Rekonsiliasi total stok** = gudang + van + CARGO_IN_TRANSIT
+   + **semua lokasi titip** (+ Quotation PENDING sebagai stok konsinyasi di outlet, di luar stock_balances).
+4. **Rekonsiliasi setoran (tutup-trip)**:
+   `seharusnya_setor = Σ(receipt.cash_amount, termasuk walk-in) − Σ trip_expenses.amount − Σ refund CASH (requested)`.
+   Refund CASH mengurangi kas **saat request** (kas diberikan di tempat, lihat §3.12.7.5), bukan saat approve.
+   Transfer (non-tunai) **tidak** masuk setoran tunai. Owner mencocokkan dengan `trip_closures.cash_deposited` fisik.
+5. **Aktor tutup-trip** (dua langkah): **Warehouse** menangani sisi STOK — opname van (`stock:opname`) +
+   transfer barang layak van→gudang + write-off rusak (van=0). **Owner** menangani sisi UANG & finalisasi —
+   `POST /trips/{id}/close` (`trip:close`): verifikasi setoran (`cash_deposited` vs hitung sistem), isi
+   `trip_closures`, `trips.status=CLOSED` (`TR`). (Konsisten OWNER_FLOW.md: owner punya `trip:close`.)
+6. **Movement dari packing list** diagregasi per `(product, condition)` — bukan satu movement per baris kardus.
+
+### 3.12.7 Penanganan kasus khusus
+1. **Invoice `VOID` HANYA via cancel activity.** `POST /activities/{id}/cancel` membalik semua yang dibuat
+   activity itu: quotation → void, **invoice direct → `VOID`**, movement penjualan dibalik (stok **IN van**
+   lagi). **Tidak ada** endpoint VOID invoice manual. Bila invoice sudah punya receipt → activity tak bisa
+   di-cancel (selesaikan lewat swap/refund). `invoices.status` CHECK tetap memuat `VOID`.
+2. **Outlet reject** (BELUM ADA): tambah `POST /outlets/{id}/reject` (`outlet:approve`, owner) → `outlets.status=INACTIVE`
+   + alasan di `approval_notes`. Simetris dengan `/approve`.
+3. **Cargo TANPA `ARRIVED`**: `cargo_shipments.status` CHECK → **`('IN_TRANSIT','PICKED_UP','CANCELED')`**
+   (buang `ARRIVED`). Sales langsung Pickup saat tiba di loket (IN_TRANSIT → PICKED_UP; sisa → titip via
+   `stock_titips`). Kedatangan dipantau di luar sistem (resi ekspedisi).
+4. **Activity TANPA `IN_PROGRESS`**: `activities.status` CHECK → **`('STARTED','COMPLETED','CANCELED')`**
+   (buang `IN_PROGRESS`). Checkout menyelesaikan (`COMPLETED`); cancel → `CANCELED` (rollback penuh).
+5. **Refund CASH = tunai di tempat**: kas keluar **saat request** (sales beri tunai ke outlet) → langsung
+   kurangi kas trip; **setoran (§3.12.6.4) memperhitungkannya** (`− Σ refund CASH requested`). Approval owner =
+   **catatan/audit** (tak menggerakkan uang lagi). Refund **CREDIT** tetap efektif saat approve (menambah
+   `customer_credit_balances`). *(Efek: `refunds` CASH menggerakkan kas pada create, bukan approve.)*
+
+---
+
+## 4. Kamus Data (Highlight)
+
+Kamus data lengkap per tabel sudah tertanam di DDL §3 (komentar inline & constraint). Berikut highlight kolom kritis lintas tabel:
+
+| Kolom | Tipe | Penjelasan |
+|---|---|---|
+| `*.id` | UUID | Primary key universal, default `gen_random_uuid()` |
+| `*.doc_no` | VARCHAR(20) | Nomor dokumen `[PREFIX]-{MMyy}-{6DIGIT}` di-generate `DocumentNumberService` |
+| `*.created_at`, `*.updated_at` | TIMESTAMP | Audit waktu, default `NOW()`, di-update via trigger atau JPA `@PreUpdate` |
+| `*.deleted_at` | TIMESTAMP NULL | Soft delete; query default `WHERE deleted_at IS NULL` |
+| `*.created_by_user_id` | UUID | Audit user, FK ke `users.id` |
+| `condition` di stock tables | VARCHAR | Selalu `GOOD` / `OBBF` / `SPOILED` |
+| `is_walk_in` di sales tables | BOOLEAN | TRUE bila walk-in customer (outlet_id NULL) |
+| `qty_*` di `activity_stock_returns` | INTEGER | 3 kolom paralel: `qty_good`, `qty_obbf`, `qty_spoiled` |
+| `customer_name`, `customer_phone` di `quotations` | VARCHAR NULL | Opsional, hanya diisi untuk walk-in |
+
+---
+
+## 5. Enum Catalog
+
+| Enum | Nilai |
+|---|---|
+| `UserRoleName` | OWNER, WAREHOUSE_STAFF, SALES_STAFF |
+| `OutletStatus` | PENDING_APPROVAL, ACTIVE, INACTIVE |
+| `TripStatus` | PLANNED, IN_PROGRESS, CLOSED |
+| `ActivityStatus` | STARTED, IN_PROGRESS, COMPLETED, CANCELED |
+| `QuotationStatus` | PENDING, SUCCESS |
+| `InvoiceStatus` | UNPAID, PARTIAL, PAID, VOID |
+| `PaymentComponent` | CASH, TRANSFER (kombinasi dalam 1 receipt) |
+| `StockMovementType` | IN, OUT, ADJUSTMENT, TRANSFER |
+| `StockMovementRef` | PRODUCTION, VAN_LOADING, CARGO_SHIPMENT, CARGO_PICKUP, CARGO_TITIP, QUOTATION, RETURN, OPNAME_ADJUSTMENT, FOC, MANUAL |
+| `FocReason` | SAMPLE, PROMO, BONUS, COMPLAINT_COMPENSATION, OTHER |
+| `AuditAction` | CREATE, UPDATE, DELETE, APPROVE, REJECT |
+| `NotificationType` | OUTLET_PENDING, REFUND_PENDING, LOW_STOCK, TRIP_SYNC_ERROR, OVERDUE_RECEIVABLE, GENERIC |
+| `SettingValueType` | STRING, INTEGER, BOOLEAN, ENUM, URL, JSON |
+| `SettingCategory` | UMKM_INFO, DEFAULT_VALUES, OPERATIONAL, GENERAL |
+| `BulkImportStatus` | DRAFT, CONFIRMED, FAILED, CANCELED |
+| `BulkImportEntity` | outlets, products, price_code_items |
+| `StockCondition` | GOOD, OBBF, SPOILED |
+| `StockLocationType` | WAREHOUSE, VAN, CARGO_IN_TRANSIT, CARGO_TITIP |
+| `RefundMethod` | CASH, CREDIT |
+| `RefundStatus` | PENDING_APPROVAL, APPROVED, REJECTED |
+| `ExpenseCategory` | FUEL, FOOD, TOLL, PARKING, LODGING, CIGARETTE, OTHER |
+| `ReceivableStatus` (computed) | PENDING, PARTIAL, PAID, OVERDUE |
+| `CargoShipmentStatus` | IN_TRANSIT, ARRIVED, PICKED_UP, CANCELED |
+| `OpnameStatus` | DRAFT, COMPLETED |
+
+> **Catatan:** Enum disimpan sebagai `VARCHAR` + `CHECK` constraint (bukan PostgreSQL ENUM type) untuk portability dan kemudahan migration menambah nilai baru.
+
+---
+
+## 6. Strategi Indexing
+
+### 6.1 Index Default (sudah di DDL)
+- Semua `id` primary key (btree).
+- Semua FK punya index implisit jika di-define dengan `REFERENCES` (tergantung tool migration; explisit lebih aman).
+
+### 6.2 Index Tambahan (sudah di DDL)
+- **Lookup auth**: `users.email` (unique), `refresh_tokens.token_hash` (unique), `idempotency_keys.key` (unique)
+- **Doc generation**: `document_sequences (prefix, year)` unique
+- **Dashboard query**:
+  - `stock_movements (product_id, to_location_id, created_at)` untuk agregasi
+  - `invoices (outlet_id, status)` untuk daftar outstanding
+  - `invoices (due_date)` partial untuk overdue check
+  - `quotations (outlet_id, status)` untuk balance stock lookup
+  - `quotations (trip_id)` untuk dashboard sales
+  - `trips (sales_user_id, status)` untuk "trip aktif saya"
+- **Stock balance**: `stock_balances (product_id, location_id, condition)` unique sebagai PK alternatif
+- **Activity lookup**: `activities (trip_id, status)`, `activities (outlet_id, check_in_at)`
+
+### 6.3 Cleanup / Vacuum
+- `idempotency_keys` punya `expires_at` — schedule cron daily: `DELETE FROM idempotency_keys WHERE expires_at < NOW()`.
+- ~~`refresh_tokens` revoked: `DELETE FROM refresh_tokens WHERE revoked_at IS NOT NULL AND revoked_at < NOW() - INTERVAL '7 days'`.~~
+  **Amandemen 16 Jul 2026:** tidak relevan — refresh token di Redis dengan TTL otomatis (§3.1), tabel `refresh_tokens` selalu kosong.
+
+---
+
+## 7. Trigger & Constraint Khusus
+
+### 7.1 Trigger `updated_at` Auto-Update
+
+```sql
+CREATE OR REPLACE FUNCTION trg_set_updated_at()
+RETURNS TRIGGER AS $$
+BEGIN
+    NEW.updated_at = NOW();
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+-- Apply ke semua tabel yang punya updated_at:
+CREATE TRIGGER set_updated_at BEFORE UPDATE ON users
+FOR EACH ROW EXECUTE FUNCTION trg_set_updated_at();
+-- (ulangi untuk: outlets, products, categories, routes, trips, activities,
+--  quotations, invoices, refunds, stock_balances, cargo_shipments, dll.)
+```
+
+### 7.2 Constraint Domain Khusus (di-handle service layer)
+
+1. **Total invoice = sum(invoice_items.subtotal)** — divalidasi di `InvoiceService` saat create.
+2. **Sum allocated per receipt = receipt.total_amount** — divalidasi di `ReceiptService`.
+3. **Stock balance non-negative** — sebelum movement OUT, service cek `stock_balances.qty >= movement.qty`; return error 422 kalau insufficient.
+4. **Walk-in sale full payment** — di `WalkInSaleService`: `cash_amount + transfer_amount = invoice_total`; bila `transfer_amount > 0` minimal 1 record `receipt_evidences`.
+5. **Refund hanya untuk invoice yang sudah pernah dibayar (PARTIAL/PAID)** — divalidasi di `RefundService`.
+
+### 7.3 Cleanup Schedule (cron)
+
+```sql
+-- Setiap hari jam 02:00 (via Spring @Scheduled atau pg_cron):
+DELETE FROM idempotency_keys WHERE expires_at < NOW();
+-- DELETE refresh_tokens: TIDAK relevan sejak 16 Jul 2026 — refresh token
+-- di Redis dengan TTL otomatis (§3.1); tabel refresh_tokens selalu kosong.
+```
+
+---
+
+## 8. Document Numbering Strategy
+
+### 8.1 Format
+`[PREFIX]-{MMyy}-{6DIGIT_SEQUENCE}`
+
+Contoh: `SI-0526-000001` = Quotation pertama bulan Mei 2026.
+
+### 8.2 Prefix per Dokumen
+
+| Prefix | Dokumen | Tabel |
+|---|---|---|
+| `SI` | Quotation (Sales Invoice / Surat Jalan) | `quotations` |
+| `IN` | Invoice | `invoices` |
+| `OR` | Receipt (Official Receipt) | `receipts` |
+| `RF` | Refund Document | `refunds` |
+| `EX` | Trip Expense | `trip_expenses` |
+| `OP` | Stock Opname | `stock_opnames` |
+| `TR` | Trip Closure | `trip_closures` |
+| `CG` | Cargo Shipment | `cargo_shipments` |
+| `PB` | Production Batch | `production_batches` |
+| `FC` | FOC (Free of Charge) | `foc_transactions` |
+
+### 8.3 Implementasi Backend (Spring Boot)
+
+```java
+@Service
+@RequiredArgsConstructor
+public class DocumentNumberService {
+
+    private final DocumentSequenceRepository repo;
+
+    @Transactional
+    public String next(String prefix) {
+        LocalDate today = LocalDate.now();
+        int year = today.getYear();
+        String mmYY = String.format("%02d%02d", today.getMonthValue(), year % 100);
+
+        // SELECT ... FOR UPDATE lock-in row
+        DocumentSequence seq = repo.findByPrefixAndYearForUpdate(prefix, year)
+            .orElseGet(() -> {
+                DocumentSequence s = new DocumentSequence();
+                s.setPrefix(prefix);
+                s.setYear(year);
+                s.setLastSeq(0);
+                return repo.save(s);
+            });
+
+        int nextSeq = seq.getLastSeq() + 1;
+        seq.setLastSeq(nextSeq);
+        repo.save(seq);
+
+        return String.format("%s-%s-%06d", prefix, mmYY, nextSeq);
+    }
+}
+```
+
+```java
+public interface DocumentSequenceRepository extends JpaRepository<DocumentSequence, UUID> {
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM DocumentSequence s WHERE s.prefix = :prefix AND s.year = :year")
+    Optional<DocumentSequence> findByPrefixAndYearForUpdate(@Param("prefix") String prefix, @Param("year") int year);
+}
+```
+
+### 8.4 Reset per Tahun
+
+- `last_seq` reset otomatis karena unique key `(prefix, year)`. Saat tahun baru, lookup return empty → service create row baru dengan `last_seq=0`.
+- Tidak ada job khusus untuk reset (tanpa effort manual).
+
+### 8.5 Concurrency Safety
+
+- `SELECT ... FOR UPDATE` blokir row sampai transaksi selesai → tidak ada race condition.
+- Transaksi `next(prefix)` harus same-transaction dengan create dokumen utama; bila rollback, sequence juga rollback (tidak ada gap permanen, tapi bisa ada gap sementara saat heavy contention — acceptable).
+- Alternatif: PostgreSQL sequence `CREATE SEQUENCE seq_SI_2026 START 1` per (prefix, year), tapi pengelolaan lifecycle (drop saat tahun ganti, dll) lebih repot — pilih `document_sequences` table-based.
+
+---
+
+## 9. Seed Data
+
+Seed dipecah per schema (`V003__seed_initial_auth_data.sql`, `V006__seed_initial_master_data.sql`, dst.):
+
+```sql
+-- 9.1 Roles & Permissions
+INSERT INTO roles (id, name, description) VALUES
+  (gen_random_uuid(), 'OWNER', 'Pemilik UMKM, full access'),
+  (gen_random_uuid(), 'WAREHOUSE_STAFF', 'Staf gudang'),
+  (gen_random_uuid(), 'SALES_STAFF', 'Staf penjualan lapangan');
+
+INSERT INTO permissions (resource, action, description) VALUES
+  ('outlet', 'create', 'Membuat outlet'),
+  ('outlet', 'read', 'Melihat outlet'),
+  ('outlet', 'update', 'Mengubah outlet'),
+  ('outlet', 'approve', 'Approve outlet baru'),
+  ('outlet', 'delete', 'Menghapus outlet'),
+  ('route', 'create', 'Membuat route'),
+  ('route', 'read', 'Melihat route'),
+  ('route', 'update', 'Mengubah route'),
+  ('route', 'delete', 'Menghapus route'),
+  ('product', 'create', 'Membuat produk'),
+  ('product', 'read', 'Melihat produk'),
+  ('product', 'update', 'Mengubah produk'),
+  ('product', 'delete', 'Menghapus produk'),
+  ('stock', 'movement', 'Catat stock movement'),
+  ('stock', 'opname', 'Stock opname'),
+  ('stock', 'view', 'Lihat stok, mutasi & balance'),   -- ditambah §5 (18 Jul 2026): guard semua GET stock
+  ('trip', 'create', 'Membuat trip'),
+  ('trip', 'close', 'Tutup trip'),
+  ('activity', 'create', 'Memulai activity'),
+  ('activity', 'cancel', 'Cancel activity'),
+  ('quotation', 'create', 'Membuat quotation'),
+  ('balance_stock', 'create', 'Catat balance stock & generate invoice'),
+  ('receipt', 'create', 'Catat pembayaran'),
+  ('refund', 'create', 'Request refund'),
+  ('refund', 'approve', 'Approve / reject refund'),
+  ('walk_in_sale', 'create', 'Walk-in sale'),
+  ('expense', 'create', 'Catat expense trip'),
+  ('dashboard', 'view_owner', 'Lihat owner dashboard'),
+  ('dashboard', 'view_warehouse', 'Lihat warehouse dashboard'),
+  ('dashboard', 'view_sales', 'Lihat sales dashboard'),
+  ('forecast', 'view', 'Lihat forecasting'),
+  ('user', 'manage', 'Manage user');
+
+-- Map permissions ke role (owner = semua):
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM roles r CROSS JOIN permissions p WHERE r.name = 'OWNER';
+
+-- WAREHOUSE_STAFF: koreksi PRD FR-MD-04 — action approve (outlet) dan
+-- delete (product/outlet) hanya untuk OWNER.
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM roles r CROSS JOIN permissions p
+WHERE r.name = 'WAREHOUSE_STAFF'
+  AND (p.resource IN ('stock', 'product', 'outlet') OR p.action IN ('view_warehouse', 'read'))
+  AND p.action NOT IN ('approve', 'delete');
+
+-- SALES_STAFF: koreksi PRD FR-REFUND-02 — refund:approve hanya OWNER;
+-- koreksi API_CONTRACT §4.5 / FR-MD-04 — sales BOLEH outlet:create
+-- (outlet buatannya lahir PENDING_APPROVAL menunggu approve Owner).
+-- Efek klausa action IN ('read'): warehouse & sales otomatis punya
+-- route:read (mutasi route tetap hanya OWNER).
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM roles r CROSS JOIN permissions p
+WHERE r.name = 'SALES_STAFF'
+  AND (p.resource IN ('activity', 'quotation', 'balance_stock', 'receipt', 'refund', 'walk_in_sale', 'expense')
+       OR p.action IN ('view_sales', 'read')
+       OR (p.resource = 'outlet' AND p.action = 'create'))
+  AND p.action <> 'approve';
+
+-- 9.2 Users (1 per role; password = bcrypt("password123"))
+INSERT INTO users (email, password_hash, full_name, role_id)
+VALUES
+  ('owner@anekasnack.com', '$2a$10$...', 'Bapak Hasan', (SELECT id FROM roles WHERE name='OWNER')),
+  ('warehouse@anekasnack.com', '$2a$10$...', 'Mas Andi', (SELECT id FROM roles WHERE name='WAREHOUSE_STAFF')),
+  ('sales@anekasnack.com', '$2a$10$...', 'Uda Budi', (SELECT id FROM roles WHERE name='SALES_STAFF'));
+
+-- 9.3 Stock locations
+INSERT INTO stock_locations (type, name) VALUES
+  ('WAREHOUSE', 'Gudang Utama Padang Panjang'),
+  ('VAN', 'Van Sales A');
+
+-- 9.4 Categories & Products
+INSERT INTO categories (name) VALUES ('Keripik'), ('Karak Kaliang'), ('Rendang Kering');
+INSERT INTO products (sku, name, category_id, base_price, low_stock_threshold) VALUES
+  ('KSB-100G', 'Keripik Sanjai Balado 100g', (SELECT id FROM categories WHERE name='Keripik'), 12000, 50),
+  ('KKL-100G', 'Karak Kaliang 100g', (SELECT id FROM categories WHERE name='Karak Kaliang'), 10000, 30),
+  ('RDK-100G', 'Rendang Kering 100g', (SELECT id FROM categories WHERE name='Rendang Kering'), 25000, 20);
+
+-- 9.5 Routes & Outlets
+-- Rute kedua SENGAJA tanpa outlet dan tanpa trip: penyusun urutan dalam keadaan kosong
+-- dan jalur hapus yang BERHASIL jadi bisa dilihat tanpa menyiapkan data lebih dulu —
+-- Rute Aceh selalu ditolak selama trip V010 masih berjalan di sana.
+INSERT INTO routes (name, description) VALUES
+  ('Rute Aceh', 'Sumbar - Sumut - Aceh, ~14 hari'),
+  ('Rute Sumbar', 'Padang - Bukittinggi - Payakumbuh, ~5 hari');
+
+INSERT INTO outlets (name, address, city, province, status, created_by_user_id, approved_at, approved_by_user_id)
+SELECT 'Toko Sumber Rejeki', 'Jl. Cut Nyak Dien No. 12', 'Banda Aceh', 'Aceh', 'ACTIVE', u.id, NOW(), u.id
+FROM users u WHERE u.email='owner@anekasnack.com';
+-- (repeat untuk 5 outlet dummy)
+
+-- 9.6 Outlet-product prices (5 outlet × 3 produk)
+-- Generate via script atau seed manual.
+
+-- 9.7 Document sequences (kosong, akan auto-create saat dokumen pertama dibuat)
+
+-- 9.8 System Settings — default config UMKM (Owner Tools)
+INSERT INTO system_settings (key, value, value_type, category, description) VALUES
+  ('umkm_name',                       'Aneka Snack Minang',
+    'STRING',  'UMKM_INFO',
+    'Nama UMKM, dipakai header struk thermal & laporan PDF'),
+  ('umkm_address',                    'Jl. Sudirman 10, Padang Panjang',
+    'STRING',  'UMKM_INFO',
+    'Alamat UMKM untuk struk thermal'),
+  ('umkm_phone',                      '+62 752 12345',
+    'STRING',  'UMKM_INFO',
+    'Nomor telepon UMKM untuk struk thermal'),
+  ('umkm_logo_url',                   '',
+    'URL',     'UMKM_INFO',
+    'URL logo UMKM, di-upload via halaman Settings'),
+  ('default_low_stock_threshold',     '30',
+    'INTEGER', 'DEFAULT_VALUES',
+    'Threshold default qty good warehouse sebelum alert low-stock'),
+  ('default_invoice_due_days',        '14',
+    'INTEGER', 'DEFAULT_VALUES',
+    'Default hari jatuh tempo invoice setelah diterbitkan'),
+  ('default_foc_limit_per_activity',  '50000',
+    'INTEGER', 'DEFAULT_VALUES',
+    'Limit nominal FOC per activity (informasi, soft limit)'),
+  ('receivable_overdue_days',         '30',
+    'INTEGER', 'DEFAULT_VALUES',
+    'Hari setelah due_date untuk dianggap OVERDUE'),
+  ('notification_polling_interval_sec', '30',
+    'INTEGER', 'OPERATIONAL',
+    'Interval polling notifikasi di FE (detik)'),
+  ('cargo_default_expedition',        'Indah Cargo',
+    'STRING',  'OPERATIONAL',
+    'Default pilihan ekspedisi saat create cargo shipment'),
+  ('printer_default_paper_size',      '58mm',
+    'ENUM',    'OPERATIONAL',
+    'Default profil kertas struk thermal (kolom: 58mm=32, 80mm-180dpi=42, 80mm-203dpi=48)'),
+  ('audit_log_retention_months',      '12',
+    'INTEGER', 'OPERATIONAL',
+    'Lama penyimpanan audit log (bulan) sebelum auto-cleanup');
+
+UPDATE system_settings SET enum_options = '58mm,80mm-180dpi,80mm-203dpi'
+  WHERE key = 'printer_default_paper_size';
+
+-- 9.9 Permissions tambahan untuk Owner Tools
+INSERT INTO permissions (resource, action, description) VALUES
+  ('audit_log',   'view',    'Akses audit log viewer'),
+  ('settings',    'read',    'Read system settings'),
+  ('settings',    'manage',  'Update system settings'),
+  ('performance', 'view',    'Lihat performance per sales'),
+  ('notification','read',    'Akses notifikasi in-app'),
+  ('notification','manage',  'Mark read & manage notifikasi sendiri'),
+  ('report',      'export',  'Export laporan PDF/Excel'),
+  ('import',      'manage',  'Bulk import master data');
+
+-- Map ke role OWNER (semua permission Owner Tools)
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM roles r CROSS JOIN permissions p
+WHERE r.name = 'OWNER'
+  AND p.resource IN ('audit_log','settings','performance','notification','report','import');
+
+-- Map ke role WAREHOUSE_STAFF (subset notification untuk low-stock)
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM roles r CROSS JOIN permissions p
+WHERE r.name = 'WAREHOUSE_STAFF'
+  AND p.resource = 'notification' AND p.action = 'read';
+
+-- Map ke role SALES_STAFF (subset notification untuk own sync error)
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM roles r CROSS JOIN permissions p
+WHERE r.name = 'SALES_STAFF'
+  AND p.resource = 'notification' AND p.action = 'read';
+```
+
+---
+
+## 10. Migration Strategy
+
+### 10.1 Susunan berkas
+
+Satu berkas **init** (tabel + index + trigger) dan satu **seed** per schema. Rinciannya —
+termasuk grafik ketergantungan urutan seed — ada di `db-migration/README.md`.
+
+```
+db-migration/
+├── V001__initial_extensions_and_schemas.sql   -- extension, CREATE SCHEMA ×8, fungsi trg_set_updated_at()
+├── V002__initial_auth_schema.sql              -- ┐ tiap schema: init lalu seed-nya
+├── V003__seed_initial_auth_data.sql           -- ┘
+├── V004__initial_platform_schema.sql          -- (tanpa seed: document_sequences lahir dari service, §8.4)
+├── V005__initial_master_schema.sql
+├── V006__seed_initial_master_data.sql
+├── V007__initial_stock_schema.sql
+├── V008__seed_initial_stock_data.sql
+├── V009__initial_trip_schema.sql
+├── V010__seed_initial_trip_data.sql
+├── V011__initial_sales_schema.sql
+├── V012__seed_initial_sales_data.sql
+├── V013__initial_notification_schema.sql      -- (tanpa seed)
+├── V014__initial_reporting_schema.sql
+├── V015__seed_initial_reporting_data.sql
+└── V016__jobs_cleanup_audit_and_notifications.sql   -- (opsional) pg_cron cleanup audit_logs & notifications
+```
+
+**Urutan DDL antar schema bebas** — nol FK lintas schema (ditegakkan `SchemaBoundaryIT`).
+**Urutan seed TIDAK bebas**: `master` butuh `auth`, `trip` butuh `master`+`stock`, `sales`
+butuh `trip`. Nomor berkasnya yang menegakkan itu.
+
+Flyway dipakai hanya sebagai CLI opsional (`db-migration/configfile.conf`); runtime tetap
+`ddl-auto=validate` tanpa dependency Flyway.
+
+### 10.2 Naming Convention
+- `V<number>__<snake_case_description>.sql`
+- Number increment monoton (V001, V002, V003, …) — tidak boleh duplicate atau skip.
+- Migration **immutable** setelah deploy; perbaikan via migration baru bernomor berikutnya.
+  Sebelum rilis pertama, berkas schema-nya disunting langsung dan database dibuat ulang
+  dari nol — itu yang dilakukan selama fase konstruksi ini.
+
+### 10.3 Production Deployment
+- Flyway baseline saat first deploy.
+- Backup database sebelum apply migration.
+- Migration di-apply MANUAL sebelum startup (backend tanpa dependency Flyway).
+
+---
+
+## 11. Notes for Backend Developer
+
+### 11.1 JPA Mapping Tips
+- Pakai `@Entity` + `@Table(name="...")`, kolom `@Column(name="snake_case_col")`.
+- UUID: `@Id @GeneratedValue(strategy = GenerationType.UUID)` (Hibernate 6+) atau pakai `@UuidGenerator`.
+- Soft delete: `@SQLDelete(sql = "UPDATE table SET deleted_at = NOW() WHERE id = ?")` + `@Where(clause = "deleted_at IS NULL")`.
+- Audit: pakai `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, `@LastModifiedBy` (Spring Data JPA Auditing).
+- Lazy fetch default: relasi `@ManyToOne`/`@OneToOne` → `FetchType.LAZY`; jangan default eager.
+
+### 11.2 Pattern Service Layer
+- `DocumentNumberService.next(prefix)` di-call dari service yang create dokumen, **dalam transaction yang sama**.
+- `IdempotencyService.executeOrCachedResponse(key, request, supplier)` sebagai filter/interceptor untuk endpoint mutating.
+- `StockMovementService.move(productId, fromLoc, toLoc, qty, condition, refType, refId)` sebagai single source of truth untuk stock balance update — selalu lewat method ini, jangan langsung mutate `stock_balances`.
+
+### 11.3 Concurrency Patterns
+- `@Transactional(isolation = Isolation.REPEATABLE_READ)` untuk receipt allocation (FIFO oldest-first).
+- `SELECT ... FOR UPDATE` di document_sequences.
+- Optimistic locking (`@Version`) untuk `stock_balances` kalau mau strict; kalau tidak, pessimistic lock sebelum update.
+
+### 11.4 Testing
+- Integration test pakai Testcontainers PostgreSQL (real DB, bukan H2).
+- Seed data di-load via `@Sql("classpath:test-seed.sql")` per test class.
+- Test idempotency: kirim 2 request dengan key sama, assert hanya 1 record terbuat.
+
+### 11.5 Performance Tuning (kalau dibutuhkan)
+- Materialized view untuk `receivables` (kalau view biasa terlalu lambat di scale > 100 outlet).
+- Partial index untuk filtered query (sudah diapplied di beberapa kolom).
+- Read replica untuk dashboard endpoint (future).

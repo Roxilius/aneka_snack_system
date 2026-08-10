@@ -1,0 +1,122 @@
+name: Mobile APK (Gradle)
+
+# Build .apk via `expo prebuild` + Gradle di runner GitHub — TANPA kuota/antrian EAS.
+# Manual: tab Actions → "Mobile APK (Gradle)" → Run workflow → pilih branch + profil env.
+# Signing: release keystore dari GitHub Secrets (setup: docs/BUILD-MOBILE.md).
+#
+# Secrets:
+#   ANDROID_KEYSTORE_BASE64   — file .jks di-encode base64
+#   ANDROID_KEYSTORE_PASSWORD — password keystore
+#   ANDROID_KEY_ALIAS         — alias key
+#   ANDROID_KEY_PASSWORD      — password alias key
+# Variables (URL backend, TIDAK di-hardcode):
+#   ANEKASNACK_API_URL_SIT / ANEKASNACK_API_URL_PROD
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "Profil env (menentukan EXPO_PUBLIC_API_BASE_URL — selaras eas.json)"
+        type: choice
+        default: mock
+        options:
+          - mock
+          - sit
+          - production
+
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+  EXPO_NO_TELEMETRY: "1"
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+
+      - run: pnpm install --frozen-lockfile
+
+      # mock = tanpa EXPO_PUBLIC_API_BASE_URL (kosong → mode mock). SIT/prod baca Repository Variables.
+      - name: Set env per profil
+        env:
+          URL_SIT: ${{ vars.ANEKASNACK_API_URL_SIT }}
+          URL_PROD: ${{ vars.ANEKASNACK_API_URL_PROD }}
+        run: |
+          case "${{ inputs.profile }}" in
+            sit)
+              if [ -z "$URL_SIT" ]; then
+                echo "::error::Variable ANEKASNACK_API_URL_SIT belum di-set — lihat docs/BUILD-MOBILE.md"; exit 1
+              fi
+              echo "EXPO_PUBLIC_API_BASE_URL=$URL_SIT" >> "$GITHUB_ENV" ;;
+            production)
+              if [ -z "$URL_PROD" ]; then
+                echo "::error::Variable ANEKASNACK_API_URL_PROD belum di-set — lihat docs/BUILD-MOBILE.md"; exit 1
+              fi
+              echo "EXPO_PUBLIC_API_BASE_URL=$URL_PROD" >> "$GITHUB_ENV" ;;
+            mock) : ;;
+          esac
+          echo "EXPO_PUBLIC_RESET_DB=0" >> "$GITHUB_ENV"
+
+      - name: Expo prebuild (generate android/)
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Siapkan release keystore + signing config
+        working-directory: apps/mobile/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::Secret ANDROID_KEYSTORE_BASE64 belum di-set — lihat docs/BUILD-MOBILE.md"
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/release.jks
+          cat >> app/build.gradle <<'EOF'
+
+          // Ditambahkan CI (mobile-apk.yml): sign release dengan keystore dari GitHub Secrets.
+          android {
+              signingConfigs {
+                  release {
+                      storeFile file('release.jks')
+                      storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+                      keyAlias System.getenv('ANDROID_KEY_ALIAS')
+                      keyPassword System.getenv('ANDROID_KEY_PASSWORD')
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                  }
+              }
+          }
+          EOF
+
+      - name: Build APK (assembleRelease)
+        working-directory: apps/mobile/android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          NODE_ENV: production
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Upload artefak APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: anekasnack-${{ inputs.profile }}-${{ github.ref_name }}-apk
+          path: apps/mobile/android/app/build/outputs/apk/release/*.apk
+          retention-days: 14
+          if-no-files-found: error

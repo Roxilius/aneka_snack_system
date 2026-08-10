@@ -1,0 +1,129 @@
+-- =====================================================================
+-- V007__initial_stock_schema.sql
+-- Sistem Inventory & Penjualan Aneka Snack Minang
+--
+-- Skema `stock` — Stok & produksi: lokasi, batch, movement, saldo, opname.
+-- =====================================================================
+
+-- =====================================================================
+-- §3.4 Stock & Production
+-- =====================================================================
+
+CREATE TABLE stock.stock_locations (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    type            VARCHAR(30) NOT NULL
+                    CHECK (type IN ('WAREHOUSE', 'VAN', 'CARGO_IN_TRANSIT', 'CARGO_TITIP')),
+    name            VARCHAR(100) NOT NULL,                       -- "Gudang Utama", "Van Sales A"
+    owner_user_id   UUID /* -> auth.users (FK lintas modul dilepas) */,                   -- diisi bila VAN (sales pemilik)
+    metadata        JSONB,                                        -- mis. lokasi cargo titip (loket city, no resi)
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_stock_locations_type ON stock.stock_locations(type) WHERE is_active = TRUE;
+
+CREATE TABLE stock.production_batches (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- PB-MMyy-NNNNNN
+    product_id      UUID NOT NULL /* -> master.products (FK lintas modul dilepas) */,
+    qty             INTEGER NOT NULL CHECK (qty > 0),
+    batch_code      VARCHAR(50) NOT NULL,
+    production_date DATE NOT NULL,
+    expiry_date     DATE,                                         -- nullable, kalau ada estimasi
+    notes           TEXT,
+    warehouse_location_id UUID NOT NULL REFERENCES stock.stock_locations(id),
+    created_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_production_batches_product ON stock.production_batches(product_id, production_date);
+
+CREATE TABLE stock.stock_movements (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    product_id      UUID NOT NULL /* -> master.products (FK lintas modul dilepas) */,
+    from_location_id UUID REFERENCES stock.stock_locations(id),         -- nullable untuk IN dari production
+    to_location_id  UUID REFERENCES stock.stock_locations(id),          -- nullable untuk OUT (final loss)
+    qty             INTEGER NOT NULL CHECK (qty > 0),
+    condition       VARCHAR(20) NOT NULL
+                    CHECK (condition IN ('GOOD', 'OBBF', 'SPOILED')),
+    movement_type   VARCHAR(20) NOT NULL
+                    CHECK (movement_type IN ('IN', 'OUT', 'ADJUSTMENT', 'TRANSFER')),
+    ref_type        VARCHAR(30) NOT NULL
+                    CHECK (ref_type IN ('PRODUCTION', 'VAN_LOADING', 'CARGO_SHIPMENT',
+                                        'CARGO_PICKUP', 'CARGO_TITIP', 'QUOTATION',
+                                        'RETURN', 'OPNAME_ADJUSTMENT', 'FOC', 'SWAP', 'MANUAL')),
+    ref_id          UUID,                                         -- FK virtual ke entity ref
+    -- Nomor dokumen sumber (mis. PB-0726-000009) disalin saat movement dibuat.
+    -- Sengaja DIDENORMALISASI: dokumen sumbernya tersebar di beberapa modul
+    -- (production_batches, stock_opnames, invoices), sehingga me-resolve-nya saat
+    -- baca berarti join lintas modul + N+1. Nullable karena movement MANUAL tak
+    -- punya dokumen, dan baris lama dibuat sebelum kolom ini ada.
+    doc_no          VARCHAR(30),
+    notes           TEXT,
+    created_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_stock_movements_product_loc_date ON stock.stock_movements(product_id, to_location_id, created_at);
+CREATE INDEX idx_stock_movements_ref ON stock.stock_movements(ref_type, ref_id);
+
+CREATE TABLE stock.stock_balances (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    product_id      UUID NOT NULL /* -> master.products (FK lintas modul dilepas) */,
+    location_id     UUID NOT NULL REFERENCES stock.stock_locations(id),
+    condition       VARCHAR(20) NOT NULL
+                    CHECK (condition IN ('GOOD', 'OBBF', 'SPOILED')),
+    qty             INTEGER NOT NULL CHECK (qty >= 0),
+    last_movement_at TIMESTAMP,
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    UNIQUE (product_id, location_id, condition)
+);
+
+CREATE INDEX idx_stock_balances_location ON stock.stock_balances(location_id);
+CREATE INDEX idx_stock_balances_low ON stock.stock_balances(product_id, qty) WHERE condition = 'GOOD';
+
+CREATE TABLE stock.stock_opnames (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- OP-MMyy-NNNNNN
+    location_id     UUID NOT NULL REFERENCES stock.stock_locations(id),
+    opname_date     DATE NOT NULL DEFAULT CURRENT_DATE,
+    trip_id         UUID,                                         -- nullable, diisi jika opname akhir trip van
+    notes           TEXT,
+    status          VARCHAR(20) NOT NULL DEFAULT 'DRAFT'
+                    CHECK (status IN ('DRAFT', 'COMPLETED')),
+    created_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
+    completed_at    TIMESTAMP,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_stock_opnames_location_date ON stock.stock_opnames(location_id, opname_date);
+
+CREATE TABLE stock.stock_opname_items (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    opname_id       UUID NOT NULL REFERENCES stock.stock_opnames(id) ON DELETE CASCADE,
+    product_id      UUID NOT NULL /* -> master.products (FK lintas modul dilepas) */,
+    condition       VARCHAR(20) NOT NULL
+                    CHECK (condition IN ('GOOD', 'OBBF', 'SPOILED')),
+    system_qty      INTEGER NOT NULL,                             -- qty di sistem saat opname
+    actual_qty      INTEGER NOT NULL,                             -- qty fisik
+    discrepancy     INTEGER GENERATED ALWAYS AS (actual_qty - system_qty) STORED,
+    notes           TEXT,
+    UNIQUE (opname_id, product_id, condition)
+);
+
+-- ── Trigger updated_at ─────────────────────────────────────────────
+-- Fungsinya dibuat sekali di V001; di sini hanya pemasangannya, supaya
+-- trigger sebuah tabel bisa ditemukan di berkas yang sama dengan tabelnya.
+
+-- Stock & production
+CREATE TRIGGER set_updated_at BEFORE UPDATE ON stock.stock_locations
+FOR EACH ROW EXECUTE FUNCTION trg_set_updated_at();
+CREATE TRIGGER set_updated_at BEFORE UPDATE ON stock.production_batches
+FOR EACH ROW EXECUTE FUNCTION trg_set_updated_at();
+CREATE TRIGGER set_updated_at BEFORE UPDATE ON stock.stock_balances
+FOR EACH ROW EXECUTE FUNCTION trg_set_updated_at();
+CREATE TRIGGER set_updated_at BEFORE UPDATE ON stock.stock_opnames
+FOR EACH ROW EXECUTE FUNCTION trg_set_updated_at();

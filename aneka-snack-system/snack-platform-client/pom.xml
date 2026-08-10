@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.anekasnack</groupId>
+        <artifactId>aneka-snack-system</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>snack-platform-client</artifactId>
+    <name>snack-platform-client</name>
+    <description>Kontrak publik domain platform: interface + DTO (Java record).
+        Satu-satunya modul domain platform yang boleh di-import modul lain (PDD 2.4.1).</description>
+
+    <!-- Kontrak harus pure Java agar tidak menyeret framework ke classpath
+         modul pemanggil. snack-common aman: dependency Spring-nya optional
+         (tidak transitif), dan class yang dipakai dari sini (interface
+         ErrorCode) pure Java — dijaga ArchUnit. -->
+    <dependencies>
+        <dependency>
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-common</artifactId>
+        </dependency>
+    </dependencies>
+</project>

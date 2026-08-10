@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.anekasnack</groupId>
+        <artifactId>aneka-snack-system</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>snack-sales</artifactId>
+    <name>snack-sales</name>
+    <description>Modul impl domain sales: controller, service, repository, entity, model.
+        Tidak boleh di-import modul domain lain (PDD 2.4.1).</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-platform-client</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <!-- StockCondition (GOOD/OBBF/SPOILED) dipakai di stock return, refund item, balance stock -->
+        <dependency>
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-stock-client</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <!-- Konsumsi OutletClient & ProductClient: nama outlet/produk untuk response
+                 invoice, aktivitas, dan piutang. FK-nya UUID polos (PDD §2.4.2), jadi
+                 pelabelan HARUS lewat client — bukan join lintas schema. -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-master-client</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <!-- Konsumsi UserClient: nama sales pada riwayat kunjungan & tabel invoice. -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-auth-client</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <dependency>
+            <!-- Anotasi @PreAuthorize di controller; filter chain-nya milik snack-auth. -->
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+        <dependency>
+            <!-- @ParameterObject di controller: Pageable tampil sebagai query
+                 param page/size/sort di Swagger (bukan objek JSON). -->
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-common</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <!-- Test-only: slice test meng-@Import SecurityConfig + JwtAuthenticationFilter
+                 snack-auth agar rantai otorisasi @PreAuthorize teruji nyata. -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-auth</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- ControllerTestSupport bersama (mint JWT + mock otorisasi). -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-auth</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- Basis PostgresIT bersama (container singleton, V001+V002). -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-platform</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- @WebMvcTest + MockMvc (Boot 4 memisahkannya dari starter-test). -->
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- Rantai otorisasi @PreAuthorize diuji nyata lewat token, bukan @WithMockUser. -->
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-testcontainers</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- Testcontainers 2.x (dikelola BOM Boot 4.1) memakai artifactId ber-prefix. -->
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!-- Default surefire hanya *Test; SalesRepositoryIT ikut
+                         dijalankan `mvn test` (pola snack-master). Butuh Docker. -->
+                    <includes>
+                        <include>**/*Test.java</include>
+                        <include>**/*IT.java</include>
+                    </includes>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

@@ -1,0 +1,77 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Token semantik MIRROR @anekasnack/theme (packages/theme/src/tokens.ts) — arah visual
+ * final 1b "Karak Kaliang". Nama variabel IDENTIK dengan apps/web/src/app/globals.css.
+ * Format channel RGB dipakai supaya NativeWind bisa menyisipkan <alpha-value>.
+ * JANGAN hardcode hex di komponen.
+ */
+@layer base {
+  :root {
+    --background: 246 248 247;
+    --foreground: 14 31 27;
+    --card: 255 255 255;
+    --card-foreground: 14 31 27;
+    --muted: 237 242 240;
+    --muted-foreground: 92 113 108;
+    --hint: 90 109 104; /* teks petunjuk — WCAG AA */
+    --decor: 107 128 123; /* dekoratif saja: versi, placeholder */
+    --border: 218 228 225;
+    --input: 218 228 225;
+    --ring: 14 122 107;
+
+    --primary: 14 122 107;
+    --primary-hover: 11 101 90;
+    --primary-foreground: 255 255 255;
+    --primary-soft: 215 236 232;
+    --primary-strong: 11 101 90;
+
+    --success: 28 127 78;
+    --success-soft: 223 240 231;
+    --success-strong: 21 95 59;
+    --warning: 194 135 26;
+    --warning-soft: 247 235 210;
+    --warning-strong: 138 94 12;
+    --danger: 179 55 44;
+    --danger-soft: 248 225 222;
+    --danger-strong: 139 42 33;
+    --info: 38 101 143;
+    --info-soft: 224 235 243;
+    --info-strong: 31 84 120;
+  }
+
+  .dark:root {
+    --background: 10 20 18;
+    --foreground: 233 242 239;
+    --card: 16 30 27;
+    --card-foreground: 233 242 239;
+    --muted: 23 40 36;
+    --muted-foreground: 138 163 157;
+    --hint: 126 154 148;
+    --decor: 107 133 128;
+    --border: 33 51 47;
+    --input: 33 51 47;
+    --ring: 53 194 172;
+
+    --primary: 53 194 172;
+    --primary-hover: 84 214 193;
+    --primary-foreground: 6 33 32;
+    --primary-soft: 15 51 48;
+    --primary-strong: 53 194 172;
+
+    --success: 79 179 123;
+    --success-soft: 21 46 32;
+    --success-strong: 79 179 123;
+    --warning: 224 177 85;
+    --warning-soft: 51 40 19;
+    --warning-strong: 224 177 85;
+    --danger: 233 107 92;
+    --danger-soft: 51 32 28;
+    --danger-strong: 239 160 151;
+    --info: 95 168 214;
+    --info-soft: 21 38 52;
+    --info-strong: 95 168 214;
+  }
+}

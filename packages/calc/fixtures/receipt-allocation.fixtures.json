@@ -1,0 +1,51 @@
+[
+  {
+    "name": "FIFO penuh 2 invoice + 1 partial (contoh kontrak §8.5)",
+    "invoices": [
+      { "invoiceId": "A", "issuedAt": "2026-05-01T10:00:00", "outstanding": 100000 },
+      { "invoiceId": "B", "issuedAt": "2026-05-02T10:00:00", "outstanding": 100000 },
+      { "invoiceId": "C", "issuedAt": "2026-05-03T10:00:00", "outstanding": 100000 }
+    ],
+    "payAmount": 250000,
+    "expected": {
+      "totalAllocated": 250000,
+      "unallocated": 0,
+      "allocations": [
+        { "invoiceId": "A", "allocatedAmount": 100000, "remainingOutstanding": 0, "status": "PAID" },
+        { "invoiceId": "B", "allocatedAmount": 100000, "remainingOutstanding": 0, "status": "PAID" },
+        { "invoiceId": "C", "allocatedAmount": 50000, "remainingOutstanding": 50000, "status": "PARTIAL" }
+      ]
+    }
+  },
+  {
+    "name": "urutan input tidak terurut -> tetap oldest-first",
+    "invoices": [
+      { "invoiceId": "C", "issuedAt": "2026-05-03T10:00:00", "outstanding": 100000 },
+      { "invoiceId": "A", "issuedAt": "2026-05-01T10:00:00", "outstanding": 40000 },
+      { "invoiceId": "B", "issuedAt": "2026-05-02T10:00:00", "outstanding": 100000 }
+    ],
+    "payAmount": 60000,
+    "expected": {
+      "totalAllocated": 60000,
+      "unallocated": 0,
+      "allocations": [
+        { "invoiceId": "A", "allocatedAmount": 40000, "remainingOutstanding": 0, "status": "PAID" },
+        { "invoiceId": "B", "allocatedAmount": 20000, "remainingOutstanding": 80000, "status": "PARTIAL" }
+      ]
+    }
+  },
+  {
+    "name": "overpay -> unallocated sisa",
+    "invoices": [
+      { "invoiceId": "A", "issuedAt": "2026-05-01T10:00:00", "outstanding": 30000 }
+    ],
+    "payAmount": 50000,
+    "expected": {
+      "totalAllocated": 30000,
+      "unallocated": 20000,
+      "allocations": [
+        { "invoiceId": "A", "allocatedAmount": 30000, "remainingOutstanding": 0, "status": "PAID" }
+      ]
+    }
+  }
+]

@@ -1,0 +1,47 @@
+import {
+  ArrowLeftRight,
+  Boxes,
+  ClipboardList,
+  FileText,
+  Inbox,
+  LayoutDashboard,
+  Layers,
+  Package,
+  Receipt,
+  Route,
+  Settings2,
+  ShieldCheck,
+  Store,
+  Tags,
+  Truck,
+  TrendingUp,
+  Undo2,
+  Users,
+  Warehouse,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import type { NavIcon } from "@/shared/nav/nav-config";
+
+/** Pemetaan nama ikon di nav-config → komponen Lucide. Satu-satunya tempat ikon nav. */
+export const NAV_ICONS: Record<NavIcon, LucideIcon> = {
+  dashboard: LayoutDashboard,
+  product: Package,
+  outlet: Store,
+  pricing: Tags,
+  route: Route,
+  trip: Truck,
+  refund: Undo2,
+  receivable: Receipt,
+  report: FileText,
+  forecast: TrendingUp,
+  user: Users,
+  audit: ShieldCheck,
+  settings: Settings2,
+  master: Boxes,
+  stock: Warehouse,
+  batch: Layers,
+  movement: ArrowLeftRight,
+  opname: ClipboardList,
+  cargo: Truck,
+  inbox: Inbox,
+};
