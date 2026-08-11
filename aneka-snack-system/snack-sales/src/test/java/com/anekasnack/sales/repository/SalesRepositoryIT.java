@@ -5,6 +5,8 @@ import com.anekasnack.master.client.OutletClient;
 import com.anekasnack.master.client.ProductClient;
 import com.anekasnack.platform.testsupport.PostgresIT;
 import com.anekasnack.sales.entity.Activity;
+import com.anekasnack.sales.entity.ActivityKind;
+import com.anekasnack.sales.entity.ActivityStatus;
 import com.anekasnack.sales.entity.Invoice;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -67,6 +69,18 @@ class SalesRepositoryIT extends PostgresIT {
         return (UUID) em
                 .createNativeQuery("select id from master.outlets where name = :name")
                 .setParameter("name", name)
+                .getSingleResult();
+    }
+
+    /** Trip seed satu-satunya (V010) — dipakai activity walk-in yang dibuat test. */
+    private UUID tripId() {
+        return (UUID) em.createNativeQuery("select id from trip.trips limit 1").getSingleResult();
+    }
+
+    private UUID salesUserId() {
+        return (UUID) em
+                .createNativeQuery("select id from auth.users where email = :email")
+                .setParameter("email", "sales@anekasnack.com")
                 .getSingleResult();
     }
 
@@ -158,7 +172,7 @@ class SalesRepositoryIT extends PostgresIT {
     @Test
     void findByOutletIdMengurutkanInvoiceTerbaruDulu() {
         List<Invoice> invoices = invoiceRepository
-                .findByOutletId(outletId("Toko Sumber Rejeki"), PAGE).getContent();
+                .search(outletId("Toko Sumber Rejeki"), null, PAGE).getContent();
 
         assertThat(invoices).hasSize(4);
         assertThat(invoices).isSortedAccordingTo(
@@ -169,7 +183,7 @@ class SalesRepositoryIT extends PostgresIT {
     @Test
     void findActivitiesTermasukYangDibatalkan() {
         List<Activity> activities = activityRepository
-                .findByOutletId(outletId("Kedai Uni Ros"), PAGE).getContent();
+                .search(outletId("Kedai Uni Ros"), null, null, null, PAGE).getContent();
 
         assertThat(activities).singleElement().satisfies(a -> {
             assertThat(a.getStatus().name()).isEqualTo("CANCELED");
@@ -180,9 +194,44 @@ class SalesRepositoryIT extends PostgresIT {
     @Test
     void fotoDiambilSehalamanSekaligusLewatIn() {
         List<UUID> activityIds = activityRepository
-                .findByOutletId(outletId("Toko Sumber Rejeki"), PAGE).getContent()
+                .search(outletId("Toko Sumber Rejeki"), null, null, null, PAGE).getContent()
                 .stream().map(Activity::getId).toList();
 
         assertThat(photoRepository.findByActivityIdIn(activityIds)).hasSize(3);
+    }
+
+    /**
+     * Walk-in TERBACA saat outletId tidak disebut — dijalankan ke Postgres asli karena
+     * inilah tepatnya yang tak bisa dibuktikan dengan mock: aturan `NULL = ?` selalu
+     * unknown adalah perilaku SQL, bukan perilaku Java. Predikat lama
+     * (`a.outletId = :outletId`) menjadikan seluruh penjualan walk-in tak terjangkau
+     * endpoint mana pun, dan tak ada satu pun test yang gagal karenanya.
+     */
+    @Test
+    void searchTanpaOutletIdMenjangkauWalkInYangOutletIdNyaNULL() {
+        Activity walkIn = new Activity();
+        walkIn.setTripId(tripId());
+        walkIn.setKind(ActivityKind.WALK_IN);
+        walkIn.setOutletId(null);
+        walkIn.setSalesUserId(salesUserId());
+        walkIn.setStatus(ActivityStatus.COMPLETED);
+        walkIn.setCheckInAt(LocalDateTime.now());
+        walkIn.setCreatedTz("Asia/Makassar");
+        activityRepository.saveAndFlush(walkIn);
+
+        assertThat(activityRepository.search(null, tripId(), null, null, PAGE).getContent())
+                .extracting(Activity::getId).contains(walkIn.getId());
+
+        // Dan ia tetap TIDAK muncul saat sebuah outlet disebut — filternya masih menyaring.
+        assertThat(activityRepository.search(outletId("Kedai Uni Ros"), null, null, null, PAGE)
+                .getContent()).extracting(Activity::getId).doesNotContain(walkIn.getId());
+    }
+
+    /** Filter status menyaring di SQL, bukan setelah halaman terbentuk. */
+    @Test
+    void searchMenyaringStatusDiQueryBukanDiMemori() {
+        assertThat(activityRepository.search(null, tripId(), null, ActivityStatus.CANCELED, PAGE).getContent())
+                .isNotEmpty()
+                .allSatisfy(a -> assertThat(a.getStatus()).isEqualTo(ActivityStatus.CANCELED));
     }
 }

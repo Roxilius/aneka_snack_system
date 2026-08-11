@@ -641,15 +641,43 @@ export function replaceRouteOutlets(
 }
 
 // ── Penjualan, piutang & kunjungan (§7, §8, §13) ─────────────────────────────
-/** Terbaru dulu — urutannya ditetapkan di sini, sama seperti query backend. */
-export const listInvoicesByOutlet = (outletId: string): Invoice[] =>
-  db().invoices
-    .filter((i) => i.outletId === outletId)
+/**
+ * Terbaru dulu — urutannya ditetapkan di sini, sama seperti query backend.
+ *
+ * Kedua filter OPSIONAL, meniru `InvoiceRepository.search`. `outletId` tidak wajib
+ * karena invoice WALK-IN ber-`outletId` null: mewajibkannya membuat penjualan
+ * walk-in tercatat tapi tak pernah terbaca.
+ */
+export const listInvoices = (filter: { outletId?: string; tripId?: string }): Invoice[] =>
+  db()
+    .invoices.filter(
+      (i) =>
+        (!filter.outletId || i.outletId === filter.outletId) &&
+        (!filter.tripId || i.tripId === filter.tripId),
+    )
     .sort((a, b) => (b.issuedAt ?? "").localeCompare(a.issuedAt ?? ""));
 
-export const listActivitiesByOutlet = (outletId: string): Activity[] =>
-  db().activities
-    .filter((a) => a.outletId === outletId)
+/**
+ * Kunjungan tersaring. Ketiga filter OPSIONAL — `undefined` berarti "jangan saring
+ * menurut dimensi itu", meniru `ActivityRepository.search`.
+ *
+ * `outletId` sengaja tidak wajib: walk-in adalah activity TANPA outlet, jadi
+ * mewajibkannya membuat seluruh penjualan walk-in mustahil terbaca. Perbandingan
+ * `a.outletId === outletId` menyaring baris `null` dengan sendirinya, sama seperti
+ * `NULL = ?` di SQL — jadi mode mock dan backend nyata sepakat tanpa perlakuan khusus.
+ */
+export const listActivities = (filter: {
+  outletId?: string;
+  tripId?: string;
+  status?: string;
+}): Activity[] =>
+  db()
+    .activities.filter(
+      (a) =>
+        (!filter.outletId || a.outletId === filter.outletId) &&
+        (!filter.tripId || a.tripId === filter.tripId) &&
+        (!filter.status || a.status === filter.status),
+    )
     .sort((a, b) => b.checkInAt.localeCompare(a.checkInAt));
 
 /**

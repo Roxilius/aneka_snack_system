@@ -1808,6 +1808,23 @@ yang saling bertaut.
 | 8 | **Walk-in tidak punya activity** (`activity_id` NULL, tak ada tabel `walk_in_sales`). Akibatnya owner tak punya satu lini masa per trip — `GET /activities` bahkan mewajibkan `outletId` — dan walk-in yang salah input tak punya jalan mundur: mem-void receipt-nya saja menyisakan invoice walk-in ber-status `UNPAID`, padahal walk-in wajib lunas dan tak ada outlet yang bisa ditagih. Penghambatnya cuma satu kolom: `activities.outlet_id NOT NULL` | `activities.kind ∈ (OUTLET_VISIT, WALK_IN)`, `outlet_id` nullable & dipasangkan lewat CHECK. Activity walk-in dibuat implisit oleh `POST /walk-in-sales`. `GET /activities` menerima `tripId`. Endpoint void walk-in tersendiri jadi **tidak perlu** |
 | 9 | **"Outlet tutup" direkam sebagai `CANCELED`.** Padahal itu hasil kunjungan yang **sah dan benar-benar terjadi**, sedangkan `CANCELED` bermakna "catatan ini keliru, tiadakan". Satu status memikul dua arti, dan owner tak bisa membedakan sales yang mendatangi outlet tertutup dari sales yang salah input lalu membatalkan | `activities.service_type ∈ (NORMAL, CLOSED)`, dipilih saat check-in. `CLOSED` → langsung `COMPLETED`, tanpa transaksi. **Cancel jadi murni** untuk catatan yang keliru |
 
+> **Status jujur temuan 7–9 (per 12 Agu 2026).** Kolom "Yang berlaku sekarang" di atas
+> menyebut KEPUTUSAN rancangannya, dan itu memang sudah terpasang di **skema DB, katalog
+> izin, dan enum/tipe**: `receipts.status/voided_at/void_reason`, `activities.kind`,
+> `activities.service_type`, `PERMISSIONS.RECEIPT_VOID`, `ErrorCode.RECEIPT_ALREADY_VOID`
+> & `RECEIPT_SPANS_OTHER_INVOICES`. **Endpoint-nya belum ada satu pun** — tidak ada
+> `ReceiptController`, `ActivityController`, maupun `WalkInSaleController`, sebab semuanya
+> sisi TULIS penjualan (TECH_DEBT T-2). Jangan membaca tabel ini sebagai daftar API yang
+> sudah bisa dipanggil.
+>
+> Satu bagian temuan 8 yang **sudah** dikerjakan karena ia sisi BACA: `GET /activities`
+> kini menerima `?tripId=` dan `?status=`, dan `outletId` menjadi **opsional**. Ini bukan
+> kemewahan — DDL memaksa `kind = 'WALK_IN'` punya `outlet_id IS NULL`, sedangkan query
+> lamanya `where a.outletId = :outletId`. Karena `NULL = ?` tidak pernah benar di SQL,
+> seluruh penjualan walk-in **mustahil terbaca lewat endpoint mana pun**, berapa pun
+> nilai yang dikirim. Dijaga `SalesRepositoryIT` ke Postgres asli, sebab itu perilaku SQL
+> yang tak bisa dibuktikan dengan mock.
+
 Efek sampingnya: temuan 8 dan 9 membuat pembatalan walk-in dan pencatatan outlet tutup
 tidak lagi butuh mekanisme sendiri-sendiri — keduanya jatuh ke aturan yang sudah ada.
 Satu outlet kini boleh punya beberapa activity per trip (tutup saat pergi, buka saat

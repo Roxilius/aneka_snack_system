@@ -2,12 +2,15 @@ package com.anekasnack.sales.service.impl;
 
 import com.anekasnack.auth.client.UserClient;
 import com.anekasnack.auth.client.UserClientResponse;
+import com.anekasnack.platform.client.ErrorCode;
 import com.anekasnack.master.client.OutletClient;
 import com.anekasnack.master.client.OutletClientResponse;
 import com.anekasnack.master.client.ProductClient;
 import com.anekasnack.master.client.ProductClientResponse;
 import com.anekasnack.sales.entity.Activity;
+import com.anekasnack.sales.entity.ActivityKind;
 import com.anekasnack.sales.entity.ActivityPhoto;
+import com.anekasnack.sales.entity.ActivityStatus;
 import com.anekasnack.sales.entity.Invoice;
 import com.anekasnack.sales.entity.InvoiceItem;
 import com.anekasnack.sales.model.ActivityPhotoResponse;
@@ -23,6 +26,7 @@ import com.anekasnack.sales.repository.ReceivableRepository;
 import com.anekasnack.sales.repository.ReceivableSummary;
 import com.anekasnack.sales.repository.SalesTotal;
 import com.anekasnack.sales.service.OutletSalesService;
+import com.anekasnack.common.exception.BusinessException;
 import com.anekasnack.common.paging.PageResponses;
 import com.anekasnack.common.web.PageResponse;
 import lombok.RequiredArgsConstructor;
@@ -35,6 +39,7 @@ import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -63,9 +68,10 @@ public class OutletSalesServiceImpl implements OutletSalesService {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<InvoiceResponse> listInvoices(UUID outletId, Pageable pageable) {
-        Page<Invoice> page = invoiceRepository.findByOutletId(outletId, pageable);
-        String outletName = outletName(outletId);
+    public PageResponse<InvoiceResponse> listInvoices(UUID outletId, UUID tripId,
+                                                      Pageable pageable) {
+        requireScope(outletId, tripId);
+        Page<Invoice> page = invoiceRepository.search(outletId, tripId, pageable);
 
         List<UUID> invoiceIds = page.getContent().stream().map(Invoice::getId).toList();
         // `in ()` kosong bukan SQL yang sah — halaman tanpa invoice berhenti di sini.
@@ -81,7 +87,14 @@ public class OutletSalesServiceImpl implements OutletSalesService {
         Map<UUID, ProductClientResponse> products = productIds.isEmpty()
                 ? Map.of() : productClient.getProducts(productIds);
 
-        return PageResponses.from(page.map(invoice -> toResponse(invoice, outletName,
+        // Per baris, sebab satu halaman kini bisa melintasi outlet (dan memuat walk-in
+        // yang tak punya outlet) — persis alasan yang sama seperti di listActivities.
+        Map<UUID, String> outletNames = outletNames(
+                page.getContent().stream().map(Invoice::getOutletId)
+                        .filter(Objects::nonNull).collect(Collectors.toSet()));
+
+        return PageResponses.from(page.map(invoice -> toResponse(invoice,
+                invoice.getOutletId() == null ? null : outletNames.get(invoice.getOutletId()),
                 itemsByInvoice.getOrDefault(invoice.getId(), List.of()), products)));
     }
 
@@ -111,9 +124,11 @@ public class OutletSalesServiceImpl implements OutletSalesService {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<ActivityResponse> listActivities(UUID outletId, Pageable pageable) {
-        Page<Activity> page = activityRepository.findByOutletId(outletId, pageable);
-        String outletName = outletName(outletId);
+    public PageResponse<ActivityResponse> listActivities(UUID outletId, UUID tripId,
+                                                         ActivityKind kind, ActivityStatus status,
+                                                         Pageable pageable) {
+        requireScope(outletId, tripId);
+        Page<Activity> page = activityRepository.search(outletId, tripId, kind, status, pageable);
 
         List<UUID> activityIds = page.getContent().stream().map(Activity::getId).toList();
         // `in ()` kosong bukan SQL yang sah — halaman tanpa kunjungan berhenti di sini.
@@ -124,9 +139,38 @@ public class OutletSalesServiceImpl implements OutletSalesService {
         Map<UUID, String> salesNames = userNames(
                 page.getContent().stream().map(Activity::getSalesUserId).collect(Collectors.toSet()));
 
-        return PageResponses.from(page.map(activity -> toResponse(activity, outletName,
+        // Dilabeli PER BARIS, bukan sekali untuk seluruh halaman: sejak outletId
+        // opsional, satu halaman bisa memuat beberapa outlet sekaligus (dan walk-in
+        // yang tak punya outlet). Memakai satu nama untuk semua baris akan menempelkan
+        // nama outlet yang keliru pada kunjungan milik outlet lain — salah yang tidak
+        // terlihat sebagai error, cuma sebagai data yang membingungkan owner.
+        Map<UUID, String> outletNames = outletNames(
+                page.getContent().stream().map(Activity::getOutletId)
+                        .filter(Objects::nonNull).collect(Collectors.toSet()));
+
+        return PageResponses.from(page.map(activity -> toResponse(activity,
+                activity.getOutletId() == null ? null : outletNames.get(activity.getOutletId()),
                 salesNames.get(activity.getSalesUserId()),
                 photos.getOrDefault(activity.getId(), List.of()))));
+    }
+
+    /**
+     * Salah satu lingkup WAJIB (API_CONTRACT §7.5, §8.3).
+     *
+     * <p>Bukan sekadar formalitas: tanpa aturan ini daftar polos mengembalikan SELURUH
+     * baris se-perusahaan — daftar tak berbatas yang belum ada layarnya (TECH_DEBT
+     * T-4), dan biayanya baru terasa setelah data lapangan menumpuk. Yang dilonggarkan
+     * hanyalah keharusan lingkupnya berupa OUTLET; walk-in tak punya outlet, jadi
+     * {@code tripId} harus boleh menggantikannya.</p>
+     */
+    private static void requireScope(UUID outletId, UUID tripId) {
+        if (outletId == null && tripId == null) {
+            // Pesannya menyebut KEDUA nama parameter: `BusinessException` snack-common
+            // hanya membawa code + message (tanpa peta field), jadi kalimat inilah
+            // satu-satunya petunjuk yang sampai ke pemanggil.
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Sebutkan outletId atau tripId");
+        }
     }
 
     // ── Pelabelan lintas modul ───────────────────────────────────────────────
@@ -142,6 +186,17 @@ public class OutletSalesServiceImpl implements OutletSalesService {
         return outletClient.getOutlet(outletId)
                 .map(OutletClientResponse::name)
                 .orElse(null);
+    }
+
+    /**
+     * Nama beberapa outlet sekaligus. Outlet yang sudah dihapus TIDAK muncul di peta —
+     * pemanggilnya menerjemahkan ketidakhadiran itu jadi label {@code null}, sama
+     * seperti {@link #outletName(UUID)} untuk satu outlet.
+     */
+    private Map<UUID, String> outletNames(Collection<UUID> outletIds) {
+        if (outletIds.isEmpty()) return Map.of();
+        return outletClient.getOutlets(outletIds).entrySet().stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().name()));
     }
 
     private Map<UUID, String> userNames(Collection<UUID> userIds) {
@@ -165,7 +220,8 @@ public class OutletSalesServiceImpl implements OutletSalesService {
                         item.getQty(), item.getUnitPrice(), item.getSubtotal()))
                 .toList();
 
-        return new InvoiceResponse(invoice.getId(), invoice.getDocNo(), invoice.getOutletId(),
+        return new InvoiceResponse(invoice.getId(), invoice.getDocNo(), invoice.getTripId(),
+                invoice.getOutletId(),
                 outletName, invoice.getTotalAmount(), invoice.getPaidAmount(),
                 // Sisa tagihan dihitung backend: layar tidak boleh mengurangkan sendiri
                 // dua angka uang (conventions.md §1).
@@ -177,6 +233,7 @@ public class OutletSalesServiceImpl implements OutletSalesService {
     private ActivityResponse toResponse(Activity activity, String outletName,
                                         String salesUserName, List<ActivityPhoto> photos) {
         return new ActivityResponse(activity.getId(), activity.getTripId(),
+                activity.getKind(), activity.getServiceType(),
                 activity.getOutletId(), outletName, activity.getSalesUserId(), salesUserName,
                 activity.getStatus(), activity.getCheckInAt(),
                 activity.getCheckInLat(), activity.getCheckInLng(),

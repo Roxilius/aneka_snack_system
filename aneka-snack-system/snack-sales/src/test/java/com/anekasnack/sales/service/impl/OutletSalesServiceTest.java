@@ -6,6 +6,7 @@ import com.anekasnack.master.client.OutletClient;
 import com.anekasnack.master.client.OutletClientResponse;
 import com.anekasnack.master.client.ProductClient;
 import com.anekasnack.sales.entity.Activity;
+import com.anekasnack.sales.entity.ActivityKind;
 import com.anekasnack.sales.entity.ActivityStatus;
 import com.anekasnack.sales.model.ActivityResponse;
 import com.anekasnack.sales.model.ReceivableResponse;
@@ -32,7 +33,9 @@ import org.springframework.data.domain.Pageable;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -92,7 +95,7 @@ class OutletSalesServiceTest {
         assertThat(response.totalAmount()).isEqualTo(201000L);
         assertThat(response.invoiceCount()).isEqualTo(2L);
         assertThat(response.days()).as("periode ikut dikirim agar layar tak menebaknya").isEqualTo(30);
-        verify(invoiceRepository, never()).findByOutletId(any(), any());
+        verify(invoiceRepository, never()).search(any(), any(), any());
     }
 
     /** Batas waktunya benar-benar `days` hari ke belakang, bukan angka yang dikarang. */
@@ -173,16 +176,17 @@ class OutletSalesServiceTest {
 
     @Test
     void listActivitiesMelabeliNamaSalesLewatUserClientSecaraBatch() {
-        stubOutlet();
         UUID salesId = UUID.randomUUID();
         Activity activity = activity(salesId);
-        when(activityRepository.findByOutletId(outletId, PAGE))
+        when(activityRepository.search(outletId, null, null, null, PAGE))
                 .thenReturn(new PageImpl<>(List.of(activity), PAGE, 1));
         when(photoRepository.findByActivityIdIn(List.of(activity.getId()))).thenReturn(List.of());
+        when(outletClient.getOutlets(Set.of(outletId))).thenReturn(Map.of(
+                outletId, new OutletClientResponse(outletId, "Toko Sumber Rejeki", "ACTIVE")));
         when(userClient.getUsers(any())).thenReturn(List.of(
                 new UserClientResponse(salesId, "Uda Budi", "sales@anekasnack.com")));
 
-        PageResponse<ActivityResponse> page = service.listActivities(outletId, PAGE);
+        PageResponse<ActivityResponse> page = service.listActivities(outletId, null, null, null, PAGE);
 
         assertThat(page.content()).singleElement().satisfies(a -> {
             assertThat(a.salesUserName()).isEqualTo("Uda Budi");
@@ -191,6 +195,84 @@ class OutletSalesServiceTest {
         // BATCH, bukan per baris: melabeli satu-satu menghasilkan N+1 lintas modul.
         verify(userClient).getUsers(any());
         verify(userClient, never()).getUser(any());
+        verify(outletClient, never()).getOutlet(any());
+    }
+
+    /**
+     * Walk-in adalah activity TANPA outlet (DDL memaksa `outlet_id IS NULL` untuk
+     * `kind = WALK_IN`). Sebelum 12 Agu 2026 predikatnya `a.outletId = :outletId`,
+     * yang tidak pernah benar untuk baris itu — `NULL = ?` selalu unknown di SQL —
+     * sehingga SELURUH penjualan walk-in mustahil terbaca lewat endpoint mana pun.
+     *
+     * <p>Dua hal yang dijaga di sini sekaligus: barisnya benar-benar terbawa saat
+     * `outletId` tidak disebut, dan `outletName` tidak boleh ikut memanggil
+     * `OutletClient` untuk id yang null.</p>
+     */
+    @Test
+    void listActivitiesTanpaOutletIdMembawaWalkInYangTakPunyaOutlet() {
+        UUID tripId = UUID.randomUUID();
+        UUID salesId = UUID.randomUUID();
+        Activity walkIn = activity(salesId);
+        walkIn.setKind(ActivityKind.WALK_IN);
+        walkIn.setOutletId(null);
+        when(activityRepository.search(null, tripId, null, null, PAGE))
+                .thenReturn(new PageImpl<>(List.of(walkIn), PAGE, 1));
+        when(photoRepository.findByActivityIdIn(List.of(walkIn.getId()))).thenReturn(List.of());
+        when(userClient.getUsers(any())).thenReturn(List.of(
+                new UserClientResponse(salesId, "Uda Budi", "sales@anekasnack.com")));
+
+        PageResponse<ActivityResponse> page = service.listActivities(null, tripId, null, null, PAGE);
+
+        assertThat(page.content()).singleElement().satisfies(a -> {
+            assertThat(a.kind()).isEqualTo(ActivityKind.WALK_IN);
+            assertThat(a.outletId()).isNull();
+            assertThat(a.outletName()).isNull();
+        });
+        verify(outletClient, never()).getOutlets(any());
+    }
+
+    /**
+     * Satu halaman kini bisa memuat beberapa outlet sekaligus. Melabelinya dengan
+     * SATU nama — seperti yang dilakukan `listInvoices` yang memang selalu ber-lingkup
+     * satu outlet — akan menempelkan nama outlet yang keliru pada kunjungan milik
+     * outlet lain: salah yang tidak memunculkan error, hanya data yang menyesatkan.
+     */
+    @Test
+    void listActivitiesMelabeliOutletPerBarisSaatHalamanMelintasiOutlet() {
+        UUID tripId = UUID.randomUUID();
+        UUID salesId = UUID.randomUUID();
+        UUID outletLain = UUID.randomUUID();
+        Activity a1 = activity(salesId);
+        Activity a2 = activity(salesId);
+        a2.setOutletId(outletLain);
+        when(activityRepository.search(null, tripId, null, null, PAGE))
+                .thenReturn(new PageImpl<>(List.of(a1, a2), PAGE, 2));
+        when(photoRepository.findByActivityIdIn(any())).thenReturn(List.of());
+        when(outletClient.getOutlets(Set.of(outletId, outletLain))).thenReturn(Map.of(
+                outletId, new OutletClientResponse(outletId, "Toko Sumber Rejeki", "ACTIVE"),
+                outletLain, new OutletClientResponse(outletLain, "Kedai Uni Ros", "ACTIVE")));
+        when(userClient.getUsers(any())).thenReturn(List.of(
+                new UserClientResponse(salesId, "Uda Budi", "sales@anekasnack.com")));
+
+        PageResponse<ActivityResponse> page = service.listActivities(null, tripId, null, null, PAGE);
+
+        assertThat(page.content()).extracting(ActivityResponse::outletName)
+                .containsExactly("Toko Sumber Rejeki", "Kedai Uni Ros");
+        // SATU panggilan untuk seluruh halaman, bukan satu per baris.
+        verify(outletClient).getOutlets(any());
+    }
+
+    /** Filter diteruskan apa adanya ke repository — bukan disaring lagi di memori. */
+    @Test
+    void listActivitiesMeneruskanFilterTripDanStatusKeRepository() {
+        UUID tripId = UUID.randomUUID();
+        when(activityRepository.search(null, tripId, null, ActivityStatus.COMPLETED, PAGE))
+                .thenReturn(new PageImpl<>(List.of(), PAGE, 0));
+
+        assertThat(service.listActivities(null, tripId, null, ActivityStatus.COMPLETED, PAGE).content())
+                .isEmpty();
+
+        verify(activityRepository).search(null, tripId, null, ActivityStatus.COMPLETED, PAGE);
     }
 
     /**
@@ -199,23 +281,22 @@ class OutletSalesServiceTest {
      */
     @Test
     void listActivitiesHalamanKosongTidakMemanggilQueryIn() {
-        stubOutlet();
-        when(activityRepository.findByOutletId(outletId, PAGE))
+        when(activityRepository.search(outletId, null, null, null, PAGE))
                 .thenReturn(new PageImpl<>(List.of(), PAGE, 0));
 
-        assertThat(service.listActivities(outletId, PAGE).content()).isEmpty();
+        assertThat(service.listActivities(outletId, null, null, null, PAGE).content()).isEmpty();
 
         verify(photoRepository, never()).findByActivityIdIn(any());
         verify(userClient, never()).getUsers(any());
+        verify(outletClient, never()).getOutlets(any());
     }
 
     @Test
     void listInvoicesHalamanKosongTidakMemanggilQueryIn() {
-        stubOutlet();
-        when(invoiceRepository.findByOutletId(outletId, PAGE))
+        when(invoiceRepository.search(outletId, null, PAGE))
                 .thenReturn(new PageImpl<>(List.of(), PAGE, 0));
 
-        assertThat(service.listInvoices(outletId, PAGE).content()).isEmpty();
+        assertThat(service.listInvoices(outletId, null, PAGE).content()).isEmpty();
 
         verify(invoiceItemRepository, never()).findByInvoiceIdIn(any());
         verify(productClient, never()).getProducts(any());

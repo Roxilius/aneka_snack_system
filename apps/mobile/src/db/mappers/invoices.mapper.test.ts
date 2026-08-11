@@ -7,6 +7,7 @@ function makeRow(over: Partial<InvoiceRow> = {}): InvoiceRow {
   return {
     id: "I1",
     docNo: "INV/2026/07/0001",
+    tripId: "T1",
     outletId: "O1",
     outletName: "Toko Sederhana",
     totalAmount: 240_000,
@@ -27,6 +28,7 @@ describe("invoiceToDomain", () => {
     expect(invoiceToDomain(makeRow())).toEqual({
       id: "I1",
       docNo: "INV/2026/07/0001",
+      tripId: "T1",
       outletId: "O1",
       outletName: "Toko Sederhana",
       totalAmount: 240_000,
@@ -69,6 +71,16 @@ describe("invoiceToDomain", () => {
     expect(invoiceToDomain(makeRow({ items: "[[[" })).items).toEqual([]);
   });
 
+  /**
+   * Baris yang di-pull SEBELUM `trip_id` ada tetap terbaca. Kolomnya nullable hanya
+   * demi baris lama itu — di backend `invoices.trip_id` NOT NULL — dan membiarkan
+   * `undefined` bocor ke tipe domain akan memaksa setiap pemanggil menangani dua
+   * bentuk untuk keadaan yang bersifat sementara.
+   */
+  it("baris cache lama tanpa tripId tidak menggagalkan pembacaan", () => {
+    expect(invoiceToDomain(makeRow({ tripId: null })).tripId).toBe("");
+  });
+
   it("memetakan daftar dengan urutan terjaga", () => {
     expect(invoicesToDomain([makeRow({ id: "A" }), makeRow({ id: "B" })]).map((i) => i.id)).toEqual([
       "A",
@@ -83,6 +95,7 @@ describe("invoiceToRow", () => {
     const invoice: Invoice = {
       id: "I1",
       docNo: "INV/2026/07/0002",
+      tripId: "T1",
       totalAmount: 50_000,
       status: "UNPAID",
       createdTz: "Asia/Jakarta",
@@ -97,6 +110,7 @@ describe("invoiceToRow", () => {
       invoiceToRow({
         id: "I1",
         docNo: "X",
+        tripId: "T1",
         totalAmount: 1,
         status: "UNPAID",
         createdTz: "Asia/Jakarta",

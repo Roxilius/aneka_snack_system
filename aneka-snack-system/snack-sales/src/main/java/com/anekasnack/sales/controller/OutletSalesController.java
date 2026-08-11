@@ -1,5 +1,7 @@
 package com.anekasnack.sales.controller;
 
+import com.anekasnack.sales.entity.ActivityKind;
+import com.anekasnack.sales.entity.ActivityStatus;
 import com.anekasnack.sales.model.ActivityResponse;
 import com.anekasnack.sales.model.InvoiceResponse;
 import com.anekasnack.sales.model.ReceivableResponse;
@@ -35,9 +37,15 @@ import java.util.UUID;
  * {@code dashboard:view_owner} definitif owner-only. V002 memberikannya ke OWNER +
  * SALES_STAFF dan mengecualikan WAREHOUSE_STAFF secara eksplisit.</p>
  *
- * <p>Semuanya WAJIB ber-{@code outletId}: tidak ada endpoint "seluruh invoice" di sini.
- * Layar yang membutuhkannya belum ada, dan membuka daftar tanpa filter berarti
- * memutuskan bentuk paginasi & filternya sekarang, tanpa layar yang mengujinya.</p>
+ * <p><b>Setiap daftar WAJIB ber-lingkup, tapi lingkupnya tidak harus outlet</b>
+ * (12 Agu 2026). Tidak ada endpoint "seluruh invoice" di sini: layar yang
+ * membutuhkannya belum ada, dan membuka daftar tanpa filter berarti memutuskan bentuk
+ * paginasi & filternya sekarang tanpa layar yang mengujinya (TECH_DEBT T-4). Yang
+ * berubah: {@code outletId} boleh diganti {@code tripId}. Sebelumnya {@code outletId}
+ * satu-satunya lingkup yang diterima, dan karena dokumen WALK-IN punya
+ * {@code outlet_id IS NULL} — sedangkan {@code NULL = ?} tidak pernah benar di SQL —
+ * seluruh penjualan walk-in bisa TERCATAT tapi tak pernah TERBACA lewat endpoint mana
+ * pun. {@code trip_id} NOT NULL termasuk untuk walk-in, jadi itulah jalan masuknya.</p>
  */
 @RestController
 @RequestMapping("/api")
@@ -49,10 +57,11 @@ public class OutletSalesController {
     @GetMapping("/invoices")
     @PreAuthorize("hasAuthority('invoice:read')")
     public ApiResponse<PageResponse<InvoiceResponse>> listInvoices(
-            @RequestParam UUID outletId,
+            @RequestParam(required = false) UUID outletId,
+            @RequestParam(required = false) UUID tripId,
             @ParameterObject @PageableDefault(size = 20) Pageable pageable,
             HttpServletRequest http) {
-        return ApiResponse.ok(outletSalesService.listInvoices(outletId, pageable),
+        return ApiResponse.ok(outletSalesService.listInvoices(outletId, tripId, pageable),
                 "Operation successful", http.getRequestURI());
     }
 
@@ -83,13 +92,27 @@ public class OutletSalesController {
                 "Operation successful", http.getRequestURI());
     }
 
+    /**
+     * Riwayat kunjungan. Ketiga filter OPSIONAL dan boleh digabung.
+     *
+     * <p><b>{@code outletId} tidak lagi wajib</b> (12 Agu 2026). Sejak walk-in dilipat
+     * menjadi activity, DDL memaksa {@code kind = 'WALK_IN'} punya {@code outlet_id
+     * IS NULL}; mewajibkan {@code outletId} membuat SELURUH penjualan walk-in mustahil
+     * terbaca lewat endpoint mana pun, karena {@code NULL = ?} tidak pernah benar di
+     * SQL. {@code tripId} melengkapinya menjadi "satu lini masa per trip"
+     * (USE_CASES §10.0 temuan 8).</p>
+     */
     @GetMapping("/activities")
     @PreAuthorize("hasAuthority('activity:read')")
     public ApiResponse<PageResponse<ActivityResponse>> listActivities(
-            @RequestParam UUID outletId,
+            @RequestParam(required = false) UUID outletId,
+            @RequestParam(required = false) UUID tripId,
+            @RequestParam(required = false) ActivityKind kind,
+            @RequestParam(required = false) ActivityStatus status,
             @ParameterObject @PageableDefault(size = 20) Pageable pageable,
             HttpServletRequest http) {
-        return ApiResponse.ok(outletSalesService.listActivities(outletId, pageable),
+        return ApiResponse.ok(
+                outletSalesService.listActivities(outletId, tripId, kind, status, pageable),
                 "Operation successful", http.getRequestURI());
     }
 }

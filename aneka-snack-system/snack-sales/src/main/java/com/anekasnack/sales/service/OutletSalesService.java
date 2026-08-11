@@ -1,5 +1,7 @@
 package com.anekasnack.sales.service;
 
+import com.anekasnack.sales.entity.ActivityKind;
+import com.anekasnack.sales.entity.ActivityStatus;
 import com.anekasnack.sales.model.ActivityResponse;
 import com.anekasnack.sales.model.InvoiceResponse;
 import com.anekasnack.sales.model.ReceivableResponse;
@@ -23,8 +25,15 @@ import java.util.UUID;
  */
 public interface OutletSalesService {
 
-    /** Riwayat transaksi satu outlet, terbaru dulu. */
-    PageResponse<InvoiceResponse> listInvoices(UUID outletId, Pageable pageable);
+    /**
+     * Riwayat transaksi, terbaru dulu. {@code outletId} ATAU {@code tripId} wajib —
+     * salah satu; tanpa keduanya {@code VALIDATION_FAILED}.
+     *
+     * <p>Invoice walk-in tidak punya outlet, jadi mewajibkan {@code outletId} membuat
+     * penjualan walk-in tercatat tapi tak pernah terbaca. {@code tripId} adalah jalan
+     * masuknya.</p>
+     */
+    PageResponse<InvoiceResponse> listInvoices(UUID outletId, UUID tripId, Pageable pageable);
 
     /** Total & jumlah invoice satu outlet dalam {@code days} hari terakhir. */
     SalesSummaryResponse salesSummary(UUID outletId, int days);
@@ -36,6 +45,18 @@ public interface OutletSalesService {
      */
     ReceivableResponse receivable(UUID outletId);
 
-    /** Riwayat kunjungan satu outlet beserta fotonya, terbaru dulu. */
-    PageResponse<ActivityResponse> listActivities(UUID outletId, Pageable pageable);
+    /**
+     * Riwayat kunjungan beserta fotonya, terbaru dulu. {@code kind} & {@code status}
+     * opsional.
+     *
+     * <p>{@code outletId} ATAU {@code tripId} wajib ada — salah satu, tidak harus
+     * keduanya (API_CONTRACT §7.5); tanpa keduanya {@code VALIDATION_FAILED}.
+     * {@code outletId} tidak lagi berdiri sendiri karena walk-in adalah activity
+     * TANPA outlet (DDL memaksa {@code outlet_id IS NULL} untuk {@code kind =
+     * WALK_IN}), sehingga mewajibkannya membuat seluruh penjualan walk-in mustahil
+     * dibaca — {@code tripId} adalah jalan masuk ke baris itu.</p>
+     */
+    PageResponse<ActivityResponse> listActivities(UUID outletId, UUID tripId,
+                                                  ActivityKind kind, ActivityStatus status,
+                                                  Pageable pageable);
 }

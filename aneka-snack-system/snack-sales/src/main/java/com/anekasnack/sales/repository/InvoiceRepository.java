@@ -24,8 +24,25 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID> {
      * "Transaksi Terakhir" hanya menampilkan beberapa baris teratas, dan urutan yang
      * bisa diganti pemanggil membuat "terakhir" berarti hal berbeda di tiap layar.</p>
      */
-    @Query("select i from Invoice i where i.outletId = :outletId order by i.issuedAt desc")
-    Page<Invoice> findByOutletId(@Param("outletId") UUID outletId, Pageable pageable);
+    /**
+     * <p><b>{@code outletId} boleh null sejak 12 Agu 2026.</b> Invoice WALK-IN punya
+     * {@code outlet_id IS NULL} — di sini nullable-nya hanya konvensi kolom, TANPA
+     * CHECK penjaga seperti {@code quotations_walk_in_or_outlet} pada quotation yang
+     * melahirkannya. Predikat lama {@code i.outletId = :outletId}
+     * tidak pernah benar untuk baris itu — {@code NULL = ?} selalu unknown di SQL.
+     * Akibatnya penjualan walk-in bisa TERCATAT tapi tak pernah TERBACA: uangnya
+     * masuk database lalu hilang dari setiap layar. {@code tripId} adalah jalan
+     * masuknya, sebab {@code invoices.trip_id} NOT NULL termasuk untuk walk-in.</p>
+     */
+    @Query("""
+            select i from Invoice i
+            where (:outletId is null or i.outletId = :outletId)
+              and (:tripId is null or i.tripId = :tripId)
+            order by i.issuedAt desc
+            """)
+    Page<Invoice> search(@Param("outletId") UUID outletId,
+                         @Param("tripId") UUID tripId,
+                         Pageable pageable);
 
     /**
      * Ringkasan penjualan satu outlet sejak sebuah waktu — dihitung DB, bukan dengan

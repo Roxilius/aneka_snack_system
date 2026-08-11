@@ -7,6 +7,12 @@ import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
 export const invoices = sqliteTable("invoices", {
   id: text("id").primaryKey(),
   docNo: text("doc_no").notNull(),
+  /**
+   * Trip pemilik invoice. NOT NULL di backend; nullable di sini hanya agar baris
+   * cache lama (hasil pull sebelum kolom ini ada) tidak menggagalkan pembacaan —
+   * alasan yang sama dengan `created_tz` di bawah.
+   */
+  tripId: text("trip_id"),
   outletId: text("outlet_id"),
   outletName: text("outlet_name"),
   totalAmount: integer("total_amount").notNull(),

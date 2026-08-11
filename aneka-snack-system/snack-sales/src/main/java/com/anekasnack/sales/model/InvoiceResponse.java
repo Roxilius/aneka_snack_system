@@ -17,6 +17,12 @@ import java.util.UUID;
 public record InvoiceResponse(
         UUID id,
         String docNo,
+        /**
+         * Trip yang melahirkan invoice ini ({@code invoices.trip_id} NOT NULL).
+         * Dikirim karena ia satu-satunya lingkup yang bisa membaca kembali invoice
+         * WALK-IN, yang tidak punya outlet.
+         */
+        UUID tripId,
         UUID outletId,
         String outletName,
         long totalAmount,

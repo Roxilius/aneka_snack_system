@@ -226,6 +226,12 @@ export const lineItemSchema = z.object({
 export const invoiceSchema = z.object({
   id: uuidSchema,
   docNo: z.string(),
+  /**
+   * Lingkup baca satu-satunya bagi invoice WALK-IN, yang tak punya outlet. WAJIB —
+   * `invoices.trip_id` NOT NULL, dan menjadikannya opsional akan mengizinkan payload
+   * yang tak bisa dibaca kembali lewat filter mana pun.
+   */
+  tripId: uuidSchema,
   outletId: uuidSchema.nullish(),
   outletName: z.string().nullish(),
   totalAmount: rupiahSchema,

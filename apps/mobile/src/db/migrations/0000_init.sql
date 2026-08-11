@@ -57,6 +57,7 @@ CREATE TABLE `outlet_product_prices` (
 CREATE TABLE `invoices` (
 	`id` text PRIMARY KEY NOT NULL,
 	`doc_no` text NOT NULL,
+	`trip_id` text,
 	`outlet_id` text,
 	`outlet_name` text,
 	`total_amount` integer NOT NULL,

@@ -1391,7 +1391,12 @@ besar daripada jumlah alokasinya — uang yang fisiknya ada tapi tidak tercatat 
 
 ### 7.5 GET `/activities` (`activity:read`) — **TERSEDIA**
 Query: `?outletId=...` **atau** `?tripId=...` (salah satu **wajib**), opsional `kind`,
-`page`, `size`. Berhalaman; terbaru dulu.
+`status`, `page`, `size`. Berhalaman; terbaru dulu. Tanpa `outletId` maupun `tripId` →
+**400 `VALIDATION_FAILED`**, pesan `"Sebutkan outletId atau tripId"`.
+
+Setiap baris membawa `kind` (`OUTLET_VISIT`/`WALK_IN`) dan `serviceType`
+(`NORMAL`/`CLOSED`) — keduanya WAJIB ada di response; kontrak layar menolak payload
+tanpa itu.
 
 > **`tripId` ditambahkan 12 Agu 2026.** Sebelumnya `outletId` satu-satunya penyaring dan
 > bersifat wajib, sehingga pertanyaan "sales ini hari ini mengerjakan apa" **mustahil
@@ -1493,21 +1498,32 @@ Query: `?outletId=...&status=PENDING&tripId=...&page=0`
 Detail dengan items.
 
 ### 8.4 GET `/invoices` (`invoice:read`) — **TERSEDIA**
-Query: `?outletId=...` (**wajib**), `page`, `size`. Berhalaman; terbaru dulu.
+Query: `?outletId=...` **atau** `?tripId=...` (salah satu **wajib**), `page`, `size`.
+Berhalaman; terbaru dulu.
+
+> **`tripId` ditambahkan 12 Agu 2026, dan `outletId` berhenti menjadi satu-satunya
+> lingkup.** Invoice WALK-IN punya `outlet_id` NULL; karena `NULL = ?` tidak pernah
+> benar di SQL, tidak ada nilai `outletId` apa pun yang bisa mengembalikannya —
+> penjualan walk-in akan tercatat lalu hilang dari setiap layar. `invoices.trip_id`
+> NOT NULL termasuk untuk walk-in, jadi itulah jalan masuknya.
 
 Izin `invoice:read` keluarga TERSENDIRI (alasan sama dengan §7.5); WAREHOUSE_STAFF
 dikecualikan. `outstandingAmount` dihitung backend — layar tidak boleh mengurangkan
 sendiri dua angka uang (conventions.md §1).
 
-Belum tersedia: filter `?status=`, `?tripId=`, `?dueBefore=`, dan daftar TANPA
-`outletId` (membuka daftar tanpa lingkup berarti memutuskan bentuk paginasi &
-filternya sekarang, tanpa layar yang mengujinya).
+Tanpa `outletId` MAUPUN `tripId` → **400 `VALIDATION_FAILED`**, pesan
+`"Sebutkan outletId atau tripId"`.
+
+Belum tersedia: filter `?status=`, `?dueBefore=`, dan daftar benar-benar TANPA lingkup
+(membuka daftar tanpa lingkup berarti memutuskan bentuk paginasi & filternya sekarang,
+tanpa layar yang mengujinya — TECH_DEBT T-4).
 
 **Response 200:**
 ```json
 {
   "id": "...",
   "docNo": "IN-0526-000001",
+  "tripId": "...",
   "outletId": "...",
   "outletName": "Toko Sumber Rejeki",
   "totalAmount": 340000,

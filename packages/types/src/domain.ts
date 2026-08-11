@@ -487,6 +487,12 @@ export interface Quotation extends DocumentTimeZone {
 export interface Invoice extends DocumentTimeZone {
   id: UUID;
   docNo: string;
+  /**
+   * Trip yang melahirkan invoice ini. WAJIB (`invoices.trip_id` NOT NULL), dan itu
+   * yang membuatnya berguna: invoice walk-in tidak punya outlet, sehingga trip adalah
+   * satu-satunya lingkup yang bisa membacanya kembali (`GET /invoices?tripId=`).
+   */
+  tripId: UUID;
   /** `null` pada walk-in (tanpa outlet). */
   outletId?: UUID | null;
   /** Hasil pelabelan `OutletClient`; `null` bila outletnya sudah dihapus. */

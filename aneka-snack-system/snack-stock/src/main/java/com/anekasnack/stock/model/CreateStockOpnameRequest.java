@@ -27,7 +27,7 @@ public record CreateStockOpnameRequest(
         LocalDate opnameDate,
         UUID tripId,
         String notes,
-        @NotEmpty @Valid List<Item> items,
+        @NotEmpty List<@Valid Item> items,
         @NotBlank @ValidTimeZone String createdTz
 ) {
 

@@ -585,6 +585,7 @@ describe("kontrak halaman detail outlet", () => {
     const base = {
       id: UUID_A,
       docNo: "IN-000000-900004",
+      tripId: UUID_B,
       totalAmount: 135000,
       paidAmount: 0,
       outstandingAmount: 135000,
@@ -616,6 +617,7 @@ describe("kontrak halaman detail outlet", () => {
     const base = {
       id: UUID_A,
       docNo: "IN-000000-900004",
+      tripId: UUID_B,
       totalAmount: 135000,
       status: "UNPAID" as const,
     };
@@ -629,6 +631,7 @@ describe("kontrak halaman detail outlet", () => {
     const r = invoiceSchema.safeParse({
       id: UUID_A,
       docNo: "IN-000000-900004",
+      tripId: UUID_B,
       totalAmount: 9000,
       status: "PAID" as const,
       createdTz: "Asia/Jakarta",

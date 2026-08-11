@@ -4,6 +4,10 @@ import com.anekasnack.auth.testsupport.ControllerTestSupport;
 import com.anekasnack.auth.config.RestAuthenticationEntryPoint;
 import com.anekasnack.auth.config.SecurityConfig;
 import com.anekasnack.auth.security.session.SessionCookieProperties;
+import com.anekasnack.platform.client.ErrorCode;
+import com.anekasnack.common.exception.BusinessException;
+import com.anekasnack.sales.entity.ActivityKind;
+import com.anekasnack.sales.entity.ActivityServiceType;
 import com.anekasnack.sales.entity.ActivityStatus;
 import com.anekasnack.sales.entity.InvoiceStatus;
 import com.anekasnack.sales.model.ActivityResponse;
@@ -86,9 +90,9 @@ class OutletSalesControllerTest extends ControllerTestSupport {
     @Test
     void listInvoicesDenganIzinBerhasil() throws Exception {
         InvoiceResponse invoice = new InvoiceResponse(UUID.randomUUID(), "IN-0826-000004",
-                OUTLET_ID, "Toko Sumber Rejeki", 135000L, 0L, 135000L, InvoiceStatus.UNPAID,
+                UUID.randomUUID(), OUTLET_ID, "Toko Sumber Rejeki", 135000L, 0L, 135000L, InvoiceStatus.UNPAID,
                 LocalDateTime.now(), LocalDate.now().plusDays(9), List.of(), "Asia/Makassar");
-        when(outletSalesService.listInvoices(eq(OUTLET_ID), any())).thenReturn(
+        when(outletSalesService.listInvoices(eq(OUTLET_ID), any(), any())).thenReturn(
                 new PageResponse<>(List.of(invoice),
                         new PageResponse.Metadata(0, 20, 1, 1, true, true, false)));
 
@@ -101,20 +105,52 @@ class OutletSalesControllerTest extends ControllerTestSupport {
     }
 
     /**
-     * `outletId` WAJIB: tidak ada daftar invoice tanpa lingkup outlet.
+     * Daftar tetap WAJIB ber-lingkup, tapi lingkupnya tak harus outlet (12 Agu 2026):
+     * invoice walk-in ber-{@code outlet_id NULL}, jadi {@code tripId} boleh
+     * menggantikan. Yang ditolak sekarang adalah permintaan TANPA keduanya, dan
+     * penolakannya pindah dari Spring ke service — karena itu di sini service-nya
+     * distub melempar, supaya bentuk envelope 400-nya tetap terkunci di tingkat HTTP.
      *
-     * <p>400 yang MENYEBUT nama parameternya, bukan 500. Sampai snack-common 1.2.0,
-     * {@code MissingServletRequestParameterException} tidak punya handler sehingga
-     * jatuh ke fallback {@code Exception} dan klien hanya melihat "kesalahan server"
-     * untuk sesuatu yang sepenuhnya bisa ia perbaiki sendiri. Test ini dulu sengaja
-     * menegaskan perilaku keliru itu supaya perbaikannya tidak lolos tanpa jejak.</p>
+     * <p>Bentuknya harus 400 yang MENYEBUT nama parameternya, bukan 500. Sampai
+     * snack-common 1.2.0 {@code MissingServletRequestParameterException} tak punya
+     * handler sehingga jatuh ke fallback {@code Exception} dan klien hanya melihat
+     * "kesalahan server" untuk sesuatu yang bisa ia perbaiki sendiri.</p>
      */
     @Test
-    void listInvoicesTanpaOutletIdDitolak400DenganNamaParamnya() throws Exception {
+    void listInvoicesTanpaOutletIdMaupunTripIdDitolak400DenganNamaParamnya() throws Exception {
+        when(outletSalesService.listInvoices(eq(null), eq(null), any()))
+                .thenThrow(new BusinessException(ErrorCode.VALIDATION_FAILED,
+                        "Sebutkan outletId atau tripId"));
+
         mockMvc.perform(get("/api/invoices").header("Authorization", owner("invoice:read")))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors.code").value("VALIDATION_FAILED"))
-                .andExpect(jsonPath("$.errors.fields.outletId").exists());
+                // Pesannya wajib menyebut KEDUA nama parameter — tanpa itu klien hanya
+                // tahu "ada yang kurang" tanpa tahu apa yang harus ia kirim.
+                .andExpect(jsonPath("$.message").value("Sebutkan outletId atau tripId"));
+    }
+
+    /**
+     * Invoice WALK-IN — {@code outlet_id NULL} — terbaca lewat {@code tripId} saja.
+     * Sebelum 12 Agu 2026 endpoint ini mewajibkan {@code outletId}, dan karena
+     * {@code NULL = ?} tak pernah benar di SQL, penjualan walk-in tercatat lalu hilang
+     * dari setiap layar.
+     */
+    @Test
+    void listInvoicesDenganTripIdSajaMembawaInvoiceWalkIn() throws Exception {
+        UUID tripId = UUID.randomUUID();
+        InvoiceResponse walkIn = new InvoiceResponse(UUID.randomUUID(), "IN-0826-000099",
+                tripId, null, null, 25000L, 25000L, 0L, InvoiceStatus.PAID,
+                LocalDateTime.now(), null, List.of(), "Asia/Jakarta");
+        when(outletSalesService.listInvoices(eq(null), eq(tripId), any())).thenReturn(
+                new PageResponse<>(List.of(walkIn),
+                        new PageResponse.Metadata(0, 20, 1, 1, true, true, false)));
+
+        mockMvc.perform(get("/api/invoices").param("tripId", tripId.toString())
+                        .header("Authorization", owner("invoice:read")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].docNo").value("IN-0826-000099"))
+                .andExpect(jsonPath("$.data.content[0].outletId").doesNotExist());
     }
 
     /** `?outletId=bukan-uuid` — salah bentuk, bukan hilang: tetap 400 ber-nama field. */
@@ -170,11 +206,12 @@ class OutletSalesControllerTest extends ControllerTestSupport {
     @Test
     void listActivitiesMembawaNamaSalesDanFoto() throws Exception {
         ActivityResponse activity = new ActivityResponse(UUID.randomUUID(), UUID.randomUUID(),
+                ActivityKind.OUTLET_VISIT, ActivityServiceType.NORMAL,
                 OUTLET_ID, "Toko Sumber Rejeki", UUID.randomUUID(), "Uda Budi",
                 ActivityStatus.COMPLETED, LocalDateTime.now().minusDays(5), null, null,
                 LocalDateTime.now().minusDays(5).plusMinutes(40), null, null,
                 "Penjualan + tagih piutang", List.of(), "Asia/Makassar");
-        when(outletSalesService.listActivities(eq(OUTLET_ID), any())).thenReturn(
+        when(outletSalesService.listActivities(eq(OUTLET_ID), any(), any(), any(), any())).thenReturn(
                 new PageResponse<>(List.of(activity),
                         new PageResponse.Metadata(0, 20, 1, 1, true, true, false)));
 

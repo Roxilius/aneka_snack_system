@@ -24,6 +24,10 @@ export function invoiceToDomain(row: InvoiceRow): Invoice {
   return {
     id: row.id,
     docNo: row.docNo,
+    // Baris cache lama tak punya tripId. "" dipilih ketimbang undefined supaya tipe
+    // domainnya tetap utuh dan pemanggil tidak perlu menangani dua bentuk; nilai
+    // kosong terbaca jelas sebagai "tak diketahui" saat dipakai memfilter.
+    tripId: row.tripId ?? "",
     outletId: row.outletId ?? undefined,
     outletName: row.outletName ?? undefined,
     totalAmount: row.totalAmount,
@@ -52,6 +56,7 @@ export function invoiceToRow(invoice: Invoice): InvoiceInsert {
   return {
     id: invoice.id,
     docNo: invoice.docNo,
+    tripId: invoice.tripId,
     outletId: invoice.outletId ?? null,
     outletName: invoice.outletName ?? null,
     totalAmount: invoice.totalAmount,

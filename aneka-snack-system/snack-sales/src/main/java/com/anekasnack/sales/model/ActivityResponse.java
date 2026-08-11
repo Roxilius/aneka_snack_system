@@ -1,5 +1,7 @@
 package com.anekasnack.sales.model;
 
+import com.anekasnack.sales.entity.ActivityKind;
+import com.anekasnack.sales.entity.ActivityServiceType;
 import com.anekasnack.sales.entity.ActivityStatus;
 
 import java.math.BigDecimal;
@@ -22,6 +24,17 @@ import java.util.UUID;
 public record ActivityResponse(
         UUID id,
         UUID tripId,
+        /**
+         * Membedakan kunjungan outlet dari penjualan walk-in. WAJIB dikirim: kontrak
+         * layar (`activitySchema`) mensyaratkannya, dan tanpa ini seluruh kartu
+         * kunjungan gagal validasi begitu env diarahkan ke backend nyata — mode mock
+         * tetap hijau karena mock-nya mengirimkannya, jadi cacatnya tak terlihat
+         * sampai rilis.
+         */
+        ActivityKind kind,
+        /** Hasil kunjungan; `CLOSED` berpasangan dengan status COMPLETED, bukan CANCELED. */
+        ActivityServiceType serviceType,
+        /** {@code null} bila {@code kind = WALK_IN} — pembeli di depan van tak punya outlet. */
         UUID outletId,
         String outletName,
         UUID salesUserId,

@@ -66,6 +66,7 @@ export const mockOutstandingInvoices: Invoice[] = [
   {
     id: IDS.invA,
     docNo: "IN-000000-900001",
+    tripId: IDS.tripAceh,
     outletId: IDS.outletSumber,
     outletName: "Toko Sumber Rejeki",
     totalAmount: 310000,
@@ -84,6 +85,7 @@ export const mockOutstandingInvoices: Invoice[] = [
     // Jatuh tempo 36 hari lalu — inilah yang membuat outletnya OVERDUE (ambang 30 hari).
     id: IDS.invB,
     docNo: "IN-000000-900002",
+    tripId: IDS.tripAceh,
     outletId: IDS.outletSumber,
     outletName: "Toko Sumber Rejeki",
     totalAmount: 300000,
@@ -100,6 +102,7 @@ export const mockOutstandingInvoices: Invoice[] = [
   {
     id: IDS.invC,
     docNo: "IN-000000-900003",
+    tripId: IDS.tripAceh,
     outletId: IDS.outletSumber,
     outletName: "Toko Sumber Rejeki",
     totalAmount: 66000,
@@ -116,6 +119,7 @@ export const mockOutstandingInvoices: Invoice[] = [
   {
     id: IDS.invD,
     docNo: "IN-000000-900004",
+    tripId: IDS.tripAceh,
     outletId: IDS.outletSumber,
     outletName: "Toko Sumber Rejeki",
     totalAmount: 135000,
@@ -132,6 +136,7 @@ export const mockOutstandingInvoices: Invoice[] = [
   {
     id: IDS.invE,
     docNo: "IN-000000-900005",
+    tripId: IDS.tripAceh,
     outletId: IDS.outletGrosir,
     outletName: "Grosir Payakumbuh Jaya",
     totalAmount: 92000,
