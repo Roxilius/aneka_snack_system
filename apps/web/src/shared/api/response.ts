@@ -90,8 +90,18 @@ export const apiUnprocessable = (message: string, code: string, req?: Request): 
   build(false, message, null, { code }, 422, req);
 export const apiUnauthorized = (message: string, code = "AUTH_TOKEN_INVALID", req?: Request): Response =>
   build(false, message, null, { code }, 401, req);
-export const apiForbidden = (message: string, req?: Request): Response =>
-  build(false, message, null, { code: "PERMISSION_DENIED" }, 403, req);
+/**
+ * `code` bisa ditimpa karena tidak semua 403 berarti "izin kurang":
+ * `AUTH_PLATFORM_NOT_ALLOWED` menolak kombinasi role × platform pada kredensial
+ * yang justru BENAR. Menyamakan keduanya jadi `PERMISSION_DENIED` membuat layar
+ * login menyuruh pengguna menghubungi owner untuk minta izin, padahal yang perlu
+ * ia lakukan adalah membuka aplikasi yang lain.
+ */
+export const apiForbidden = (
+  message: string,
+  req?: Request,
+  code = "PERMISSION_DENIED",
+): Response => build(false, message, null, { code }, 403, req);
 export const apiNotFound = (message: string, req?: Request): Response =>
   build(false, message, null, { code: "RESOURCE_NOT_FOUND" }, 404, req);
 export const apiConflict = (message: string, req?: Request): Response =>

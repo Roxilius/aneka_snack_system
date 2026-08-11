@@ -7,7 +7,12 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
-/** Response cargo shipment (API_CONTRACT §6.2). */
+/**
+ * Response cargo shipment (API_CONTRACT §6.2).
+ *
+ * @param createdTz zona (id IANA) tempat pengiriman dicatat; {@code shippedAt} di
+ *                  atasnya UTC. Klien menampilkan {@code shippedAt} MEMAKAI zona ini.
+ */
 public record CargoShipmentResponse(
         UUID id,
         String docNo,
@@ -19,7 +24,8 @@ public record CargoShipmentResponse(
         LocalDateTime shippedAt,
         LocalDateTime estimatedArrivalAt,
         CargoShipmentStatus status,
-        List<Item> items
+        List<Item> items,
+        String createdTz
 ) {
 
     public record Item(UUID productId, int qty, StockCondition condition) {

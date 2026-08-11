@@ -908,6 +908,11 @@ Topbar:
 
 ### A. Cross-Document Reference Summary
 
+> Berkas ini menelusuri **perjalanan** Owner (urutan hari kerja, layar demi layar).
+> Spesifikasi per use case — pre-condition, alur alternatif, exception — ada di
+> [USE_CASES.md](USE_CASES.md) §6 (UC-O-xx), yang juga memuat Warehouse dan Sales
+> yang tidak punya berkas alur tersendiri.
+
 | Topik | PRD | PDD | DB_SCHEMA | API_CONTRACT | OWNER_FLOW (file ini) |
 |---|---|---|---|---|---|
 | Audit Log | FR-AUDIT-* (§10.21) | Activity §4.1 expanded | tabel `audit_logs` | `/audit-logs/*` | §F-16 |

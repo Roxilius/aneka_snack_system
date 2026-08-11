@@ -2,6 +2,7 @@ package com.anekasnack.trip.service.impl;
 
 import com.anekasnack.trip.entity.TripStatus;
 import com.anekasnack.trip.repository.RouteTripCount;
+import com.anekasnack.trip.repository.TripClosureRepository;
 import com.anekasnack.trip.repository.TripRepository;
 import com.anekasnack.trip.service.TripQueryService;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +30,7 @@ public class TripQueryServiceImpl implements TripQueryService {
             Set.of(TripStatus.PLANNED, TripStatus.IN_PROGRESS);
 
     private final TripRepository tripRepository;
+    private final TripClosureRepository tripClosureRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -46,5 +48,22 @@ public class TripQueryServiceImpl implements TripQueryService {
         List<RouteTripCount> rows = tripRepository.countByRouteIds(routeIds, ACTIVE);
         return rows.stream().collect(
                 Collectors.toMap(RouteTripCount::routeId, RouteTripCount::total, (a, b) -> a));
+    }
+
+    /**
+     * Sengaja TIDAK memakai {@link #ACTIVE}: dashboard menghitung sales yang sedang di
+     * jalan, dan trip berstatus {@code PLANNED} belum berangkat. Lihat javadoc
+     * {@code TripClient.countInProgressTrips} untuk alasan penamaannya.
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public long countInProgressTrips() {
+        return tripRepository.countByStatus(TripStatus.IN_PROGRESS);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long totalCashDeposited() {
+        return tripClosureRepository.sumCashDeposited();
     }
 }

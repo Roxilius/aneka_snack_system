@@ -27,10 +27,14 @@
 -- ---------------------------------------------------------------------
 
 -- Trip berjalan: Rute Aceh, dibawa sales, memakai Van Sales A.
+-- `created_tz` ditulis eksplisit, bukan mengandalkan DEFAULT kolomnya, supaya baris
+-- seed tetap terbaca sebagai gambaran utuh. 'Asia/Jakarta' bukan tebakan: Rute Aceh
+-- (dan seluruh rute yang ada) berada di WIB.
 INSERT INTO trip.trips (route_id, sales_user_id, van_location_id, planned_start_date,
-                        planned_end_date, actual_start_at, status, created_by_user_id)
+                        planned_end_date, actual_start_at, status, created_by_user_id,
+                        created_tz)
 SELECT r.id, s.id, l.id, CURRENT_DATE - 20, CURRENT_DATE + 5,
-       NOW() - INTERVAL '20 days', 'IN_PROGRESS', o.id
+       NOW() - INTERVAL '20 days', 'IN_PROGRESS', o.id, 'Asia/Jakarta'
 FROM master.routes r
 CROSS JOIN auth.users s
 CROSS JOIN stock.stock_locations l

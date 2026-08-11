@@ -14,6 +14,13 @@ export const invoices = sqliteTable("invoices", {
   outstandingAmount: integer("outstanding_amount").notNull().default(0),
   status: text("status").notNull(),
   issuedAt: text("issued_at"),
+  /**
+   * Zona (id IANA) tempat invoice dibuat — ikut di-cache karena `issued_at` UTC dan
+   * layar offline harus menampilkannya pada jam yang sama dengan struk pelanggan.
+   * NOT NULL di backend; nullable di sini semata agar baris cache lama (hasil pull
+   * sebelum kolom ini ada) tidak menggagalkan pembacaan.
+   */
+  createdTz: text("created_tz"),
   dueDate: text("due_date"),
   items: text("items"), // JSON string LineItem[]
   synced: integer("synced", { mode: "boolean" }).notNull().default(true),

@@ -66,6 +66,14 @@ public class Trip {
     @Column(name = "created_by_user_id", nullable = false)
     private UUID createdByUserId;
 
+    /**
+     * Zona (id IANA, mis. {@code Asia/Makassar}) tempat baris ini DIBUAT — dikirim
+     * klien, bukan diturunkan dari rute. Kolom waktu tetap UTC; ini semata cara
+     * menampilkan ulang momen yang sama dengan jam dinding pembuatnya.
+     */
+    @Column(name = "created_tz", nullable = false, length = 64)
+    private String createdTz;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

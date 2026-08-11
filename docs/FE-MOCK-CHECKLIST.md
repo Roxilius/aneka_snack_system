@@ -102,4 +102,22 @@ Setelah env terisi: web BFF forward ke Spring Boot; mobile sync engine pull `/sy
 
   Catatan: `API_BASE_URL` **wajib menyertakan `/api`** (`http://localhost:8080/api`) —
   `server-client` men-strip prefix `/api` dari path sebelum meneruskan.
+
+  Catatan kedua: backend **wajib dijalankan dengan `TZ=UTC`** (`-Duser.timezone=UTC` bila
+  menjalankan jar langsung). Tanpa itu ia menolak boot — disengaja, lihat conventions §3.8.
+  Kalau dilewati, setiap jam di layar akan meleset sebesar offset zona server tanpa satu
+  pun pesan error.
+- Web: `/owner/dashboard` harus merender kartu KPI, **bukan** keadaan gagal-muat
+  (`DashboardError`). Sampai 11 Agu 2026 layar inilah yang paling terlihat rusak begitu
+  `API_BASE_URL` diisi — endpointnya belum ada dan membalas 404 (TECH_DEBT D-1, sudah
+  dilunasi). Yang layak dicoba khusus di mode backend:
+  1. Klik ketiga tab periode → grafik **berganti bentuk**, bukan hanya berganti angka:
+     `today` 7 batang harian, `month` sepanjang bulan berjalan, `year` satu titik per
+     bulan. Bentuk yang sama sudah ditiru route mock, jadi perbedaan di sini berarti ada
+     yang menyimpang.
+  2. `?period=ngawur` → tetap 200 dan berperilaku seperti `month`, bukan layar gagal.
+  3. "Kas Belum Disetor" **wajar bernilai Rp 0** selama sisi tulis penjualan belum ada
+     (TECH_DEBT T-2) — itu bukan tanda endpoint-nya rusak.
+  4. Login sebagai staf gudang → menu Dashboard owner tidak muncul, dan mengetik URL-nya
+     langsung berujung `/403`.
 - Mobile: login sales real → daftar produk dari `/sync/pull`; mutasi masuk outbox → ter-push per §15.3.

@@ -14,6 +14,7 @@ function makeRow(over: Partial<InvoiceRow> = {}): InvoiceRow {
     outstandingAmount: 140_000,
     status: "PARTIAL",
     issuedAt: "2026-07-20T03:00:00Z",
+    createdTz: "Asia/Makassar",
     dueDate: "2026-08-20",
     items: JSON.stringify([{ productId: "P1", qty: 20, unitPrice: 12_000 }]),
     synced: true,
@@ -33,9 +34,16 @@ describe("invoiceToDomain", () => {
       outstandingAmount: 140_000,
       status: "PARTIAL",
       issuedAt: "2026-07-20T03:00:00Z",
+      createdTz: "Asia/Makassar",
       dueDate: "2026-08-20",
       items: [{ productId: "P1", qty: 20, unitPrice: 12_000 }],
     });
+  });
+
+  it("baris cache lama tanpa created_tz jatuh ke WIB", () => {
+    // Invoice yang di-pull sebelum kolomnya ada tidak boleh membuat layar gagal —
+    // perilakunya cukup sama dengan sebelum T-12.
+    expect(invoiceToDomain(makeRow({ createdTz: null })).createdTz).toBe("Asia/Jakarta");
   });
 
   it("tidak membocorkan field device-local `synced` ke domain", () => {
@@ -77,6 +85,7 @@ describe("invoiceToRow", () => {
       docNo: "INV/2026/07/0002",
       totalAmount: 50_000,
       status: "UNPAID",
+      createdTz: "Asia/Jakarta",
     };
     const row = invoiceToRow(invoice);
     expect(row.paidAmount).toBe(0);
@@ -84,7 +93,15 @@ describe("invoiceToRow", () => {
   });
 
   it("items kosong disimpan sebagai null, bukan string '[]'", () => {
-    expect(invoiceToRow({ id: "I1", docNo: "X", totalAmount: 1, status: "UNPAID" }).items).toBeNull();
+    expect(
+      invoiceToRow({
+        id: "I1",
+        docNo: "X",
+        totalAmount: 1,
+        status: "UNPAID",
+        createdTz: "Asia/Jakarta",
+      }).items,
+    ).toBeNull();
   });
 
   it("row → domain → row mempertahankan seluruh field domain", () => {

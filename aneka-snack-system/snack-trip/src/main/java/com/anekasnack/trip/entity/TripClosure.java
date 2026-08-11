@@ -61,6 +61,14 @@ public class TripClosure {
     @Column(name = "closed_by_user_id", nullable = false)
     private UUID closedByUserId;
 
+    /**
+     * Zona (id IANA, mis. {@code Asia/Makassar}) tempat trip ini DITUTUP — dikirim
+     * klien. {@code closedAt} tetap UTC; ini semata cara menampilkan ulang momen yang
+     * sama dengan jam dinding sales, yang menutup trip di tempat dia berada.
+     */
+    @Column(name = "created_tz", nullable = false, length = 64)
+    private String createdTz;
+
     @Column(name = "closed_at", nullable = false)
     private LocalDateTime closedAt = LocalDateTime.now();
 

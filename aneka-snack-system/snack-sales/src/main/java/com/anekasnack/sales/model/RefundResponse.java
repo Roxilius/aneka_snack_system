@@ -8,7 +8,13 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
-/** Response refund (API_CONTRACT §11). */
+/**
+ * Response refund (API_CONTRACT §11).
+ *
+ * @param createdTz zona (id IANA) tempat refund DIAJUKAN; {@code createdAt} di atasnya
+ *                  UTC. Klien menampilkan {@code createdAt} MEMAKAI zona ini — zona
+ *                  pengaju di lapangan, bukan zona owner yang menyetujui.
+ */
 public record RefundResponse(
         UUID id,
         String docNo,
@@ -20,7 +26,8 @@ public record RefundResponse(
         RefundStatus status,
         String reason,
         LocalDateTime createdAt,
-        List<Item> items
+        List<Item> items,
+        String createdTz
 ) {
 
     public record Item(

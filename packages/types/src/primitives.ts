@@ -1,7 +1,8 @@
 /**
  * Primitif domain-agnostik dipakai lintas paket & app.
- * Konvensi Aneka: uang = integer Rupiah (tanpa desimal); waktu disimpan UTC,
- * ditampilkan WIB hanya di lapisan `@anekasnack/format`.
+ * Konvensi Aneka: uang = integer Rupiah (tanpa desimal); waktu disimpan UTC dan
+ * ditampilkan memakai zona pembuatan dokumen — konversinya hanya di lapisan
+ * `@anekasnack/format`, dan WIB cuma default bagi waktu yang tak punya zona.
  */
 
 /** Integer Rupiah. Uang selalu disimpan sebagai bilangan bulat (FE §2.9). */
@@ -12,6 +13,15 @@ export type ISODateString = string;
 
 /** ISO date (tanpa waktu), mis. "2026-06-01". */
 export type ISODate = string;
+
+/**
+ * Id zona waktu IANA, mis. "Asia/Makassar" — id WILAYAH, bukan offset.
+ *
+ * Backend hanya menerima nilai yang ada di `ZoneId.getAvailableZoneIds()`, tepat
+ * karena bentuk offset (`"GMT+7"`) membuat `Intl.DateTimeFormat` melempar
+ * `RangeError`. Jadi setiap nilai bertipe ini aman dilewatkan ke `Intl`.
+ */
+export type IanaTimeZone = string;
 
 /** UUID string (v4). */
 export type UUID = string;

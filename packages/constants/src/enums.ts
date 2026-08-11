@@ -4,6 +4,8 @@
  * Dipakai untuk iterasi (dropdown/select), validasi zod (contracts), & seed mock.
  */
 import type {
+  ActivityKind,
+  ActivityServiceType,
   ActivityStatus,
   CargoStatus,
   ExpenseCategory,
@@ -17,6 +19,7 @@ import type {
   PackageType,
   Platform,
   QuotationStatus,
+  ReceiptStatus,
   RefundMethod,
   RefundStatus,
   StockCondition,
@@ -55,6 +58,9 @@ export const TRIP_STATUSES: readonly TripStatus[] = ["PLANNED", "IN_PROGRESS", "
 export const PACKAGE_TYPES: readonly PackageType[] = ["KARDUS", "PLASTIK", "LOOSE"];
 export const CARGO_STATUSES: readonly CargoStatus[] = ["IN_TRANSIT", "PICKED_UP", "CANCELED"];
 export const ACTIVITY_STATUSES: readonly ActivityStatus[] = ["STARTED", "COMPLETED", "CANCELED"];
+export const ACTIVITY_KINDS: readonly ActivityKind[] = ["OUTLET_VISIT", "WALK_IN"];
+export const ACTIVITY_SERVICE_TYPES: readonly ActivityServiceType[] = ["NORMAL", "CLOSED"];
+export const RECEIPT_STATUSES: readonly ReceiptStatus[] = ["ACTIVE", "VOID"];
 export const QUOTATION_STATUSES: readonly QuotationStatus[] = ["PENDING", "SUCCESS"];
 export const INVOICE_STATUSES: readonly InvoiceStatus[] = ["UNPAID", "PARTIAL", "PAID", "VOID"];
 export const FOC_REASONS: readonly FocReason[] = ["SAMPLE", "PROMO", "BONUS", "COMPLAINT_COMPENSATION", "OTHER"];

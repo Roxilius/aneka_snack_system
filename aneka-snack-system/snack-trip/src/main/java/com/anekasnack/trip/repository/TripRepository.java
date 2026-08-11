@@ -43,4 +43,16 @@ public interface TripRepository extends JpaRepository<Trip, UUID> {
             """)
     List<RouteTripCount> countByRouteIds(@Param("routeIds") Collection<UUID> routeIds,
                                          @Param("statuses") Collection<TripStatus> statuses);
+
+    /**
+     * Jumlah trip pada sebuah status — dipakai KPI "Trip Aktif" (API_CONTRACT §14.1)
+     * dengan {@code IN_PROGRESS}.
+     *
+     * <p>Statusnya PARAMETER, bukan ditanam di query: dua pertanyaan berbeda di modul ini
+     * memakai himpunan status yang berbeda ("aktif" untuk guard hapus rute =
+     * PLANNED+IN_PROGRESS; "sedang berjalan" untuk dashboard = IN_PROGRESS saja), dan
+     * menanam salah satunya di sini akan membuat pemanggil berikutnya mengira sudah
+     * memilih ketika sebenarnya tidak.</p>
+     */
+    long countByStatus(TripStatus status);
 }

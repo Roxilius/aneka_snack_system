@@ -63,4 +63,31 @@ public interface ReceivableRepository extends JpaRepository<Invoice, UUID> {
             LEFT JOIN sales.customer_credit_balances cred ON cred.outlet_id = :outletId
             """, nativeQuery = true)
     ReceivableSummary summarize(@Param("outletId") UUID outletId);
+
+    /**
+     * Sisa piutang SELURUH perusahaan — KPI "Total Piutang" dashboard owner (§14.1).
+     *
+     * <p><b>Dijumlahkan PER OUTLET dulu, baru ditotal</b> — bukan
+     * {@code GREATEST(Σoutstanding − Σkredit, 0)} atas seluruh baris sekaligus. Kalau
+     * ditotal lebih dulu, kelebihan bayar satu pelanggan akan menutupi tunggakan
+     * pelanggan lain, dan owner membaca piutang yang lebih kecil dari yang sebenarnya
+     * bisa ditagih. Aturan per outlet-nya identik dengan {@link #summarize} supaya
+     * angka di dashboard selalu sama dengan jumlah baris di layar piutang.</p>
+     *
+     * <p>Invoice walk-in ({@code outlet_id IS NULL}) tidak dikecualikan: seluruhnya
+     * jatuh ke satu kelompok {@code NULL} yang tidak pernah punya saldo kredit, jadi
+     * tunggakannya tetap terhitung utuh alih-alih hilang diam-diam.</p>
+     */
+    @Query(value = """
+            SELECT COALESCE(SUM(GREATEST(inv.outstanding - COALESCE(cred.balance, 0), 0)), 0)
+            FROM (
+                SELECT outlet_id,
+                       COALESCE(SUM(total_amount - paid_amount), 0) AS outstanding
+                FROM sales.invoices
+                WHERE status IN ('UNPAID', 'PARTIAL')
+                GROUP BY outlet_id
+            ) inv
+            LEFT JOIN sales.customer_credit_balances cred ON cred.outlet_id = inv.outlet_id
+            """, nativeQuery = true)
+    long sumNetReceivable();
 }

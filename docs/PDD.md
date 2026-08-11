@@ -386,6 +386,8 @@ graph LR
     Owner --> SetPrice
     Owner --> ApproveRefund
     Owner --> ViewForecast
+    Owner --> CreateTrip
+    Owner --> CloseTrip
 
     Warehouse --> Login
     Warehouse --> Dashboard
@@ -397,7 +399,6 @@ graph LR
 
     Sales --> Login
     Sales --> Dashboard
-    Sales --> CreateTrip
     Sales --> StartActivity
     Sales --> StockInSlip
     Sales --> BalanceStock
@@ -407,10 +408,26 @@ graph LR
     Sales --> RequestRefund
     Sales --> RecordExpense
     Sales --> PrintReceipt
-    Sales --> CloseTrip
 ```
 
+> **Trip = wewenang Owner** (dikoreksi 11 Agu 2026). Versi sebelumnya menggambar
+> Sales membuat dan menutup trip, padahal `trip:create` & `trip:close` hanya
+> diberikan ke OWNER di seed V003 dan API_CONTRACT §6.1 juga menandai
+> `POST /trips/{id}/close` sebagai Owner. Sales menjalankan trip dan menyetorkan
+> uangnya; yang menjadwalkan dan yang merekonsiliasi setoran adalah owner.
+
 ### 3.2 Daftar Use Case
+
+> ⚠ **Katalog ini TIDAK LENGKAP — pakai [USE_CASES.md](USE_CASES.md).**
+> Dua puluh tiga baris di bawah melewatkan ±40 kapabilitas yang sudah dirancang di
+> PRD §10 dan API_CONTRACT: manajemen pengguna & permission role, price code,
+> permintaan top-up, titip barang, swap, checkout + FOC, piutang, audit log, system
+> settings, export laporan, bulk import, notifikasi, dan sinkronisasi offline. Dari 23
+> baris ini pun hanya tiga yang punya spesifikasi penuh (§3.3).
+>
+> Daftar ini **tetap dipertahankan** karena diagram §3.1 dan bab-bab berikutnya
+> merujuknya, dan karena `USE_CASES.md` memetakan nomor barunya kembali ke sini.
+> Untuk daftar yang lengkap beserta spesifikasi tiap use case, mulai dari sana.
 
 | ID | Nama Use Case | Aktor Utama | Deskripsi Singkat |
 |---|---|---|---|
@@ -425,7 +442,7 @@ graph LR
 | UC-09 | Kelola Cargo Shipment | Warehouse | Kirim cargo via ekspedisi ke titik rute |
 | UC-10 | Stock Movement Manual | Warehouse | IN/OUT/ADJUSTMENT/TRANSFER antar lokasi |
 | UC-11 | Stock Opname | Warehouse | Cek fisik vs sistem, generate adjustment |
-| UC-12 | Buat Trip | Owner/Warehouse | Schedule trip sales ke route |
+| UC-12 | Buat Trip | **Owner** | Schedule trip sales ke route. Dikoreksi 11 Agu 2026: `trip:create` hanya dimiliki OWNER (seed V003), bukan warehouse maupun sales |
 | UC-13 | Check-in Outlet (Activity) | Sales | GPS + foto saat tiba di outlet |
 | UC-14 | Stock In Slip | Sales | Input produk ke outlet (konsinyasi / direct sale) |
 | UC-15 | Balance Stock | Sales | Catat return + auto-invoice (untuk PENDING quotation) |
@@ -436,7 +453,7 @@ graph LR
 | UC-20 | Catat Expense | Sales | Real-time selama trip aktif |
 | UC-21 | Cetak Struk Thermal | Sales | Print receipt via printer Bluetooth/USB/Network |
 | UC-22 | Cancel Activity | Sales | Cancel saat outlet tutup (rollback) |
-| UC-23 | Tutup Trip | Sales | Opname akhir van + setor uang |
+| UC-23 | Tutup Trip | **Owner** (setelah opname van oleh Warehouse) | Rekonsiliasi setoran + tutup trip. Dikoreksi 11 Agu 2026: `trip:close` hanya dimiliki OWNER, dan API_CONTRACT §6.1 juga menandainya Owner. Sales menyetorkan uang; yang mencocokkan dan menutup adalah owner |
 
 ### 3.3 Use Case Specification Detail
 
@@ -450,7 +467,7 @@ graph LR
 | **Aktor Sekunder** | (Sistem) |
 | **Tujuan** | Mencatat barang yang dimasukkan ke outlet sebagai konsinyasi (Quotation `PENDING`) atau penjualan langsung (Quotation `SUCCESS` + Invoice). |
 | **Trigger** | Sales menekan menu "Stock In Slip" pada activity yang sedang berlangsung. |
-| **Pre-condition** | (1) Sales sudah login. (2) Activity dengan status `STARTED` atau `IN_PROGRESS` di outlet aktif. (3) Trip status `IN_PROGRESS`. (4) Sales pegang stok produk di van. |
+| **Pre-condition** | (1) Sales sudah login. (2) Activity berstatus `STARTED` di outlet aktif. (3) Trip status `IN_PROGRESS`. (4) Sales pegang stok produk di van. |
 | **Post-condition** | (1) Quotation tercatat. (2) Stock movement OUT dari van. (3) (Opsional) Invoice tercatat bila direct sale. (4) Idempotency key tersimpan. |
 | **Main Flow** | 1. Sales pilih produk dan input qty per produk. <br/>2. Sales konfirmasi total + harga unit per outlet (otomatis dari `outlet_product_prices`).<br/>3. Sales klik tombol submit, muncul modal "Confirm with invoice?" dengan opsi YA/TIDAK.<br/>4. Sales pilih opsi.<br/>5. Mobile generate idempotency key UUID v4, build payload `POST /quotations`.<br/>6. Bila offline: simpan ke pending queue.<br/>7. Bila online: kirim ke server.<br/>8. Server validasi: stok van cukup, harga sesuai.<br/>9. Server generate `doc_no` SI-MMyy-NNNNNN.<br/>10. Bila `confirmWithInvoice=true`: server generate juga `doc_no` IN-MMyy-NNNNNN + invoice items snapshot.<br/>11. Server return response, mobile update UI. |
 | **Alternative Flow A — Konsinyasi (confirmWithInvoice=false)** | Step 10 di-skip. Quotation `PENDING`, no invoice. |
@@ -1146,19 +1163,40 @@ stateDiagram-v2
 
 ```mermaid
 stateDiagram-v2
-    [*] --> STARTED : Check-in (GPS + foto)
-    STARTED --> IN_PROGRESS : Pertama kali transact (quotation/walk-in/etc)
-    IN_PROGRESS --> COMPLETED : Complete activity
-    IN_PROGRESS --> CANCELED : Outlet tutup/rest hour
-    STARTED --> CANCELED
+    [*] --> STARTED : check-in serviceType NORMAL
+    [*] --> STARTED : WALK_IN — implisit dari POST /walk-in-sales
+    [*] --> COMPLETED : check-in serviceType CLOSED (outlet tutup)
+    STARTED --> COMPLETED : Checkout
+    STARTED --> CANCELED : Catatan keliru (salah outlet / salah input)
     COMPLETED --> [*]
     CANCELED --> [*]
     note right of CANCELED
-        Rollback: stock return & quotation
-        yang sudah dibuat di-revert.
-        Activity baru dibuat saat sales balik.
+        Rollback penuh: quotation void,
+        invoice direct VOID, movement dibalik,
+        FOC ikut batal. Receipt ikut di-void
+        HANYA bila alokasinya tak menyentuh
+        invoice di luar activity ini.
+        CANCELED = status akhir; sales
+        check-in ULANG untuk kunjungan baru.
     end note
 ```
+
+> **Outlet tutup BUKAN cancel** (12 Agu 2026). Ia dicatat saat check-in lewat
+> `serviceType = CLOSED` dan langsung `COMPLETED` — kunjungan itu **sah dan benar-benar
+> terjadi**, sedangkan `CANCELED` bermakna "catatan ini keliru, tiadakan". Activity
+> `CLOSED` tidak boleh punya transaksi apa pun. Satu outlet boleh punya beberapa activity
+> per trip: tutup saat jalan pergi lalu buka saat jalan pulang menghasilkan dua baris,
+> `CLOSED` lalu `NORMAL`, dan itulah gambaran yang benar tentang hari itu (FR-ACT-04).
+
+> **`IN_PROGRESS` sudah dibuang** (19 Jul 2026; diagram ini dikoreksi 12 Agu 2026).
+> Transisinya dulu `STARTED → IN_PROGRESS : pertama kali transact`, sehingga status itu
+> hanya berarti "activity ini sudah punya minimal satu transaksi" — **fakta turunan** yang
+> bisa dijawab dengan menanyakan apakah ada quotation/retur/FOC yang menunjuknya.
+> Menyimpannya berarti dua sumber kebenaran untuk satu fakta (di jalur offline, quotation
+> bisa tersinkron lebih dulu sementara pemutakhiran statusnya gagal), satu tulisan tambahan
+> pada tiap transaksi pertama, dan — yang menentukan — **tak satu pun keputusan bergantung
+> padanya**: pre-condition UC-14 di §3.3 sendiri berbunyi "`STARTED` **atau** `IN_PROGRESS`",
+> dua status yang selalu diperlakukan sama persis. Lihat DB_SCHEMA §3.12.7.4.
 
 ### 7.3 Quotation Status
 

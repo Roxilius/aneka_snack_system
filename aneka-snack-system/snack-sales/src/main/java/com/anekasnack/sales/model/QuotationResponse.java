@@ -10,6 +10,9 @@ import java.util.UUID;
 /**
  * Response quotation (API_CONTRACT §8.1–8.3);
  * invoice = null pada mode konsinyasi (belum di-balance).
+ *
+ * @param createdTz zona (id IANA) tempat dokumen dibuat; {@code createdAt} di atasnya
+ *                  UTC. Klien menampilkan {@code createdAt} MEMAKAI zona ini.
  */
 public record QuotationResponse(
         UUID id,
@@ -24,7 +27,8 @@ public record QuotationResponse(
         String notes,
         LocalDateTime createdAt,
         List<Item> items,
-        InvoiceSummary invoice
+        InvoiceSummary invoice,
+        String createdTz
 ) {
 
     public record Item(UUID productId, int qty, long unitPrice, long subtotal) {

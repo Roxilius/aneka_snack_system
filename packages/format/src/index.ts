@@ -1,13 +1,32 @@
 /**
  * Format tampilan Aneka — SATU-SATUNYA tempat `Intl.NumberFormat`/tanggal.
  * App JANGAN re-implement. Keputusan terkunci: uang = integer Rupiah; waktu
- * disimpan UTC, DITAMPILKAN WIB (Asia/Jakarta).
+ * disimpan UTC dan DITAMPILKAN memakai zona tempat dokumennya dibuat.
+ *
+ * Waktu dokumen dipanggil dengan `tz`-nya (`formatDateTime(iso, doc.createdTz)`)
+ * sehingga jam di layar sama dengan jam yang dilihat pembuatnya — dan hanya waktu
+ * dokumen yang berlabel zona. Waktu NON-dokumen (dibuat-nya kategori, terakhir
+ * masuk pengguna, waktu notifikasi) dipanggil tanpa argumen kedua dan berperilaku
+ * persis seperti dulu: WIB, tanpa label. Itu disengaja — label ada untuk MEMBEDAKAN,
+ * dan kalau semua angka berlabel WIB, daya bedanya hilang justru saat dibutuhkan.
  */
-import type { ISODateString, Rupiah } from "@anekasnack/types";
+import type { IanaTimeZone, ISODateString, Rupiah } from "@anekasnack/types";
 
-/** Zona tampilan tetap (WIB). */
+/** Zona tampilan DEFAULT (WIB) — dipakai bila pemanggil tak menyebut zona. */
 export const DISPLAY_TIME_ZONE = "Asia/Jakarta";
 const LOCALE = "id-ID";
+
+/**
+ * Bagian opsi zona untuk `Intl`: labelnya (WIB/WITA/WIT) hanya ikut bila pemanggil
+ * MENYEBUT zona. `timeZoneName: "short"` sudah menghasilkan singkatan Indonesia
+ * sendiri dari id IANA di locale id-ID — jangan tulis peta buatan tangan. Zona di
+ * luar Indonesia menurun ke offset numerik ("Asia/Kuala_Lumpur" → "GMT+8"): jamnya
+ * tetap benar, hanya labelnya yang bukan singkatan lokal.
+ */
+const zoneOpts = (tz: IanaTimeZone | undefined, withLabel: boolean) => ({
+  timeZone: tz ?? DISPLAY_TIME_ZONE,
+  ...(tz && withLabel ? { timeZoneName: "short" as const } : {}),
+});
 
 /**
  * Backend mengirim timestamp naif tanpa offset (mis. "2026-05-27T10:30:00") yang
@@ -76,9 +95,13 @@ export const formatPercent = (
 export const formatNumber = (val: number | null | undefined): string =>
   new Intl.NumberFormat(LOCALE).format(val || 0);
 
-export const formatDateTime = (iso: ISODateString): string =>
+/**
+ * Tanggal + jam. Dengan `tz` ikut berlabel zona: "12 Agu 2026, 22.54 WITA".
+ * Tanpa `tz` tidak berubah dari perilaku lamanya: "12 Agu 2026, 21.54".
+ */
+export const formatDateTime = (iso: ISODateString, tz?: IanaTimeZone): string =>
   toUtcDate(iso).toLocaleString(LOCALE, {
-    timeZone: DISPLAY_TIME_ZONE,
+    ...zoneOpts(tz, true),
     day: "2-digit",
     month: "short",
     year: "numeric",
@@ -86,27 +109,37 @@ export const formatDateTime = (iso: ISODateString): string =>
     minute: "2-digit",
   });
 
-export const formatDate = (iso: ISODateString): string =>
+/**
+ * Tanggal saja. `tz` tetap berpengaruh — dokumen pukul 23.30 WITA jatuh di TANGGAL
+ * yang berbeda dari pembacaan WIB — tapi TIDAK berlabel: "12 Agu 2026 WITA" pada
+ * teks tanpa jam terbaca ganjil.
+ */
+export const formatDate = (iso: ISODateString, tz?: IanaTimeZone): string =>
   toUtcDate(iso).toLocaleDateString(LOCALE, {
-    timeZone: DISPLAY_TIME_ZONE,
+    ...zoneOpts(tz, false),
     day: "2-digit",
     month: "short",
     year: "numeric",
   });
 
-/** Tanggal lengkap berhari, mis. "Sabtu, 25 Juli 2026" — dipakai header layar back-office. */
-export const formatDateFull = (iso: ISODateString): string =>
+/**
+ * Tanggal lengkap berhari, mis. "Sabtu, 25 Juli 2026" — dipakai header layar
+ * back-office. Sama seperti {@link formatDate}: `tz` memengaruhi tanggalnya,
+ * bukan menambah label.
+ */
+export const formatDateFull = (iso: ISODateString, tz?: IanaTimeZone): string =>
   toUtcDate(iso).toLocaleDateString(LOCALE, {
-    timeZone: DISPLAY_TIME_ZONE,
+    ...zoneOpts(tz, false),
     weekday: "long",
     day: "numeric",
     month: "long",
     year: "numeric",
   });
 
-export const formatTime = (iso: ISODateString): string =>
+/** Jam saja. Dengan `tz` ikut berlabel zona: "22.54 WITA". */
+export const formatTime = (iso: ISODateString, tz?: IanaTimeZone): string =>
   toUtcDate(iso).toLocaleTimeString(LOCALE, {
-    timeZone: DISPLAY_TIME_ZONE,
+    ...zoneOpts(tz, true),
     hour: "2-digit",
     minute: "2-digit",
   });

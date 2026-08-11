@@ -25,8 +25,11 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static com.anekasnack.master.service.cache.MasterDataCache.RES_OUTLETS;
 import static com.anekasnack.master.service.cache.MasterDataCache.RES_PRICES;
@@ -153,6 +156,23 @@ public class OutletServiceImpl implements OutletService {
                 () -> outletRepository.findById(outletId)
                         .map(o -> new OutletClientResponse(o.getId(), o.getName(),
                                 o.getStatus().name())));
+    }
+
+    /**
+     * Batch (OutletClient) — SATU query {@code findAllById} untuk semua id, bukan N×
+     * {@link #getOutlet}. Sengaja tanpa per-entity cache dengan alasan yang sama seperti
+     * {@code ProductServiceImpl.getProducts}: satu round-trip DB sudah optimal, dan hasil
+     * parsial (outlet terhapus) cukup dibiarkan hilang dari map.
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, OutletClientResponse> getOutlets(Collection<UUID> outletIds) {
+        if (outletIds == null || outletIds.isEmpty()) {
+            return Map.of();
+        }
+        return outletRepository.findAllById(outletIds).stream()
+                .map(o -> new OutletClientResponse(o.getId(), o.getName(), o.getStatus().name()))
+                .collect(Collectors.toMap(OutletClientResponse::id, r -> r));
     }
 
     private Outlet find(UUID id) {

@@ -41,7 +41,31 @@ Dokumen ini berisi:
 | Audit user | Kolom `created_by_user_id` dan `updated_by_user_id` di tabel transaksional. **Tanpa FK** bila tabelnya di modul lain — lihat aturan FK di bawah |
 | Indeks | btree default; partial index untuk filtered query; composite untuk lookup multi-kolom |
 | Charset | UTF-8 (UTF8) |
-| Timezone | `TIMESTAMP` tanpa timezone (server simpan UTC, frontend convert ke WIB) |
+| Timezone | `TIMESTAMP` tanpa timezone, isinya **UTC**. Tabel DOKUMEN juga punya `created_tz VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta'` — lihat di bawah |
+
+#### `created_tz` pada tabel dokumen (12 Agu 2026)
+
+Menyimpan UTC saja tidak cukup untuk dokumen: yang tercetak di struk adalah jam
+dinding perangkat sales, dan tanpa zonanya layar owner memaku tampilan ke WIB —
+dokumen dari WITA/WIT meleset 1-2 jam, dan menjelang tengah malam jatuh di TANGGAL
+yang salah.
+
+- **Isinya id WILAYAH IANA** (`Asia/Makassar`), bukan offset. `"GMT+7"` DITOLAK meski
+  `ZoneId.of()` menerimanya: `Intl.DateTimeFormat` di klien melempar `RangeError`
+  atas nilai itu, sehingga baris yang terlanjur tersimpan akan membuat layar gagal
+  setiap kali dibuka. Ditegakkan `@ValidTimeZone` (`snack-platform-client`) yang
+  mencocokkan ke `ZoneId.getAvailableZoneIds()`.
+- **Dikirim KLIEN di body request**, bukan header dan bukan diturunkan dari provinsi
+  outlet — walk-in tidak punya outlet sama sekali.
+- **13 tabel**: `sales.{quotations, invoices, receipts, foc_transactions, refunds,
+  activities}`, `trip.{trips, trip_expenses, trip_closures, cargo_shipments}`,
+  `stock.{production_batches, stock_opnames, stock_movements}`. Master data (produk,
+  outlet, pengguna) TIDAK punya kolom ini: waktunya bukan kejadian lapangan.
+- **`DEFAULT` hanya untuk baris seed/SQL polos.** Hibernate selalu menyertakan
+  kolomnya saat INSERT, jadi entity yang lupa mengisi tetap mengirim NULL dan ditolak
+  `NOT NULL` — dibuktikan `StockRepositoryIT`.
+- Dokumen turunan **mewarisi** zona induknya (movement dari batch/opname, invoice dari
+  quotation). JANGAN membaca zona server: server berjalan di UTC.
 
 ### Foreign key lintas modul: DILARANG (8 Agu 2026)
 
@@ -639,7 +663,25 @@ CREATE TABLE cargo_titip_balances (
 CREATE TABLE activities (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     trip_id         UUID NOT NULL REFERENCES trips(id),
-    outlet_id       UUID NOT NULL REFERENCES outlets(id),
+    -- WALK_IN tidak punya outlet (pembeli perorangan di depan van), jadi kolom ini
+    -- nullable dan dipasangkan dengan `kind` lewat CHECK di bawah — pola yang sama
+    -- dengan `is_walk_in`/`outlet_id` di quotations, invoices, dan foc_transactions.
+    outlet_id       UUID REFERENCES outlets(id),
+    -- Ditambahkan 12 Agu 2026. Walk-in kini JUGA sebuah activity, supaya owner punya
+    -- satu lini masa per trip alih-alih dua tempat terpisah (kunjungan outlet di
+    -- `activities`, walk-in hanya tersirat dari dokumen ber-`is_walk_in`).
+    -- Efek sampingnya menyederhanakan pembatalan: cancel activity mengurus walk-in
+    -- juga, jadi tak perlu endpoint void walk-in tersendiri (§3.12.7.1).
+    kind            VARCHAR(20) NOT NULL DEFAULT 'OUTLET_VISIT'
+                    CHECK (kind IN ('OUTLET_VISIT', 'WALK_IN')),
+    -- HASIL kunjungan, dipilih sales saat check-in — ortogonal terhadap `kind`.
+    -- Dulu "outlet tutup" direkam dengan check-in lalu cancel; itu keliru, sebab outlet
+    -- tutup adalah hasil kunjungan yang SAH sedangkan CANCELED berarti "catatan ini
+    -- keliru, tiadakan". CLOSED → langsung COMPLETED, tanpa transaksi apa pun.
+    -- Satu outlet boleh punya beberapa activity per trip (tutup saat pergi, buka saat
+    -- pulang) — lihat §3.12.7.4b.
+    service_type    VARCHAR(20) NOT NULL DEFAULT 'NORMAL'
+                    CHECK (service_type IN ('NORMAL', 'CLOSED')),
     check_in_at     TIMESTAMP NOT NULL DEFAULT NOW(),
     check_in_lat    DECIMAL(10, 7),
     check_in_lng    DECIMAL(10, 7),
@@ -647,11 +689,15 @@ CREATE TABLE activities (
     canceled_at     TIMESTAMP,
     cancel_reason   TEXT,
     status          VARCHAR(20) NOT NULL DEFAULT 'STARTED'
-                    CHECK (status IN ('STARTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELED')),
+                    CHECK (status IN ('STARTED', 'COMPLETED', 'CANCELED')),
     notes           TEXT,
     sales_user_id   UUID NOT NULL REFERENCES users(id),
     created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
-    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    CHECK ((kind = 'WALK_IN' AND outlet_id IS NULL)
+        OR (kind = 'OUTLET_VISIT' AND outlet_id IS NOT NULL)),
+    -- Pembeli perorangan di depan van tidak bisa "tutup".
+    CHECK (kind = 'OUTLET_VISIT' OR service_type = 'NORMAL')
 );
 
 CREATE INDEX idx_activities_trip_status ON activities(trip_id, status);
@@ -773,9 +819,23 @@ CREATE TABLE receipts (
     notes           TEXT,
     received_by_user_id UUID NOT NULL REFERENCES users(id),
     received_at     TIMESTAMP NOT NULL DEFAULT NOW(),
+    -- Ditambahkan 12 Agu 2026. Sebelumnya receipt sama sekali tak punya status: sekali
+    -- tertulis ia permanen, sehingga receipt yang SALAH INPUT tidak punya jalan koreksi
+    -- mana pun. Memakai refund sebagai gantinya keliru — ia mengarang "pelanggan bayar
+    -- lalu kami kembalikan" yang tak pernah terjadi, dan mencemari laporan refund.
+    --
+    -- VOID bersifat LUNAK: barisnya tidak pernah dihapus. Ini uang; jejak bahwa sebuah
+    -- penerimaan pernah dicatat lalu dibatalkan justru bagian yang harus bertahan.
+    status          VARCHAR(20) NOT NULL DEFAULT 'ACTIVE'
+                    CHECK (status IN ('ACTIVE', 'VOID')),
+    voided_at       TIMESTAMP,
+    voided_by_user_id UUID REFERENCES users(id),
+    void_reason     TEXT,
     created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
     CHECK (cash_amount + transfer_amount = total_amount),
-    CHECK (transfer_amount = 0 OR transfer_ref IS NOT NULL)
+    CHECK (transfer_amount = 0 OR transfer_ref IS NOT NULL),
+    CHECK (status = 'ACTIVE' OR (voided_at IS NOT NULL AND voided_by_user_id IS NOT NULL
+        AND void_reason IS NOT NULL))
 );
 
 CREATE INDEX idx_receipts_outlet ON receipts(outlet_id, received_at);
@@ -1228,8 +1288,40 @@ Menutup ambiguitas yang muncul saat menelusuri alur produksi→jual→tutup-trip
 ### 3.12.7 Penanganan kasus khusus
 1. **Invoice `VOID` HANYA via cancel activity.** `POST /activities/{id}/cancel` membalik semua yang dibuat
    activity itu: quotation → void, **invoice direct → `VOID`**, movement penjualan dibalik (stok **IN van**
-   lagi). **Tidak ada** endpoint VOID invoice manual. Bila invoice sudah punya receipt → activity tak bisa
-   di-cancel (selesaikan lewat swap/refund). `invoices.status` CHECK tetap memuat `VOID`.
+   lagi), FOC yang menempel ikut batal. **Tidak ada** endpoint VOID invoice manual.
+   `invoices.status` CHECK tetap memuat `VOID`.
+
+   **Perlakuan receipt (direvisi 12 Agu 2026).** Aturan lama berbunyi "bila invoice sudah punya receipt →
+   activity tak bisa di-cancel, selesaikan lewat swap/refund". Itu **buntu**: swap mengurus barang dan
+   refund mengurus pengembalian uang, sehingga receipt yang SALAH INPUT tidak punya jalan koreksi mana pun.
+   Aturan penggantinya satu kalimat:
+
+   > Cancel mem-void receipt yang alokasinya **HANYA** menyentuh invoice milik activity ini. Bila ada
+   > receipt yang juga melunasi invoice lain → **422 `RECEIPT_SPANS_OTHER_INVOICES`**, sebutkan `doc_no`-nya.
+
+   Syarat "hanya" itu bukan kerumitan tambahan — ia justru yang membuat dua kasus terpisah jadi satu
+   aturan, karena bentuk datanya sendiri yang membedakan:
+
+   - **Walk-in** (`activities.kind = 'WALK_IN'`) — receipt-nya selalu tepat satu invoice milik activity
+     itu, dan wajib lunas. Syaratnya selalu terpenuhi, jadi sales bisa membatalkan sendiri di depan van.
+   - **Kunjungan outlet** — pembayaran sengaja berdiri di luar kunjungan (§8.5: boleh sebelum/sesudah
+     checkout) dan lazimnya menyapu piutang lama. Syaratnya tidak terpenuhi → tertahan.
+
+   Memotong receipt menurut activity **tidak boleh**: satu receipt bisa melunasi invoice dari beberapa
+   kunjungan dan beberapa trip. Membatalkan sepotong akan menyisakan `total_amount` yang lebih besar
+   daripada jumlah alokasinya — uang yang fisiknya ada tapi tidak tercatat menempel ke mana pun.
+
+1a. **Void receipt = `POST /receipts/{id}/void`, wewenang OWNER** (`receipt:void`), alasan **wajib**.
+   Membalik **SELURUH** alokasinya dalam satu transaksi: tiap `invoices.paid_amount` dikurangi
+   `allocated_amount`, lalu status dihitung ulang dari nilai barunya — `0` → `UNPAID`,
+   `0 < paid < total` → `PARTIAL`, `= total` → `PAID`. Karena yang dibalik seluruhnya, tidak ada uang
+   mengambang; pembayaran multi-invoice justru rapi dibatalkan lewat jalur ini.
+
+   Owner-only mengikuti pemisahan yang sudah berlaku untuk refund (sales mengajukan, owner memutuskan):
+   membatalkan penerimaan uang sama sensitifnya dengan mengembalikan uang. Void receipt **tidak
+   menggerakkan stok**, jadi penyalahgunaannya tak tertangkap opname van; dan rekonsiliasi setoran pun
+   buta terhadapnya, sebab setoran-seharusnya ikut turun sebesar receipt yang di-void. Baris `receipts`
+   dan alokasinya **tetap disimpan** — yang berubah hanya `status`.
 2. **Outlet reject** (BELUM ADA): tambah `POST /outlets/{id}/reject` (`outlet:approve`, owner) → `outlets.status=INACTIVE`
    + alasan di `approval_notes`. Simetris dengan `/approve`.
 3. **Cargo TANPA `ARRIVED`**: `cargo_shipments.status` CHECK → **`('IN_TRANSIT','PICKED_UP','CANCELED')`**
@@ -1237,6 +1329,46 @@ Menutup ambiguitas yang muncul saat menelusuri alur produksi→jual→tutup-trip
    `stock_titips`). Kedatangan dipantau di luar sistem (resi ekspedisi).
 4. **Activity TANPA `IN_PROGRESS`**: `activities.status` CHECK → **`('STARTED','COMPLETED','CANCELED')`**
    (buang `IN_PROGRESS`). Checkout menyelesaikan (`COMPLETED`); cancel → `CANCELED` (rollback penuh).
+
+   **Kenapa dibuang** (alasannya tak pernah ditulis saat keputusannya diambil 19 Jul; direkam di sini
+   12 Agu 2026). PDD §7.2 mendefinisikan transisinya `STARTED → IN_PROGRESS : pertama kali transact`,
+   jadi `IN_PROGRESS` hanya berarti "activity ini sudah punya minimal satu transaksi" — **fakta turunan**
+   yang bisa dijawab dengan menanyakan apakah ada quotation/retur/FOC yang menunjuknya. Menyimpannya
+   sebagai kolom berarti: (a) dua sumber kebenaran untuk satu fakta, dan di jalur offline quotation bisa
+   tersinkron lebih dulu sementara pemutakhiran statusnya gagal — activity berkata `STARTED` padahal
+   quotation-nya sudah ada; (b) satu tulisan tambahan pada tiap transaksi pertama, yaitu satu operasi lagi
+   yang bisa gagal terpisah di outbox; (c) **tidak satu pun keputusan bergantung padanya** — pre-condition
+   UC-14 di PDD sendiri berbunyi "`STARTED` **atau** `IN_PROGRESS`", dua status yang selalu diperlakukan
+   sama persis, dan cancel maupun checkout bekerja identik dari keduanya. Status yang tak pernah mengubah
+   keputusan apa pun tetap harus dijaga konsisten, tanpa memberi imbalan apa-apa.
+
+4a. **Walk-in JUGA sebuah activity** (12 Agu 2026): `activities.kind ∈ ('OUTLET_VISIT','WALK_IN')`,
+   `outlet_id` jadi nullable dan dipasangkan dengannya lewat CHECK. Owner mendapat satu lini masa per trip
+   — sebelumnya `GET /activities` mewajibkan `outletId` sehingga "sales ini hari ini mengerjakan apa"
+   mustahil dijawab dalam satu daftar, dan walk-in hanya tersirat dari dokumen ber-`is_walk_in`.
+   Activity walk-in dibuat **implisit** oleh `POST /walk-in-sales` (tak ada ritual check-in), langsung
+   `STARTED` lalu `COMPLETED` saat checkout. **Foto bukti opsional untuk kedua `kind`** — walk-in di depan
+   van tak punya outlet untuk difoto, dan memaksakannya pada kunjungan outlet pun menghalangi penjualan
+   di tempat bersinyal buruk (revisi FR-ACT-01b).
+
+4b. **`service_type` = hasil kunjungan, dipilih saat check-in** (12 Agu 2026):
+   `activities.service_type ∈ ('NORMAL','CLOSED')`, ortogonal terhadap `kind`, dan wajib `NORMAL` bila
+   `kind = 'WALK_IN'` (pembeli perorangan tak bisa "tutup").
+
+   **Kenapa bukan cancel.** Alur lama untuk outlet tutup adalah check-in lalu cancel. Itu keliru:
+   outlet tutup adalah **hasil kunjungan yang sah dan benar-benar terjadi**, sedangkan `CANCELED`
+   bermakna "catatan ini keliru, tiadakan". Menyatukan keduanya membuat satu status memikul dua arti,
+   dan owner tak bisa membedakan sales yang mendatangi outlet tertutup dari sales yang salah input lalu
+   membatalkan. Sekarang `cancel` **murni** untuk pembatalan; hasil kunjungan punya kolomnya sendiri.
+
+   `CLOSED` → activity langsung `COMPLETED` (tak ada yang perlu di-checkout) dan **tidak boleh punya
+   transaksi apa pun** — tanpa quotation, retur, FOC, maupun receipt.
+
+   **Satu outlet boleh punya beberapa activity dalam satu trip.** Kasus yang lazim: tutup saat jalan
+   pergi, buka saat jalan pulang → dua baris, `CLOSED` lalu `NORMAL`, dan itulah gambaran yang benar
+   tentang hari itu (FR-ACT-04). **Konsekuensi untuk metrik:** "berapa outlet dikunjungi" WAJIB dihitung
+   `COUNT(DISTINCT outlet_id)` yang punya minimal satu activity `NORMAL` + `COMPLETED` — bukan
+   `COUNT(*)` baris activity, yang akan menghitung outlet itu dua kali.
 5. **Refund CASH = tunai di tempat**: kas keluar **saat request** (sales beri tunai ke outlet) → langsung
    kurangi kas trip; **setoran (§3.12.6.4) memperhitungkannya** (`− Σ refund CASH requested`). Approval owner =
    **catatan/audit** (tak menggerakkan uang lagi). Refund **CREDIT** tetap efektif saat approve (menambah
@@ -1269,7 +1401,10 @@ Kamus data lengkap per tabel sudah tertanam di DDL §3 (komentar inline & constr
 | `UserRoleName` | OWNER, WAREHOUSE_STAFF, SALES_STAFF |
 | `OutletStatus` | PENDING_APPROVAL, ACTIVE, INACTIVE |
 | `TripStatus` | PLANNED, IN_PROGRESS, CLOSED |
-| `ActivityStatus` | STARTED, IN_PROGRESS, COMPLETED, CANCELED |
+| `ActivityStatus` | STARTED, COMPLETED, CANCELED |
+| `ActivityKind` | OUTLET_VISIT, WALK_IN |
+| `ActivityServiceType` | NORMAL, CLOSED |
+| `ReceiptStatus` | ACTIVE, VOID |
 | `QuotationStatus` | PENDING, SUCCESS |
 | `InvoiceStatus` | UNPAID, PARTIAL, PAID, VOID |
 | `PaymentComponent` | CASH, TRANSFER (kombinasi dalam 1 receipt) |

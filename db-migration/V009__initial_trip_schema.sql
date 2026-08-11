@@ -22,6 +22,16 @@ CREATE TABLE trip.trips (
                     CHECK (status IN ('PLANNED', 'IN_PROGRESS', 'CLOSED')),
     notes           TEXT,
     created_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
+    -- Zona (id IANA, mis. 'Asia/Makassar') tempat baris ini DIBUAT — dikirim klien,
+    -- bukan diturunkan dari rute/provinsi. Kolom waktu tetap UTC; kolom ini semata
+    -- cara menampilkan ulang momen yang sama memakai jam dinding yang dilihat
+    -- pembuatnya, supaya dokumen yang dibuat di WITA/WIT tidak tampil 1-2 jam
+    -- meleset dari struk yang dicetak perangkat yang sama.
+    --
+    -- DEFAULT ada HANYA untuk baris seed & data dev lama (seluruh rute saat ini
+    -- Sumatra). Klien yang lupa mengirim ditolak 400 VALIDATION_FAILED lewat
+    -- @ValidTimeZone, bukan diam-diam dianggap WIB.
+    created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
     created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
@@ -66,6 +76,9 @@ CREATE TABLE trip.trip_expenses (
     photo_url       VARCHAR(500),                                 -- bukti foto struk (opsional)
     spent_at        TIMESTAMP NOT NULL DEFAULT NOW(),
     created_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
+    -- Zona pembuatan (lihat catatan di trips). Biaya perjalanan justru paling sering
+    -- dicatat jauh dari zona kantor.
+    created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
     created_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
@@ -83,6 +96,9 @@ CREATE TABLE trip.trip_closures (
     cash_deposited  BIGINT NOT NULL DEFAULT 0,                   -- yang sales setor ke owner
     notes           TEXT,
     closed_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
+    -- Zona pembuatan (lihat catatan di trips) — menerangkan `closed_at` juga, sebab
+    -- tutup trip dilakukan sales di tempat dia berada, bukan di kantor.
+    created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
     closed_at       TIMESTAMP NOT NULL DEFAULT NOW(),
     created_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
@@ -102,6 +118,9 @@ CREATE TABLE trip.cargo_shipments (
                     CHECK (status IN ('IN_TRANSIT', 'PICKED_UP', 'CANCELED')),  -- ARRIVED dibuang (19 Jul)
     notes           TEXT,
     created_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
+    -- Zona pembuatan (lihat catatan di trips) — pengiriman kargo dicatat di loket
+    -- ekspedisi kota tujuan/asal, yang bisa berbeda zona dari gudang pusat.
+    created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
     created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );

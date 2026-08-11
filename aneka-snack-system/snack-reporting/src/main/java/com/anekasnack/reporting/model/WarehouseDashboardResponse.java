@@ -19,8 +19,13 @@ public record WarehouseDashboardResponse(
     public record LowStockItem(UUID productId, String name, int qty, int threshold) {
     }
 
+    /**
+     * @param createdTz zona (id IANA) tempat mutasi dicatat; {@code createdAt} UTC.
+     *                  Perpindahan stok terjadi di mana saja, jadi zonanya tidak bisa
+     *                  diasumsikan gudang pusat.
+     */
     public record RecentMovement(
             UUID id, UUID productId, String productName, int qty,
-            String movementType, String refType, LocalDateTime createdAt) {
+            String movementType, String refType, LocalDateTime createdAt, String createdTz) {
     }
 }

@@ -23,11 +23,19 @@ package com.anekasnack.platform.client;
  */
 public enum ErrorCode implements com.anekasnack.common.exception.ErrorCode {
 
-    // --- Auth (§16.2) — semuanya 401 -----------------------------------
+    // --- Auth (§16.2) --------------------------------------------------
     AUTH_INVALID_CREDENTIALS(401, "Email atau password salah"),
     AUTH_TOKEN_EXPIRED(401, "Token kadaluwarsa"),
     AUTH_TOKEN_INVALID(401, "Token tidak valid"),
     AUTH_REFRESH_INVALID(401, "Refresh token invalid atau sudah di-revoke"),
+    /**
+     * 403, bukan 401 — satu-satunya kode auth yang bukan 401. Kredensialnya
+     * BENAR; yang ditolak adalah kombinasi role × platform (owner & gudang
+     * bekerja di web, sales di mobile). Memakai 401 akan membuat klien
+     * menyuruh pengguna login ulang, padahal mengulang login dari perangkat
+     * yang sama akan gagal lagi selamanya.
+     */
+    AUTH_PLATFORM_NOT_ALLOWED(403, "Role ini tidak dapat login dari platform tersebut"),
 
     // --- Umum ----------------------------------------------------------
     VALIDATION_FAILED(400, "Field validation gagal (lihat errors)"),
@@ -43,6 +51,15 @@ public enum ErrorCode implements com.anekasnack.common.exception.ErrorCode {
     WALK_IN_PAYMENT_MISMATCH(400, "Walk-in sale wajib full payment"),
     RECEIPT_EVIDENCE_REQUIRED(400, "Bukti transfer wajib di-upload untuk transferAmount > 0"),
     REFUND_NOT_PENDING(422, "Refund sudah diproses, tidak bisa approve/reject lagi"),
+    /**
+     * Cancel activity tertahan: ada receipt yang alokasinya juga menyentuh invoice di
+     * LUAR activity ini. Receipt tidak boleh dipotong menurut activity — satu receipt
+     * bisa melunasi invoice dari beberapa kunjungan dan beberapa trip, jadi membatalkan
+     * sepotong menyisakan uang yang fisiknya diterima tapi tak tercatat menempel ke mana
+     * pun. Jalan keluarnya POST /receipts/{id}/void oleh owner.
+     */
+    RECEIPT_SPANS_OTHER_INVOICES(422, "Ada pembayaran yang juga melunasi invoice lain; batalkan pembayarannya lebih dulu"),
+    RECEIPT_ALREADY_VOID(422, "Pembayaran sudah dibatalkan sebelumnya"),
     FOC_PHOTO_REQUIRED(400, "FOC dengan items wajib upload minimal 1 foto bukti"),
     CHECKOUT_INVALID_CONTEXT(400, "Context checkout harus ACTIVITY atau WALK_IN dengan ID yang valid"),
     ACTIVITY_ALREADY_COMPLETED(422, "Activity sudah di-checkout sebelumnya, tidak bisa di-checkout lagi"),

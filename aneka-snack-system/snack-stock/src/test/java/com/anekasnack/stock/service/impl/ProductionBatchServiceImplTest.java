@@ -66,7 +66,8 @@ class ProductionBatchServiceImplTest {
 
     private CreateProductionBatchRequest request() {
         return new CreateProductionBatchRequest(productId, 200, "B-2026-052701",
-                LocalDate.of(2026, 5, 27), LocalDate.of(2026, 11, 27), warehouse.getId(), "Batch pagi");
+                LocalDate.of(2026, 5, 27), LocalDate.of(2026, 11, 27), warehouse.getId(), "Batch pagi",
+                "Asia/Makassar");
     }
 
     @Test
@@ -94,6 +95,10 @@ class ProductionBatchServiceImplTest {
         assertThat(cmd.condition()).isEqualTo(StockCondition.GOOD);
         assertThat(cmd.movementType()).isEqualTo(StockMovementType.IN);
         assertThat(cmd.refType()).isEqualTo(StockMovementRef.PRODUCTION);
+        // Movement MEWARISI zona batch, bukan membaca zona server (yang selalu UTC).
+        // Kalau ini regres, mutasi akan tampil 7 jam meleset dari dokumen yang
+        // melahirkannya — di layar yang sama, berdampingan.
+        assertThat(cmd.createdTz()).isEqualTo("Asia/Makassar");
         verify(cache).bumpVersion(StockDataCache.RES_BATCHES, StockDataCache.RES_MOVEMENTS,
                 StockDataCache.RES_BALANCES);
     }

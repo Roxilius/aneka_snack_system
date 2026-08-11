@@ -45,7 +45,7 @@ export function OutletActivitiesCard({
                   >
                     <div className="min-w-0">
                       <p className="tabular truncate text-sm">
-                        {formatDateTime(activity.checkInAt)}
+                        {formatDateTime(activity.checkInAt, activity.createdTz)}
                       </p>
                       <p className="truncate text-xs text-muted-foreground">
                         {activity.salesUserName ?? "Sales tak dikenali"}

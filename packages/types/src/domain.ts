@@ -5,8 +5,10 @@
  * re-deklarasi entity di app. Mobile menambah field device-local (clientId/synced/…) di
  * lapisan db, bukan di sini.
  */
-import type { ISODate, ISODateString, Rupiah, UUID } from "./primitives";
+import type { IanaTimeZone, ISODate, ISODateString, Rupiah, UUID } from "./primitives";
 import type {
+  ActivityKind,
+  ActivityServiceType,
   ActivityStatus,
   CargoStatus,
   ExpenseCategory,
@@ -19,6 +21,7 @@ import type {
   OutletStatus,
   PackageType,
   QuotationStatus,
+  ReceiptStatus,
   RefundMethod,
   RefundStatus,
   RoleName,
@@ -211,6 +214,25 @@ export interface Route {
   outlets: RouteOutlet[];
 }
 
+// ─── Dokumen (lintas modul) ─────────────────────────────────────────────────
+/**
+ * Zona (id IANA) tempat sebuah dokumen DIBUAT, mis. `"Asia/Makassar"`.
+ *
+ * Kolom waktu di sebelahnya tetap UTC; ini cara menampilkannya ulang memakai jam
+ * dinding pembuatnya — `formatDateTime(doc.issuedAt, doc.createdTz)`. Tanpa itu
+ * dokumen dari WITA/WIT tampil 1-2 jam meleset dari struk yang dicetak perangkat
+ * yang sama, dan menjelang tengah malam bahkan jatuh di TANGGAL yang salah.
+ *
+ * Diwarisi SEMUA entitas dokumen (stock, trip, sales) — bukan milik satu modul.
+ * Master data (produk, outlet, pengguna) TIDAK memilikinya: waktunya bukan
+ * "kejadian di lapangan" dan tetap tampil WIB.
+ *
+ * Selalu terisi (kolomnya NOT NULL di backend), jadi bukan opsional.
+ */
+export interface DocumentTimeZone {
+  createdTz: IanaTimeZone;
+}
+
 // ─── Stock & Production ─────────────────────────────────────────────────────
 export interface StockLocation {
   id: UUID;
@@ -218,7 +240,7 @@ export interface StockLocation {
   type: StockLocationType;
 }
 
-export interface ProductionBatch {
+export interface ProductionBatch extends DocumentTimeZone {
   id: UUID;
   docNo: string;
   productId: UUID;
@@ -229,7 +251,7 @@ export interface ProductionBatch {
   createdAt?: ISODateString;
 }
 
-export interface StockMovement {
+export interface StockMovement extends DocumentTimeZone {
   id: UUID;
   /**
    * Nomor dokumen sumber (`PB-0726-000009`, `OP-0726-000004`, …), didenormalisasi
@@ -279,7 +301,7 @@ export interface StockOpnameItem {
   discrepancy: number;
 }
 
-export interface StockOpname {
+export interface StockOpname extends DocumentTimeZone {
   id: UUID;
   docNo: string;
   locationId: UUID;
@@ -291,7 +313,7 @@ export interface StockOpname {
 }
 
 // ─── Trip & Cargo ───────────────────────────────────────────────────────────
-export interface Trip {
+export interface Trip extends DocumentTimeZone {
   id: UUID;
   routeId: UUID;
   salesUserId: UUID;
@@ -311,7 +333,7 @@ export interface PackingListItem {
   weightKg?: number;
 }
 
-export interface TripClosure {
+export interface TripClosure extends DocumentTimeZone {
   id: UUID;
   docNo: string;
   tripId: UUID;
@@ -324,7 +346,7 @@ export interface TripClosure {
   closedAt: ISODateString;
 }
 
-export interface CargoShipment {
+export interface CargoShipment extends DocumentTimeZone {
   id: UUID;
   docNo: string;
   tripId: UUID;
@@ -382,10 +404,25 @@ export interface ActivityPhoto {
   caption?: string | null;
 }
 
-export interface Activity {
+export interface Activity extends DocumentTimeZone {
   id: UUID;
   tripId: UUID;
-  outletId: UUID;
+  /**
+   * Membedakan kunjungan outlet dari penjualan walk-in. Keduanya activity supaya owner
+   * punya SATU lini masa per trip; sebelumnya walk-in tak punya activity sama sekali dan
+   * hanya tersirat dari dokumen ber-`isWalkIn`.
+   */
+  kind: ActivityKind;
+  /**
+   * Hasil kunjungan. `CLOSED` berarti sales mendatangi outlet tapi tertutup — kunjungan
+   * yang SAH, bukan kesalahan, jadi ia `COMPLETED` dan bukan `CANCELED`. Satu outlet bisa
+   * punya beberapa activity per trip (tutup saat pergi, buka saat pulang), sehingga
+   * "berapa outlet dikunjungi" dihitung dari outlet BERBEDA yang punya activity
+   * `NORMAL` + `COMPLETED` — bukan dari jumlah activity.
+   */
+  serviceType: ActivityServiceType;
+  /** `null` bila `kind === "WALK_IN"` — pembeli perorangan di depan van tak punya outlet. */
+  outletId?: UUID | null;
   /** Hasil pelabelan lintas modul lewat `OutletClient` — FK-nya UUID polos. */
   outletName?: string | null;
   salesUserId: UUID;
@@ -433,7 +470,7 @@ export interface LineItem {
   subtotal?: Rupiah;
 }
 
-export interface Quotation {
+export interface Quotation extends DocumentTimeZone {
   id: UUID;
   docNo: string;
   outletId?: UUID;
@@ -447,7 +484,7 @@ export interface Quotation {
   invoice?: Invoice | null;
 }
 
-export interface Invoice {
+export interface Invoice extends DocumentTimeZone {
   id: UUID;
   docNo: string;
   /** `null` pada walk-in (tanpa outlet). */
@@ -472,7 +509,7 @@ export interface ReceiptAllocation {
   invoiceStatus?: InvoiceStatus;
 }
 
-export interface Receipt {
+export interface Receipt extends DocumentTimeZone {
   id: UUID;
   docNo: string;
   outletId?: UUID;
@@ -484,6 +521,14 @@ export interface Receipt {
   receivedAt: ISODateString;
   evidenceUrls?: string[];
   allocations: ReceiptAllocation[];
+  /**
+   * `VOID` = penerimaan yang salah dicatat lalu dibatalkan owner (`receipt:void`).
+   * Barisnya tetap ada; yang wajib mengabaikannya adalah perhitungan uang, bukan daftar.
+   */
+  status: ReceiptStatus;
+  voidedAt?: ISODateString | null;
+  voidedByUserName?: string | null;
+  voidReason?: string | null;
 }
 
 /** Response 1-klik walk-in sale (§10.1). */
@@ -499,7 +544,7 @@ export interface FocPhoto {
   photoUrl: string;
 }
 
-export interface FocTransaction {
+export interface FocTransaction extends DocumentTimeZone {
   id: UUID;
   docNo: string;
   reason: FocReason;
@@ -525,7 +570,7 @@ export interface RefundItem {
   condition: StockCondition;
 }
 
-export interface Refund {
+export interface Refund extends DocumentTimeZone {
   id: UUID;
   docNo: string;
   invoiceId: UUID;
@@ -555,7 +600,7 @@ export interface Swap {
 }
 
 // ─── Expense ────────────────────────────────────────────────────────────────
-export interface Expense {
+export interface Expense extends DocumentTimeZone {
   id: UUID;
   docNo: string;
   tripId: UUID;
@@ -630,15 +675,34 @@ export interface OwnerDashboard {
   salesTrend: SalesTrendPoint[];
   lowStockCount: number;
   lowStockItems: { productId: UUID; name: string; qty: number; threshold: number }[];
-  recentOrders: { id: UUID; docNo: string; outletName: string; totalAmount: Rupiah; issuedAt: ISODateString }[];
+  /** `createdTz` ikut karena kartunya memajang JAM `issuedAt`, bukan cuma tanggal. */
+  recentOrders: ({ id: UUID; docNo: string; outletName: string; totalAmount: Rupiah; issuedAt: ISODateString } & DocumentTimeZone)[];
 }
 
+/**
+ * Dashboard gudang (§14.2).
+ *
+ * `recentMovements` SENGAJA bukan `StockMovement[]`: backend mengirim bentuk yang lebih
+ * ramping di sini (tanpa lokasi asal/tujuan, kondisi, catatan, atau pembuatnya). Tipe ini
+ * BASE yang mengikuti DTO backend — menyebutnya `StockMovement` membuat layar mengira
+ * punya field yang tidak pernah datang, dan kesalahannya baru muncul saat dirender.
+ */
 export interface WarehouseDashboard {
   totalProducts: number;
   totalStockValue: Rupiah;
   todayMovements: { in: number; out: number; adjustment: number };
   lowStockItems: { productId: UUID; name: string; qty: number; threshold: number }[];
-  recentMovements: StockMovement[];
+  recentMovements: WarehouseRecentMovement[];
+}
+
+export interface WarehouseRecentMovement extends DocumentTimeZone {
+  id: UUID;
+  productId: UUID;
+  productName: string;
+  qty: number;
+  movementType: MovementType;
+  refType: MovementRefType;
+  createdAt: ISODateString;
 }
 
 export interface SalesDashboard {
@@ -647,7 +711,8 @@ export interface SalesDashboard {
   myOutstandingReceivables: Rupiah;
   outletsToVisit: number;
   topProductsByMe: TopProduct[];
-  recentOrders: { id: UUID; docNo: string; outletName: string; totalAmount: Rupiah; issuedAt: ISODateString }[];
+  /** `createdTz` ikut karena kartunya memajang JAM `issuedAt`, bukan cuma tanggal. */
+  recentOrders: ({ id: UUID; docNo: string; outletName: string; totalAmount: Rupiah; issuedAt: ISODateString } & DocumentTimeZone)[];
   activeTrip?: { id: UUID; routeName: string; status: TripStatus; currentDay: number; totalDays: number } | null;
 }
 

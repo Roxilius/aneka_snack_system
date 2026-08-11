@@ -61,7 +61,7 @@ export function OutletInvoicesCard({
                   {invoices.map((invoice) => (
                     <TableRow key={invoice.id}>
                       <TableCell className="tabular text-sm text-muted-foreground">
-                        {invoice.issuedAt ? formatDate(invoice.issuedAt) : "—"}
+                        {invoice.issuedAt ? formatDate(invoice.issuedAt, invoice.createdTz) : "—"}
                       </TableCell>
                       <TableCell className="tabular truncate text-sm">{invoice.docNo}</TableCell>
                       <TableCell className="tabular text-right text-sm font-medium">
@@ -83,7 +83,7 @@ export function OutletInvoicesCard({
                   <div className="min-w-0">
                     <p className="tabular truncate text-sm font-medium">{invoice.docNo}</p>
                     <p className="tabular text-xs text-muted-foreground">
-                      {invoice.issuedAt ? formatDate(invoice.issuedAt) : "—"}
+                      {invoice.issuedAt ? formatDate(invoice.issuedAt, invoice.createdTz) : "—"}
                     </p>
                   </div>
                   <div className="shrink-0 text-right">

@@ -16,6 +16,7 @@ Dokumen ini mengikuti PRD, PDD, DB_SCHEMA, API_CONTRACT, dan OWNER_FLOW yang sud
 - [x] DB_SCHEMA (rancangan tabel + kamus data)
 - [x] API_CONTRACT (kontrak endpoint)
 - [x] OWNER_FLOW (alur kerja owner)
+- [x] USE_CASES (spesifikasi use case ketiga role — owner, gudang, sales)
 
 ## Fondasi & Infrastruktur
 - [x] Pustaka bersama `snack-common` (format response, exception, kode error, paging, pelindung Redis, idempotency)
@@ -43,6 +44,10 @@ Dokumen ini mengikuti PRD, PDD, DB_SCHEMA, API_CONTRACT, dan OWNER_FLOW yang sud
 - [x] Login, refresh, logout (mobile pakai token, web pakai sesi cookie di Redis) dan `GET /auth/me`
 - [x] Role & permission, cache hak akses yang langsung berlaku saat diubah
 - [x] Manajemen user dan role; filter autentikasi membaca hak akses secara real-time
+- [x] Login menegakkan pasangan role × platform (owner & gudang di web, sales di mobile);
+      `platform` jadi field wajib, kombinasi salah ditolak 403 `AUTH_PLATFORM_NOT_ALLOWED`
+- [x] Izin logistik lapangan (`topup:*`, `cargo:*`, `titip:*`) + `stock:view` untuk sales —
+      alur resupply di tengah rute sebelumnya menuntut izin yang tak dimiliki pelakunya
 
 ## Modul master — data induk (selesai, beberapa endpoint menyusul)
 - [x] Kategori (CRUD)
@@ -159,13 +164,21 @@ Cara kerjanya berbasis event: modul lain memancarkan `NotificationEvent`, modul 
 - [ ] Listener di modul notification yang menyimpan notifikasi
 - [ ] `GET /notifications` (polling), tandai sudah dibaca, retensi 30 hari
 
-## Modul reporting — dashboard, laporan, pengaturan (baru sampai entity)
+## Modul reporting — dashboard, laporan, pengaturan (dashboard & forecast jadi)
 
-Data agregat diambil lewat view database, nama-nama dilengkapi lewat client (`ProductClient`, `OutletClient`, `UserClient`).
+Data agregat diambil lewat interface `-client` tiap domain, **bukan view database** —
+termasuk nama produk/outlet yang dilengkapi lewat `ProductClient` / `OutletClient` secara
+batch. (Baris ini dulu berbunyi "diambil lewat view database" dan didampingi checkbox
+"View baru: ringkasan penjualan…"; keduanya dibuang 11 Agu 2026 karena berlawanan dengan
+keputusan 9 Agu — tidak ada lagi view agregat di sistem ini.)
 
 - [x] Entity audit log, pengaturan sistem, riwayat impor
-- [ ] View baru: ringkasan penjualan (per periode/outlet/sales) dan ringkasan stok, untuk dashboard dan ekspor
-- [ ] Dashboard owner, warehouse, dan sales
+- [x] Dashboard owner & warehouse — `GET /dashboard/owner?period=`, `GET /dashboard/warehouse`
+  (11 Agu 2026). Melunasi TECH_DEBT D-1. Merakit lima modul lewat modul baru
+  `snack-sales-client` + `StockDashboardClient` + `TripClient.countInProgressTrips`/
+  `totalCashDeposited` + `OutletClient.getOutlets`. Periode dihitung di **WIB**
+  (`DashboardPeriodRange`, ber-test terpisah); pembanding memakai jendela sama panjang.
+- [ ] Dashboard sales (`GET /dashboard/sales`) — sengaja ditunda, lihat TECH_DEBT T-11
 - [ ] Ekspor PDF dan Excel: inventory, penjualan, aktivitas, aging piutang
 - [ ] Pengaturan sistem; audit log
 - [x] Forecasting (moving average) — `GET /forecast/products` (8 Agu 2026). Dihitung dari
@@ -216,7 +229,8 @@ Fondasi web:
   "Modul reporting"), jadi `capabilities.ts` yang dulu menyembunyikan fitur belum-didukung
   sudah dihapus — layar ini kini identik di mode mock maupun mode backend. Fitur impor CSV
   dikeluarkan dari cakupan atas keputusan owner.
-- [x] Slice MOCK: Dashboard owner → `/dashboard/owner`
+- [x] Slice MOCK: Dashboard owner → `/dashboard/owner` (backend nyatanya menyusul 11 Agu 2026;
+  route mock-nya tetap ada dan bentuk trennya kini mengikuti `?period=`, sama dengan backend)
 - [x] Gate halaman diturunkan dari `nav-config` (`shared/nav/route-permissions.ts`) — menu dan izin akses berasal dari satu tabel; ber-test, termasuk penjagaan "tiap entri menu punya `page.tsx`"
 - [x] Semua rute di menu punya halaman (`shared/ui/under-construction.tsx`) — tidak ada lagi entri menu yang berujung 404; halaman diganti slice sungguhan saat fiturnya digarap
 
@@ -384,7 +398,8 @@ Owner (belum — rutenya sudah ada sebagai halaman "sedang dibangun"):
 - [ ] Notifikasi (bell polling, mark-read) — `/notifications*` (🔶)
 
 Warehouse (belum — rutenya sudah ada sebagai halaman "sedang dibangun"):
-- [ ] Dashboard gudang — `/dashboard/warehouse` (🔶; sekarang placeholder)
+- [ ] Dashboard gudang — `/dashboard/warehouse` (**backend siap** sejak 11 Agu 2026; layarnya
+  masih placeholder, route mock-nya belum ada — buat keduanya bersamaan)
 - [ ] Batch produksi — `/production-batches`
 - [ ] Pergerakan stok — `/stock/movements`
 - [ ] Saldo stok + low-stock — `/stock/balances*`

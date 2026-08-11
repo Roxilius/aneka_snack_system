@@ -59,7 +59,7 @@ aneka_snack_system/            (akar repo — jalur absolutnya bebas)
 ├── apps/web            Next.js App Router (BFF)  — Owner + Warehouse
 ├── apps/mobile         Expo React Native         — Sales, offline-first
 ├── packages/*          TypeScript murni: types constants contracts format calc mock theme
-├── aneka-snack-system/ Reactor Maven — 15 modul Spring Boot
+├── aneka-snack-system/ Reactor Maven — 16 modul Spring Boot
 ├── snack-common/       Library teknis MANDIRI (bukan modul reactor)
 ├── db-migration/       V001..V016 SQL (init + seed per schema) — dijalankan MANUAL
 ├── docs/               PRD, PDD, DB_SCHEMA, API_CONTRACT, + dokumen ini
@@ -116,8 +116,10 @@ graph TB
 
 ### 3.1 Peta modul
 
-Reactor `aneka-snack-system/` berisi **15 modul**: 8 modul implementasi domain, 6 modul kontrak
+Reactor `aneka-snack-system/` berisi **16 modul**: 8 modul implementasi domain, 7 modul kontrak
 `-client`, dan 1 modul aplikasi. Ditambah `snack-common` sebagai library eksternal.
+(PRD §13.A menargetkan 15 — angka itu ditulis saat `snack-sales-client` belum ada
+alasan untuk lahir; targetnya batas atas yang wajar, bukan kuota.)
 
 | Modul | Tanggung jawab | Punya `-client`? | Status |
 |---|---|---|---|
@@ -127,14 +129,16 @@ Reactor `aneka-snack-system/` berisi **15 modul**: 8 modul implementasi domain, 
 | `snack-stock` | Locations, production batch, movements, balances, opname | ✅ | ✅ Selesai |
 | `snack-trip` | Trips, van loading, cargo, expenses, closure | ✅ | ⏳ Entity saja |
 | `snack-notification` | Notifikasi (event-driven) | ✅ | ⏳ Entity saja |
-| `snack-sales` | Activity, quotation, invoice, receipt, FOC, refund | — | ⏳ Entity saja |
-| `snack-reporting` | Dashboard, performance, forecast, export, bulk import | — | ⏳ Entity saja |
+| `snack-sales` | Activity, quotation, invoice, receipt, FOC, refund | ✅ | ⏳ Sisi BACA saja |
+| `snack-reporting` | Dashboard, performance, forecast, export, bulk import | — | ⏳ Dashboard & forecast |
 | `snack-app` | `@SpringBootApplication`, `application.yml`, Swagger, `ArchitectureTest` | — | ✅ Selesai |
 
 Sumber status: [DEV_TASKS.md](DEV_TASKS.md) (tracker hidup — perbarui saat menyelesaikan item).
 
-> `snack-sales` dan `snack-reporting` belum punya `-client` karena belum ada modul lain yang
-> membutuhkan datanya. Modul `-client` dibuat **saat dibutuhkan**, bukan di muka.
+> `snack-reporting` belum punya `-client` karena belum ada modul lain yang membutuhkan
+> datanya. Modul `-client` dibuat **saat dibutuhkan**, bukan di muka — `snack-sales-client`
+> adalah contoh persisnya: ia baru lahir 11 Agu 2026, saat dashboard owner benar-benar
+> perlu membaca omzet & piutang tanpa menyentuh repository sales.
 
 ### 3.2 Mengapa batasnya fisik
 

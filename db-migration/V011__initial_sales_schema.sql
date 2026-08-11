@@ -14,7 +14,33 @@
 CREATE TABLE sales.activities (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     trip_id         UUID NOT NULL /* -> trip.trips (FK lintas modul dilepas) */,
-    outlet_id       UUID NOT NULL /* -> master.outlets (FK lintas modul dilepas) */,
+    -- Nullable sejak 12 Agu 2026: WALK_IN tidak punya outlet (pembeli perorangan di
+    -- depan van). Dipasangkan dengan `kind` lewat CHECK di bawah — pola yang sama
+    -- dengan `is_walk_in`/`outlet_id` di quotations, invoices, dan foc_transactions.
+    outlet_id       UUID /* -> master.outlets (FK lintas modul dilepas) */,
+    -- Walk-in kini JUGA sebuah activity, supaya owner punya satu lini masa per trip
+    -- alih-alih dua tempat terpisah. Efek sampingnya menyederhanakan pembatalan:
+    -- cancel activity mengurus walk-in juga, jadi tak perlu endpoint void walk-in
+    -- tersendiri (DB_SCHEMA §3.12.7.1 & §3.12.7.4a).
+    kind            VARCHAR(20) NOT NULL DEFAULT 'OUTLET_VISIT'
+                    CHECK (kind IN ('OUTLET_VISIT', 'WALK_IN')),
+    -- HASIL kunjungan, dipilih sales saat check-in — ortogonal terhadap `kind`.
+    -- Dulu "outlet tutup" direkam dengan check-in lalu cancel, dan itu keliru: outlet
+    -- tutup adalah hasil kunjungan yang SAH dan benar-benar terjadi, sedangkan CANCELED
+    -- bermakna "catatan ini keliru, tiadakan". Menyatukan keduanya membuat CANCELED
+    -- memikul dua arti sekaligus, dan kunjungan yang sungguh dilakukan hilang dari
+    -- analitik owner.
+    --
+    -- CLOSED → activity langsung COMPLETED (tak ada yang perlu di-checkout) dan TIDAK
+    -- boleh punya transaksi apa pun.
+    --
+    -- Satu outlet BOLEH punya beberapa activity dalam satu trip: tutup saat jalan pergi
+    -- lalu buka saat jalan pulang menghasilkan dua baris — CLOSED lalu NORMAL — dan
+    -- itulah gambaran yang benar tentang hari itu (FR-ACT-04). Akibatnya, "berapa outlet
+    -- dikunjungi" WAJIB dihitung sebagai COUNT(DISTINCT outlet_id) yang punya minimal
+    -- satu activity NORMAL+COMPLETED, bukan COUNT(*) baris activity.
+    service_type    VARCHAR(20) NOT NULL DEFAULT 'NORMAL'
+                    CHECK (service_type IN ('NORMAL', 'CLOSED')),
     check_in_at     TIMESTAMP NOT NULL DEFAULT NOW(),
     check_in_lat    DECIMAL(10, 7),
     check_in_lng    DECIMAL(10, 7),
@@ -25,8 +51,22 @@ CREATE TABLE sales.activities (
                     CHECK (status IN ('STARTED', 'COMPLETED', 'CANCELED')),  -- IN_PROGRESS dibuang (19 Jul)
     notes           TEXT,
     sales_user_id   UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
+    -- Zona (id IANA, mis. 'Asia/Makassar') tempat baris ini DIBUAT — dikirim klien,
+    -- bukan diturunkan dari provinsi outlet. Menurunkannya dari outlet MUSTAHIL di
+    -- sini: walk-in tidak punya outlet sama sekali (CHECK di bawah).
+    --
+    -- Kolom waktu tetap UTC; ini semata cara menampilkan ulang momen yang sama
+    -- memakai jam dinding yang dilihat sales, supaya `check_in_at` cocok dengan
+    -- ingatan orangnya dan dengan struk yang dicetak perangkat yang sama. DEFAULT
+    -- hanya untuk baris seed (seluruh rute saat ini Sumatra); klien yang lupa
+    -- mengirim ditolak 400 VALIDATION_FAILED lewat @ValidTimeZone.
+    created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
     created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
-    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    CHECK ((kind = 'WALK_IN' AND outlet_id IS NULL)
+        OR (kind = 'OUTLET_VISIT' AND outlet_id IS NOT NULL)),
+    -- Pembeli perorangan di depan van tidak bisa "tutup".
+    CHECK (kind = 'OUTLET_VISIT' OR service_type = 'NORMAL')
 );
 
 CREATE INDEX idx_activities_trip_status ON sales.activities(trip_id, status);
@@ -78,6 +118,8 @@ CREATE TABLE sales.quotations (
     subtotal        BIGINT NOT NULL DEFAULT 0,
     notes           TEXT,
     created_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
+    -- Zona pembuatan (lihat catatan di activities).
+    created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
     created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
     CONSTRAINT quotations_walk_in_or_outlet
@@ -114,6 +156,9 @@ CREATE TABLE sales.invoices (
     due_date        DATE,                                         -- jatuh tempo (NULL = cash/walk-in)
     notes           TEXT,
     created_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
+    -- Zona pembuatan (lihat catatan di activities) — menerangkan `issued_at` juga,
+    -- yang dipajang di layar owner dan tercetak di struk pelanggan.
+    created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
     created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
     CHECK (paid_amount <= total_amount)
@@ -148,9 +193,29 @@ CREATE TABLE sales.receipts (
     notes           TEXT,
     received_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
     received_at     TIMESTAMP NOT NULL DEFAULT NOW(),
+    -- Ditambahkan 12 Agu 2026. Sebelumnya receipt sama sekali tak punya status: sekali
+    -- tertulis ia permanen, sehingga receipt yang SALAH INPUT tidak punya jalan koreksi
+    -- mana pun. Memakai refund sebagai gantinya keliru — ia mengarang "pelanggan bayar
+    -- lalu kami kembalikan" yang tak pernah terjadi, dan mencemari laporan refund.
+    --
+    -- VOID bersifat LUNAK: barisnya (dan alokasinya) tidak pernah dihapus. Ini uang;
+    -- jejak bahwa sebuah penerimaan pernah dicatat lalu dibatalkan justru bagian yang
+    -- harus bertahan. Void = wewenang OWNER (`receipt:void`), lihat DB_SCHEMA §3.12.7.1a.
+    status          VARCHAR(20) NOT NULL DEFAULT 'ACTIVE'
+                    CHECK (status IN ('ACTIVE', 'VOID')),
+    voided_at       TIMESTAMP,
+    voided_by_user_id UUID /* -> auth.users (FK lintas modul dilepas) */,
+    void_reason     TEXT,
+    -- Zona pembuatan (lihat catatan di activities) — menerangkan `received_at`, jam
+    -- yang tercetak di kuitansi yang dipegang pelanggan.
+    created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
     created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
     CHECK (cash_amount + transfer_amount = total_amount),
-    CHECK (transfer_amount = 0 OR transfer_ref IS NOT NULL)
+    CHECK (transfer_amount = 0 OR transfer_ref IS NOT NULL),
+    -- Void tanpa alasan & tanpa pelaku tidak bisa dipertanggungjawabkan; ditegakkan di
+    -- DDL, bukan hanya di service, karena inilah satu-satunya cara membatalkan uang masuk.
+    CHECK (status = 'ACTIVE' OR (voided_at IS NOT NULL AND voided_by_user_id IS NOT NULL
+        AND void_reason IS NOT NULL))
 );
 
 CREATE INDEX idx_receipts_outlet ON sales.receipts(outlet_id, received_at);
@@ -197,6 +262,8 @@ CREATE TABLE sales.foc_transactions (
     notes           TEXT,
     given_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
     given_at        TIMESTAMP NOT NULL DEFAULT NOW(),
+    -- Zona pembuatan (lihat catatan di activities) — menerangkan `given_at` juga.
+    created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
     created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
     CONSTRAINT foc_walk_in_or_outlet
@@ -247,6 +314,9 @@ CREATE TABLE sales.refunds (
                     CHECK (status IN ('PENDING_APPROVAL', 'APPROVED', 'REJECTED')),
     reason          TEXT NOT NULL,
     requested_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
+    -- Zona pembuatan (lihat catatan di activities) — zona PENGAJU di lapangan, bukan
+    -- zona owner yang menyetujui belakangan dari kantor.
+    created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
     created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );

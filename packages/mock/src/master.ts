@@ -13,7 +13,7 @@ import type {
   StockLocation,
   User,
 } from "@anekasnack/types";
-import { ALL_PERMISSIONS } from "@anekasnack/constants";
+import { ALL_PERMISSIONS, type PermissionString } from "@anekasnack/constants";
 import { IDS } from "./ids";
 
 /**
@@ -431,29 +431,79 @@ export const mockPermissions: Permission[] = ALL_PERMISSIONS.map((value, index) 
 const permissionsOf = (values: readonly string[]): Permission[] =>
   mockPermissions.filter((p) => values.includes(`${p.resource}:${p.action}`));
 
-/** V002:69-73 — WAREHOUSE_STAFF memegang seluruh resource `outlet` KECUALI approve & delete. */
-const WAREHOUSE_PERMISSIONS = [
-  "stock:view",
-  "stock:movement",
-  "dashboard:view_warehouse",
-  "outlet:read",
-  "outlet:create",
-  "outlet:update",
-];
+/**
+ * Izin per role — SALINAN PERSIS hasil `V003__seed_initial_auth_data.sql`, bukan daftar
+ * pendek yang "kira-kira cukup untuk layar yang ada sekarang".
+ *
+ * Dulu keduanya berisi 6 izin pilihan tangan sementara seed memberi 16 dan 24. Selisih
+ * itu tidak pernah menggagalkan apa pun — gejalanya hanya menu yang tak muncul di mode
+ * mock (gudang tak pernah melihat Opname karena `stock:opname` tak ada di sini), dan
+ * baru ketahuan setelah beralih ke backend nyata dan menu itu tiba-tiba ada. Mode mock
+ * yang tidak mereproduksi visibilitas mode nyata membuat pengujian RBAC di sini
+ * kehilangan artinya, jadi daftarnya dibuat lengkap meski layarnya belum semua ada.
+ *
+ * Urutannya mengikuti urutan grant di V003 supaya perbandingan berkas-ke-berkas mudah.
+ */
 
 /**
- * V002:78-87 menyebut eksplisit "sales BOLEH outlet:create — outlet buatannya lahir
- * PENDING_APPROVAL". Tanpa keduanya, aturan status-menurut-role mustahil diuji di mode
- * mock: tak ada peran non-owner yang bisa membuat outlet.
+ * V003:70-78 + :136-139 — resource `stock`, `product`, `outlet` KECUALI approve & delete,
+ * plus `route:read`, dashboard gudang, dan notifikasi low-stock.
+ * V003:187-193 menambah sisi PEMENUHAN logistik: menanggapi top-up & mengirim cargo.
+ */
+const WAREHOUSE_PERMISSIONS = [
+  "outlet:create",
+  "outlet:read",
+  "outlet:update",
+  "route:read",
+  "product:create",
+  "product:read",
+  "product:update",
+  "stock:movement",
+  "stock:opname",
+  "stock:view",
+  "dashboard:view_warehouse",
+  "notification:read",
+  "topup:fulfill",
+  "topup:read",
+  "cargo:create",
+  "cargo:read",
+] as const satisfies readonly PermissionString[];
+
+/**
+ * V003:85-97 + :142-145 — alur penjualan lapangan. Yang khas dan sengaja:
+ * `outlet:create` ADA (outlet buatan sales lahir `PENDING_APPROVAL` menunggu owner —
+ * tanpa ini aturan status-menurut-role mustahil diuji di mode mock, sebab tak ada peran
+ * non-owner yang bisa membuat outlet); `refund:approve` TIDAK ADA (wewenang owner);
+ * `price_code:*` TIDAK ADA (sync/pull mengirim harga yang sudah diratakan server).
+ * V003:196-203 + :210-213 menambah sisi LAPANGAN logistik dan `stock:view` untuk
+ * membaca sisa muatan van.
  */
 const SALES_PERMISSIONS = [
-  "activity:create",
-  "quotation:create",
-  "receipt:create",
-  "dashboard:view_sales",
-  "outlet:read",
   "outlet:create",
-];
+  "outlet:read",
+  "route:read",
+  "product:read",
+  "activity:create",
+  "activity:cancel",
+  "activity:read",
+  "invoice:read",
+  "quotation:create",
+  "balance_stock:create",
+  "receipt:create",
+  "refund:create",
+  "walk_in_sale:create",
+  "expense:create",
+  "dashboard:view_sales",
+  "notification:read",
+  "stock:view",
+  "topup:create",
+  "topup:read",
+  "cargo:pickup",
+  "cargo:read",
+  "titip:create",
+  "titip:pickup",
+  "titip:read",
+] as const satisfies readonly PermissionString[];
 
 /**
  * Peran BESERTA izinnya sebagai objek — sumber `GET /roles` (§4.2).

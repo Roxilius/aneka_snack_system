@@ -116,7 +116,8 @@ class StockOpnameServiceImplTest {
 
     private CreateStockOpnameRequest request(int actualQty) {
         return new CreateStockOpnameRequest(warehouse.getId(), null, null, "Opname Mei",
-                List.of(new CreateStockOpnameRequest.Item(productId, StockCondition.GOOD, actualQty)));
+                List.of(new CreateStockOpnameRequest.Item(productId, StockCondition.GOOD, actualQty)),
+                "Asia/Makassar");
     }
 
     @Test
@@ -141,6 +142,8 @@ class StockOpnameServiceImplTest {
         assertThat(cmd.fromLocation()).isEqualTo(warehouse); // kurang → OUT dari lokasi
         assertThat(cmd.toLocation()).isNull();
         assertThat(cmd.qty()).isEqualTo(20);
+        // Adjustment MEWARISI zona opname, bukan membaca zona server (yang selalu UTC).
+        assertThat(cmd.createdTz()).isEqualTo("Asia/Makassar");
         verify(cache).bumpVersion(StockDataCache.RES_OPNAMES, StockDataCache.RES_MOVEMENTS,
                 StockDataCache.RES_BALANCES);
     }

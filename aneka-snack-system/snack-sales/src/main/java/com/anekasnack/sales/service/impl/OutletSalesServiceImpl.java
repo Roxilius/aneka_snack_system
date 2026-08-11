@@ -170,7 +170,8 @@ public class OutletSalesServiceImpl implements OutletSalesService {
                 // Sisa tagihan dihitung backend: layar tidak boleh mengurangkan sendiri
                 // dua angka uang (conventions.md §1).
                 invoice.getTotalAmount() - invoice.getPaidAmount(),
-                invoice.getStatus(), invoice.getIssuedAt(), invoice.getDueDate(), items);
+                invoice.getStatus(), invoice.getIssuedAt(), invoice.getDueDate(), items,
+                invoice.getCreatedTz());
     }
 
     private ActivityResponse toResponse(Activity activity, String outletName,
@@ -181,7 +182,8 @@ public class OutletSalesServiceImpl implements OutletSalesService {
                 activity.getCheckInLat(), activity.getCheckInLng(),
                 activity.getCompletedAt(), activity.getCanceledAt(),
                 activity.getCancelReason(), activity.getNotes(),
-                photos.stream().map(OutletSalesServiceImpl::toResponse).toList());
+                photos.stream().map(OutletSalesServiceImpl::toResponse).toList(),
+                activity.getCreatedTz());
     }
 
     private static ActivityPhotoResponse toResponse(ActivityPhoto photo) {

@@ -45,6 +45,30 @@ export type CargoStatus = "IN_TRANSIT" | "PICKED_UP" | "CANCELED";
 /** activities.status */
 export type ActivityStatus = "STARTED" | "COMPLETED" | "CANCELED";
 
+/**
+ * activities.kind — satu activity bisa berupa kunjungan outlet ATAU penjualan walk-in.
+ * `WALK_IN` selalu ber-`outletId` null (dipasangkan lewat CHECK di DDL) dan dibuat
+ * implisit oleh `POST /walk-in-sales`, tanpa check-in.
+ */
+export type ActivityKind = "OUTLET_VISIT" | "WALK_IN";
+
+/**
+ * activities.service_type — HASIL kunjungan, dipilih saat check-in. Ortogonal terhadap
+ * `ActivityKind`, dan selalu `NORMAL` bila `kind === "WALK_IN"`.
+ *
+ * Sengaja BUKAN nilai `ActivityStatus`: outlet tutup adalah hasil kunjungan yang sah dan
+ * benar-benar terjadi, sedangkan `CANCELED` bermakna "catatan ini keliru, tiadakan".
+ * `CLOSED` → activity langsung `COMPLETED` dan tak boleh punya transaksi apa pun.
+ */
+export type ActivityServiceType = "NORMAL" | "CLOSED";
+
+/**
+ * receipts.status — `VOID` bersifat LUNAK: barisnya tak pernah dihapus, sebab jejak
+ * bahwa sebuah penerimaan uang pernah dicatat lalu dibatalkan justru yang harus
+ * bertahan. Hanya perhitungan uang yang wajib mengabaikannya, bukan daftar & audit.
+ */
+export type ReceiptStatus = "ACTIVE" | "VOID";
+
 /** quotations.status */
 export type QuotationStatus = "PENDING" | "SUCCESS";
 

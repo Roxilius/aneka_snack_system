@@ -79,7 +79,7 @@ export function ProductMovementsCard({
                   {rows.map(({ movement: m, direction, place }) => (
                     <TableRow key={m.id}>
                       <TableCell className="tabular whitespace-nowrap text-xs text-muted-foreground">
-                        {formatDate(m.createdAt)}
+                        {formatDate(m.createdAt, m.createdTz)}
                       </TableCell>
                       <TableCell>
                         <DocumentRef movement={m} />
@@ -108,7 +108,7 @@ export function ProductMovementsCard({
                       {m.notes?.trim() || REF_TYPE_LABEL[m.refType]}
                     </p>
                     <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                      <span className="tabular">{formatDate(m.createdAt)}</span> · {place}
+                      <span className="tabular">{formatDate(m.createdAt, m.createdTz)}</span> · {place}
                     </p>
                     <div className="mt-1">
                       <DocumentRef movement={m} />

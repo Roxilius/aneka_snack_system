@@ -7,6 +7,9 @@ export const ERROR_CODES = {
   AUTH_TOKEN_EXPIRED: "AUTH_TOKEN_EXPIRED",
   AUTH_TOKEN_INVALID: "AUTH_TOKEN_INVALID",
   AUTH_REFRESH_INVALID: "AUTH_REFRESH_INVALID",
+  AUTH_PLATFORM_NOT_ALLOWED: "AUTH_PLATFORM_NOT_ALLOWED",
+  RECEIPT_SPANS_OTHER_INVOICES: "RECEIPT_SPANS_OTHER_INVOICES",
+  RECEIPT_ALREADY_VOID: "RECEIPT_ALREADY_VOID",
   PERMISSION_DENIED: "PERMISSION_DENIED",
   RESOURCE_NOT_FOUND: "RESOURCE_NOT_FOUND",
   VALIDATION_FAILED: "VALIDATION_FAILED",
@@ -37,6 +40,20 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   AUTH_TOKEN_EXPIRED: "Sesi kadaluwarsa, silakan login lagi",
   AUTH_TOKEN_INVALID: "Sesi tidak valid, silakan login lagi",
   AUTH_REFRESH_INVALID: "Sesi berakhir, silakan login lagi",
+  /**
+   * SENGAJA tidak berbunyi "silakan login lagi" seperti empat pesan di atas: mengulang
+   * login dari perangkat yang sama akan gagal lagi selamanya. Yang perlu dilakukan
+   * pengguna adalah pindah aplikasi, jadi pesannya menyebut aplikasi mana.
+   */
+  AUTH_PLATFORM_NOT_ALLOWED:
+    "Akun ini tidak dapat dipakai di sini. Sales memakai aplikasi mobile; owner & gudang memakai web.",
+  /**
+   * Pesan menyebut LANGKAH BERIKUTNYA, bukan sekadar sebabnya: pengguna yang membaca
+   * "pembayaran menyentuh invoice lain" tidak tahu harus berbuat apa.
+   */
+  RECEIPT_SPANS_OTHER_INVOICES:
+    "Kunjungan tidak bisa dibatalkan karena ada pembayaran yang juga melunasi invoice lain. Minta owner membatalkan pembayaran itu lebih dulu.",
+  RECEIPT_ALREADY_VOID: "Pembayaran ini sudah dibatalkan sebelumnya",
   PERMISSION_DENIED: "Anda tidak punya akses ke fitur ini",
   RESOURCE_NOT_FOUND: "Data tidak ditemukan",
   VALIDATION_FAILED: "Ada isian yang belum benar",

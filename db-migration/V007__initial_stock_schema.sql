@@ -34,6 +34,18 @@ CREATE TABLE stock.production_batches (
     notes           TEXT,
     warehouse_location_id UUID NOT NULL REFERENCES stock.stock_locations(id),
     created_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
+    -- Zona (id IANA, mis. 'Asia/Makassar') tempat dokumen ini DIBUAT — dikirim klien,
+    -- bukan diturunkan dari lokasi/provinsi. `created_at` tetap UTC; kolom ini semata
+    -- cara menampilkan ulang momen yang sama memakai jam dinding yang dilihat
+    -- pembuatnya. Tanpa ini dokumen yang dibuat di WITA/WIT tampil 1-2 jam meleset
+    -- dari struk yang dicetak perangkat yang sama.
+    --
+    -- DEFAULT ada HANYA untuk baris seed & data dev lama (seluruh rute saat ini
+    -- Sumatra, jadi 'Asia/Jakarta' bukan tebakan). Ia BUKAN jaring pengaman bagi
+    -- klien yang lupa mengirim: itu ditolak 400 VALIDATION_FAILED di lapisan
+    -- validasi (@ValidTimeZone), dan Hibernate selalu menyertakan kolomnya saat
+    -- INSERT sehingga DEFAULT tak pernah terpakai lewat jalur API.
+    created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
     created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
@@ -63,6 +75,11 @@ CREATE TABLE stock.stock_movements (
     doc_no          VARCHAR(30),
     notes           TEXT,
     created_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
+    -- Zona pembuatan (lihat catatan di production_batches). Movement ikut punya
+    -- kolomnya sendiri meski doc_no-nya pinjaman: perpindahan stok terjadi di mana
+    -- saja (van loading, cargo pickup di lapangan), bukan selalu di gudang pusat.
+    -- Yang lahir sebagai efek samping dokumen lain MEWARISI zona dokumen induknya.
+    created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
     created_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
@@ -94,6 +111,8 @@ CREATE TABLE stock.stock_opnames (
     status          VARCHAR(20) NOT NULL DEFAULT 'DRAFT'
                     CHECK (status IN ('DRAFT', 'COMPLETED')),
     created_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
+    -- Zona pembuatan (lihat catatan di production_batches).
+    created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
     completed_at    TIMESTAMP,
     created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMP NOT NULL DEFAULT NOW()

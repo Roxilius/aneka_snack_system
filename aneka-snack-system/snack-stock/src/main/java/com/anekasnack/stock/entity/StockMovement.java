@@ -84,6 +84,15 @@ public class StockMovement {
     @Column(name = "created_by_user_id", nullable = false)
     private UUID createdByUserId;
 
+    /**
+     * Zona (id IANA, mis. {@code Asia/Makassar}) tempat mutasi ini DIBUAT — perpindahan
+     * stok terjadi di mana saja (van loading, cargo pickup di lapangan), bukan selalu di
+     * gudang pusat. Mutasi yang lahir sebagai efek samping dokumen lain MEWARISI zona
+     * dokumen induknya, bukan membaca zona server (yang selalu UTC).
+     */
+    @Column(name = "created_tz", nullable = false, length = 64)
+    private String createdTz;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

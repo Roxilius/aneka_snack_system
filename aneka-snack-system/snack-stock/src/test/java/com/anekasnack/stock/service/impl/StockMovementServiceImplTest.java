@@ -88,13 +88,16 @@ class StockMovementServiceImplTest {
 
         StockMovement movement = service.move(new MovementCommand(productId, null, warehouse, 200,
                 StockCondition.GOOD, StockMovementType.IN, StockMovementRef.PRODUCTION,
-                UUID.randomUUID(), "PB-0726-000009", actorId, null));
+                UUID.randomUUID(), "PB-0726-000009", actorId, null, "Asia/Makassar"));
 
         assertThat(movement.getQty()).isEqualTo(200);
         assertThat(movement.getMovementType()).isEqualTo(StockMovementType.IN);
         // docNo ikut tercatat di ledger: tanpa ini layar riwayat tak punya cara
         // menyebut dokumen penyebab sebuah pergerakan.
         assertThat(movement.getDocNo()).isEqualTo("PB-0726-000009");
+        // Zona ikut dari command, bukan dari server: mutasi dan dokumen sumbernya harus
+        // tampil pada jam yang sama.
+        assertThat(movement.getCreatedTz()).isEqualTo("Asia/Makassar");
         // Saldo baru dibuat & disimpan dengan qty awal = qty movement.
         verify(balanceRepository).save(org.mockito.ArgumentMatchers.argThat(
                 b -> b.getQty() == 200 && b.getLocation() == warehouse));
@@ -113,7 +116,8 @@ class StockMovementServiceImplTest {
                 .thenReturn(Optional.of(to));
 
         service.createManual(new CreateStockMovementRequest(productId, warehouse.getId(), van.getId(),
-                30, StockCondition.GOOD, StockMovementType.TRANSFER, StockMovementRef.MANUAL, null), actorId);
+                30, StockCondition.GOOD, StockMovementType.TRANSFER, StockMovementRef.MANUAL, null,
+                "Asia/Makassar"), actorId);
 
         assertThat(from.getQty()).isEqualTo(70);
         assertThat(to.getQty()).isEqualTo(40);
@@ -130,7 +134,7 @@ class StockMovementServiceImplTest {
 
         assertThatThrownBy(() -> service.createManual(new CreateStockMovementRequest(productId,
                 warehouse.getId(), van.getId(), 30, StockCondition.GOOD, StockMovementType.TRANSFER,
-                StockMovementRef.MANUAL, null), actorId))
+                StockMovementRef.MANUAL, null, "Asia/Makassar"), actorId))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getCode()).isEqualTo(ErrorCode.STOCK_INSUFFICIENT));
         verify(movementRepository, never()).save(any());
@@ -141,7 +145,7 @@ class StockMovementServiceImplTest {
     void tanpaLokasiAsalMaupunTujuanDitolakValidasi() {
         assertThatThrownBy(() -> service.createManual(new CreateStockMovementRequest(productId,
                 null, null, 30, StockCondition.GOOD, StockMovementType.ADJUSTMENT,
-                StockMovementRef.MANUAL, null), actorId))
+                StockMovementRef.MANUAL, null, "Asia/Makassar"), actorId))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getCode()).isEqualTo(ErrorCode.VALIDATION_FAILED));
     }

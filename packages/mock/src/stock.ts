@@ -96,6 +96,7 @@ export const mockStockMovements: StockMovement[] = [
     refId: IDS.invA,
     notes: "Penjualan · Toko Sumber Rejeki",
     createdAt: "2026-07-25T02:10:00",
+    createdTz: "Asia/Jakarta",
   },
   {
     id: "a0000000-0000-4000-8000-000000000002",
@@ -110,6 +111,7 @@ export const mockStockMovements: StockMovement[] = [
     refId: IDS.tripAceh,
     notes: "Top-up van · permintaan sales",
     createdAt: "2026-07-23T01:30:00",
+    createdTz: "Asia/Jakarta",
   },
   {
     id: "a0000000-0000-4000-8000-000000000003",
@@ -124,6 +126,7 @@ export const mockStockMovements: StockMovement[] = [
     refId: null,
     notes: "Opname gudang · selisih kurang",
     createdAt: "2026-07-21T04:00:00",
+    createdTz: "Asia/Jakarta",
   },
   {
     id: "a0000000-0000-4000-8000-000000000004",
@@ -138,6 +141,7 @@ export const mockStockMovements: StockMovement[] = [
     refId: "b0000000-0000-4000-8000-000000000001",
     notes: "Batch produksi masuk",
     createdAt: "2026-07-18T01:00:00",
+    createdTz: "Asia/Jakarta",
   },
   {
     id: "a0000000-0000-4000-8000-000000000005",
@@ -152,6 +156,7 @@ export const mockStockMovements: StockMovement[] = [
     refId: "b0000000-0000-4000-8000-000000000003",
     notes: null,
     createdAt: "2026-07-24T03:00:00",
+    createdTz: "Asia/Jakarta",
   },
 ];
 
@@ -165,6 +170,7 @@ export const mockProductionBatches: ProductionBatch[] = [
     productionDate: "2026-07-18",
     expiryDate: "2026-10-18",
     createdAt: "2026-07-18T01:00:00",
+    createdTz: "Asia/Jakarta",
   },
   {
     id: "b0000000-0000-4000-8000-000000000002",
@@ -175,6 +181,7 @@ export const mockProductionBatches: ProductionBatch[] = [
     productionDate: "2026-06-29",
     expiryDate: "2026-09-29",
     createdAt: "2026-06-29T01:00:00",
+    createdTz: "Asia/Jakarta",
   },
   {
     id: "b0000000-0000-4000-8000-000000000003",
@@ -185,6 +192,7 @@ export const mockProductionBatches: ProductionBatch[] = [
     productionDate: "2026-07-24",
     expiryDate: null,
     createdAt: "2026-07-24T03:00:00",
+    createdTz: "Asia/Jakarta",
   },
 ];
 

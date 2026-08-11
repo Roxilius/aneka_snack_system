@@ -10,6 +10,9 @@ import java.util.UUID;
 /**
  * Response stock opname; discrepancy dihitung DB (kolom generated),
  * selisih ≠ 0 menghasilkan movement ADJUSTMENT (API_CONTRACT §5.4).
+ *
+ * @param createdTz zona (id IANA) tempat opname dilakukan. Klien menampilkan waktu
+ *                  dokumen ini MEMAKAI zona tersebut, bukan memaksanya ke WIB.
  */
 public record StockOpnameResponse(
         UUID id,
@@ -17,7 +20,8 @@ public record StockOpnameResponse(
         UUID locationId,
         LocalDate opnameDate,
         OpnameStatus status,
-        List<Item> items
+        List<Item> items,
+        String createdTz
 ) {
 
     public record Item(

@@ -25,6 +25,7 @@ COPY snack-trip-client/pom.xml         snack-trip-client/
 COPY snack-trip/pom.xml                snack-trip/
 COPY snack-notification-client/pom.xml snack-notification-client/
 COPY snack-notification/pom.xml        snack-notification/
+COPY snack-sales-client/pom.xml        snack-sales-client/
 COPY snack-sales/pom.xml               snack-sales/
 COPY snack-reporting/pom.xml           snack-reporting/
 COPY snack-app/pom.xml                 snack-app/
@@ -39,6 +40,14 @@ RUN mvn -B -q clean package -pl snack-app -am -DskipTests
 # ---------- Stage 2: runtime ----------
 FROM eclipse-temurin:21-jre AS runtime
 WORKDIR /app
+
+# Zona JVM WAJIB UTC. Seluruh field waktu entity bertipe LocalDateTime (jam dinding
+# tanpa zona) sementara kolomnya menyimpan UTC (DB_SCHEMA §1), dan Hibernate
+# menerjemahkan keduanya lewat zona default JVM — di zona lain SETIAP timestamp
+# bergeser sebesar offsetnya, pada baca maupun tulis, tanpa memunculkan error apa pun.
+# UtcTimeZoneVerifier menolak boot bila baris ini hilang, jadi kesalahannya berhenti
+# sebagai kegagalan yang terlihat alih-alih angka yang salah di layar.
+ENV TZ=UTC
 
 # Jangan jalan sebagai root: bila proses ter-exploit, dampaknya terbatas.
 RUN groupadd --system snack && useradd --system --gid snack snack

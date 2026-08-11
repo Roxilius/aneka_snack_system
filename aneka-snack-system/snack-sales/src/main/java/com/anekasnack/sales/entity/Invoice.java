@@ -74,6 +74,15 @@ public class Invoice {
     @Column(name = "created_by_user_id", nullable = false)
     private UUID createdByUserId;
 
+    /**
+     * Zona (id IANA, mis. {@code Asia/Makassar}) tempat dokumen ini DIBUAT — dikirim
+     * klien, bukan diturunkan dari provinsi outlet (walk-in tidak punya outlet).
+     * {@code issuedAt} tetap UTC; ini semata cara menampilkan ulang momen yang sama
+     * dengan jam dinding sales — jam yang sama pula yang tercetak di struk pelanggan.
+     */
+    @Column(name = "created_tz", nullable = false, length = 64)
+    private String createdTz;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

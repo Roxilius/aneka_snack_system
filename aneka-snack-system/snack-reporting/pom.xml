@@ -28,10 +28,24 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
-            <!-- Konsumsi StockForecastClient: stok layak jual & arus keluar.
+            <!-- Konsumsi StockForecastClient (stok layak jual & arus keluar) dan
+                 StockDashboardClient (low-stock, nilai persediaan, kesibukan gudang).
                  Lewat client, BUKAN view lintas modul — lihat javadoc interface-nya. -->
             <groupId>com.anekasnack</groupId>
             <artifactId>snack-stock-client</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <!-- Konsumsi SalesDashboardClient: omzet, piutang, kas, produk terlaris,
+                 dan transaksi terakhir untuk dashboard owner (§14.1). -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-sales-client</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <!-- Konsumsi TripClient: cacah trip berjalan & kas yang sudah disetor. -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-trip-client</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
@@ -57,8 +71,36 @@
             <scope>provided</scope>
         </dependency>
         <dependency>
+            <!-- Test-only: slice test meng-@Import SecurityConfig + JwtAuthenticationFilter
+                 snack-auth agar rantai otorisasi @PreAuthorize teruji nyata. -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-auth</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- ControllerTestSupport bersama (mint JWT + mock otorisasi). -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-auth</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- @WebMvcTest + MockMvc (Boot 4 memisahkannya dari starter-test). -->
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- Rantai otorisasi @PreAuthorize diuji nyata lewat token, bukan @WithMockUser. -->
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-test</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

@@ -108,8 +108,10 @@ export function RecentOrdersCard({ orders }: { orders: RecentOrder[] }) {
               <span className="tabular shrink-0 text-xs text-muted-foreground md:w-40">{o.docNo}</span>
               <span className="min-w-0 flex-1 truncate text-[0.8rem] font-medium">{o.outletName}</span>
               <span className="flex items-center gap-3 md:gap-4">
-                <span className="tabular text-[0.7rem] text-hint md:w-14 md:text-right">
-                  {formatTime(o.issuedAt)}
+                {/* Lebarnya md:w-20, bukan md:w-14: jamnya kini berlabel zona
+                    ("22.54 WITA"), dan kolom selebar angka saja akan memotongnya. */}
+                <span className="tabular text-[0.7rem] text-hint md:w-20 md:text-right">
+                  {formatTime(o.issuedAt, o.createdTz)}
                 </span>
                 <span className="tabular ml-auto text-[0.8rem] font-medium md:w-28 md:text-right">
                   {formatCurrency(o.totalAmount)}

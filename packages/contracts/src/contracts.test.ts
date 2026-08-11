@@ -183,6 +183,7 @@ describe("ownerDashboard — boundary §14.1", () => {
         outletName: "Toko Sumber Rejeki",
         totalAmount: 1250000,
         issuedAt: "2026-07-25T06:58:00",
+        createdTz: "Asia/Jakarta",
       },
     ],
   };
@@ -360,6 +361,7 @@ describe("kontrak layar Produk", () => {
       refId: UUID_B,
       notes: null,
       createdAt: "2026-07-18T08:00:00",
+      createdTz: "Asia/Jakarta",
     });
     expect(r.success).toBe(true);
   });
@@ -377,6 +379,7 @@ describe("kontrak layar Produk", () => {
       movementType: "OUT",
       refType: "QUOTATION",
       createdAt: "2026-07-25T02:10:00",
+      createdTz: "Asia/Makassar",
     });
     expect(r.success).toBe(true);
     expect(r.success && r.data.docNo).toBeUndefined();
@@ -405,6 +408,7 @@ describe("kontrak layar Produk", () => {
       productionDate: "2026-07-18",
       expiryDate: null,
       createdAt: "2026-07-18T08:00:00",
+      createdTz: "Asia/Jakarta",
     });
     expect(r.success).toBe(true);
   });
@@ -585,6 +589,7 @@ describe("kontrak halaman detail outlet", () => {
       paidAmount: 0,
       outstandingAmount: 135000,
       status: "UNPAID" as const,
+      createdTz: "Asia/Makassar",
     };
     expect(invoiceSchema.safeParse({ ...base, outletId: UUID_B, outletName: "Toko" }).success).toBe(true);
     expect(
@@ -599,6 +604,26 @@ describe("kontrak halaman detail outlet", () => {
     ).toBe(true);
   });
 
+  /**
+   * `createdTz` WAJIB — berbeda dari `outletId`/`issuedAt` di atas yang boleh null.
+   *
+   * Kalau ia dibuat opsional, dokumen tanpa zona akan lolos lalu dirender dengan
+   * `formatDate(iso, undefined)`, yang jatuh ke WIB TANPA gejala apa pun. Itu persis
+   * cacat yang baru dilunasi, kembali lagi sebagai keheningan — jadi penolakannya
+   * dikunci di sini, bukan dipercayakan pada backend yang selalu mengirim.
+   */
+  it("invoice — TANPA createdTz ditolak, bukan diam-diam jatuh ke WIB", () => {
+    const base = {
+      id: UUID_A,
+      docNo: "IN-000000-900004",
+      totalAmount: 135000,
+      status: "UNPAID" as const,
+    };
+    expect(invoiceSchema.safeParse(base).success).toBe(false);
+    expect(invoiceSchema.safeParse({ ...base, createdTz: "" }).success).toBe(false);
+    expect(invoiceSchema.safeParse({ ...base, createdTz: "Asia/Jayapura" }).success).toBe(true);
+  });
+
   /** Nama produk hilang saat produknya dihapus — barisnya TIDAK boleh ikut hilang. */
   it("invoice — item tanpa nama produk tetap sah", () => {
     const r = invoiceSchema.safeParse({
@@ -606,6 +631,7 @@ describe("kontrak halaman detail outlet", () => {
       docNo: "IN-000000-900004",
       totalAmount: 9000,
       status: "PAID" as const,
+      createdTz: "Asia/Jakarta",
       items: [{ productId: UUID_B, productName: null, qty: 1, unitPrice: 9000, subtotal: 9000 }],
     });
     expect(r.success).toBe(true);
@@ -614,12 +640,15 @@ describe("kontrak halaman detail outlet", () => {
   const activity = {
     id: UUID_A,
     tripId: UUID_B,
+    kind: "OUTLET_VISIT" as const,
+    serviceType: "NORMAL" as const,
     outletId: UUID_B,
     outletName: "Toko Sumber Rejeki",
     salesUserId: UUID_A,
     salesUserName: "Fajri Khairan Masti",
     status: "COMPLETED" as const,
     checkInAt: "2026-08-05T10:12:00",
+    createdTz: "Asia/Makassar",
   };
 
   it("activity — golden dari ActivityResponse", () => {
@@ -650,9 +679,39 @@ describe("kontrak halaman detail outlet", () => {
       ...activity,
       status: "CANCELED" as const,
       canceledAt: "2026-08-05T10:17:00",
-      cancelReason: "Toko tutup",
+      cancelReason: "Salah pilih outlet",
     });
-    expect(r.success && r.data.cancelReason).toBe("Toko tutup");
+    expect(r.success && r.data.cancelReason).toBe("Salah pilih outlet");
+  });
+
+  /**
+   * Outlet tutup BUKAN pembatalan: ia hasil kunjungan yang sah dan benar-benar terjadi,
+   * jadi `serviceType: "CLOSED"` berpasangan dengan status COMPLETED — bukan CANCELED,
+   * yang bermakna "catatan ini keliru, tiadakan". Golden ini menjaga pasangan itu.
+   */
+  it("activity — outlet tutup = CLOSED + COMPLETED, bukan CANCELED", () => {
+    const r = activitySchema.safeParse({
+      ...activity,
+      serviceType: "CLOSED" as const,
+      status: "COMPLETED" as const,
+      completedAt: "2026-08-05T10:14:00",
+    });
+    expect(r.success && r.data.serviceType).toBe("CLOSED");
+  });
+
+  /** Walk-in adalah activity juga, dan satu-satunya yang ber-outletId null. */
+  it("activity — walk-in tanpa outletId diterima", () => {
+    const r = activitySchema.safeParse({
+      ...activity,
+      kind: "WALK_IN" as const,
+      outletId: null,
+      outletName: null,
+    });
+    expect(r.success && r.data.kind).toBe("WALK_IN");
+  });
+
+  it("activity — serviceType di luar NORMAL/CLOSED ditolak", () => {
+    expect(activitySchema.safeParse({ ...activity, serviceType: "REST" }).success).toBe(false);
   });
 
   /**

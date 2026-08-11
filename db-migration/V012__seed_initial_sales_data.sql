@@ -8,9 +8,12 @@
 
 -- Kunjungan. `check_in_at` dipakai sebagai kunci alami saat menautkan foto
 -- di bawah — activities tidak punya doc_no.
+-- `created_tz` ditulis eksplisit di sini dan pada dua INSERT berikutnya, bukan
+-- mengandalkan DEFAULT kolomnya, supaya baris seed tetap terbaca sebagai gambaran
+-- utuh. 'Asia/Jakarta' bukan tebakan: seluruh outlet seed berada di Aceh (WIB).
 INSERT INTO sales.activities (trip_id, outlet_id, check_in_at, check_in_lat, check_in_lng,
                               completed_at, canceled_at, cancel_reason, status, notes,
-                              sales_user_id)
+                              sales_user_id, created_tz)
 SELECT t.id, o.id,
        NOW() - (v.days_ago || ' days')::INTERVAL,
        v.lat, v.lng,
@@ -18,7 +21,7 @@ SELECT t.id, o.id,
             THEN NOW() - (v.days_ago || ' days')::INTERVAL + INTERVAL '40 minutes' END,
        CASE WHEN v.status = 'CANCELED'
             THEN NOW() - (v.days_ago || ' days')::INTERVAL + INTERVAL '5 minutes' END,
-       v.cancel_reason, v.status, v.notes, s.id
+       v.cancel_reason, v.status, v.notes, s.id, 'Asia/Jakarta'
 FROM (VALUES
   ('Toko Sumber Rejeki',  5, 5.5483::DECIMAL, 95.3238::DECIMAL, 'COMPLETED', NULL, 'Penjualan + tagih piutang'),
   ('Toko Sumber Rejeki', 20, 5.5483::DECIMAL, 95.3238::DECIMAL, 'COMPLETED', NULL, 'Penjualan'),
@@ -47,10 +50,11 @@ JOIN sales.activities a
 -- Quotation: satu per invoice (invoices.quotation_id NOT NULL UNIQUE).
 -- doc_no memakai bulan tanggal terbit — SI-MMyy-NNNNNN (API_CONTRACT 8.1).
 INSERT INTO sales.quotations (doc_no, outlet_id, trip_id, is_walk_in, status, subtotal,
-                              created_by_user_id, created_at)
+                              created_by_user_id, created_at, created_tz)
 SELECT 'SI-' || to_char(CURRENT_DATE - v.days_ago, 'MMYY') || '-' || v.seq,
        o.id, t.id, FALSE, 'SUCCESS', v.subtotal, s.id,
-       NOW() - (v.days_ago || ' days')::INTERVAL
+       NOW() - (v.days_ago || ' days')::INTERVAL,
+       'Asia/Jakarta'
 FROM (VALUES
   ('Toko Sumber Rejeki', 45, '900001', 310000::BIGINT),
   ('Toko Sumber Rejeki', 50, '900002', 300000::BIGINT),
@@ -80,12 +84,14 @@ JOIN master.products p ON p.sku = v.sku;
 
 -- Invoice. `total_amount` = subtotal quotation-nya; `paid_amount` menentukan status.
 INSERT INTO sales.invoices (doc_no, quotation_id, outlet_id, trip_id, total_amount,
-                            paid_amount, status, issued_at, due_date, created_by_user_id)
+                            paid_amount, status, issued_at, due_date, created_by_user_id,
+                            created_tz)
 SELECT 'IN-' || to_char(CURRENT_DATE - v.days_ago, 'MMYY') || '-' || v.seq,
        q.id, q.outlet_id, q.trip_id, v.total, v.paid, v.status,
        NOW() - (v.days_ago || ' days')::INTERVAL,
        CURRENT_DATE - v.days_ago + v.term_days,
-       s.id
+       s.id,
+       'Asia/Jakarta'
 FROM (VALUES
   -- Lunas, sudah lama.
   ('900001', 45, 310000::BIGINT, 310000::BIGINT, 'PAID',    14),

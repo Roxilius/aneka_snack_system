@@ -35,6 +35,11 @@ public record ActivityResponse(
         LocalDateTime canceledAt,
         String cancelReason,
         String notes,
-        List<ActivityPhotoResponse> photos
+        List<ActivityPhotoResponse> photos,
+        /**
+         * Zona (id IANA) tempat kunjungan dicatat; {@code checkInAt} di atasnya UTC.
+         * Klien menampilkan {@code checkInAt} MEMAKAI zona ini, bukan memaksanya ke WIB.
+         */
+        String createdTz
 ) {
 }

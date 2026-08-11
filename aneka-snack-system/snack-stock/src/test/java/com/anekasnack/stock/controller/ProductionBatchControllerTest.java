@@ -39,12 +39,18 @@ class ProductionBatchControllerTest extends ControllerTestSupport {
 
     private static final String BODY = """
             {"productId":"%s","qty":200,"batchCode":"B-1","productionDate":"2026-05-27",
+             "warehouseLocationId":"%s","createdTz":"Asia/Makassar"}
+            """.formatted(UUID.randomUUID(), UUID.randomUUID());
+
+    /** Sama seperti BODY tetapi TANPA createdTz — klien yang lupa mengirimnya. */
+    private static final String BODY_TANPA_TZ = """
+            {"productId":"%s","qty":200,"batchCode":"B-1","productionDate":"2026-05-27",
              "warehouseLocationId":"%s"}
             """.formatted(UUID.randomUUID(), UUID.randomUUID());
 
     private ProductionBatchResponse sample() {
         return new ProductionBatchResponse(UUID.randomUUID(), "PB-0526-000001", UUID.randomUUID(),
-                200, "B-1", LocalDate.of(2026, 5, 27), null, LocalDateTime.now());
+                200, "B-1", LocalDate.of(2026, 5, 27), null, LocalDateTime.now(), "Asia/Makassar");
     }
 
     @Test
@@ -77,7 +83,23 @@ class ProductionBatchControllerTest extends ControllerTestSupport {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.status").value(201))
-                .andExpect(jsonPath("$.data.docNo").value("PB-0526-000001"));
+                .andExpect(jsonPath("$.data.docNo").value("PB-0526-000001"))
+                // Zona pembuatan ikut dikembalikan: klien menampilkan createdAt MEMAKAI
+                // zona ini, bukan memaksanya ke WIB.
+                .andExpect(jsonPath("$.data.createdTz").value("Asia/Makassar"));
+    }
+
+    @Test
+    void postTanpaCreatedTzDitolak400() throws Exception {
+        // Ditolak, BUKAN diam-diam dianggap Asia/Jakarta. Klien yang lupa mengirim harus
+        // ketahuan saat itu juga — bukan setelah ratusan dokumen tersimpan dengan zona
+        // yang cuma ditebak dan tak bisa dikoreksi belakangan.
+        mockMvc.perform(post("/api/production-batches")
+                        .header("Authorization", "Bearer " + tokenDenganIzin("WAREHOUSE_STAFF", "stock:movement"))
+                        .header("X-Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON).content(BODY_TANPA_TZ))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.fields.createdTz").exists());
     }
 
     @Test

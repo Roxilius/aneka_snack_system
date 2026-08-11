@@ -37,6 +37,7 @@ export const mockActiveTrip: Trip = {
   plannedStartDate: dateAt(-20),
   plannedEndDate: dateAt(5),
   notes: "Trip Aceh berjalan",
+  createdTz: "Asia/Jakarta",
 };
 
 /**
@@ -72,6 +73,7 @@ export const mockOutstandingInvoices: Invoice[] = [
     outstandingAmount: 0,
     status: "PAID",
     issuedAt: timeAt(-45),
+    createdTz: "Asia/Jakarta",
     dueDate: dateAt(-31),
     items: [
       { productId: IDS.prodSanjai, productName: "Keripik Sanjai Balado 100g", qty: 20, unitPrice: 11000, subtotal: 220000 },
@@ -89,6 +91,7 @@ export const mockOutstandingInvoices: Invoice[] = [
     outstandingAmount: 200000,
     status: "PARTIAL",
     issuedAt: timeAt(-50),
+    createdTz: "Asia/Jakarta",
     dueDate: dateAt(-36),
     items: [
       { productId: IDS.prodRendang, productName: "Rendang Kering 250g", qty: 12, unitPrice: 25000, subtotal: 300000 },
@@ -104,6 +107,7 @@ export const mockOutstandingInvoices: Invoice[] = [
     outstandingAmount: 66000,
     status: "UNPAID",
     issuedAt: timeAt(-20),
+    createdTz: "Asia/Jakarta",
     dueDate: dateAt(8),
     items: [
       { productId: IDS.prodSanjai, productName: "Keripik Sanjai Balado 100g", qty: 6, unitPrice: 11000, subtotal: 66000 },
@@ -119,6 +123,7 @@ export const mockOutstandingInvoices: Invoice[] = [
     outstandingAmount: 135000,
     status: "UNPAID",
     issuedAt: timeAt(-5),
+    createdTz: "Asia/Jakarta",
     dueDate: dateAt(9),
     items: [
       { productId: IDS.prodKarak, productName: "Karak Kaliang 100g", qty: 15, unitPrice: 9000, subtotal: 135000 },
@@ -134,6 +139,7 @@ export const mockOutstandingInvoices: Invoice[] = [
     outstandingAmount: 92000,
     status: "UNPAID",
     issuedAt: timeAt(-10),
+    createdTz: "Asia/Jakarta",
     dueDate: dateAt(4),
     items: [
       { productId: IDS.prodKarak, productName: "Karak Kaliang 100g", qty: 8, unitPrice: 11500, subtotal: 92000 },
@@ -151,10 +157,13 @@ export const mockActivities: Activity[] = [
     tripId: IDS.tripAceh,
     outletId: IDS.outletSumber,
     outletName: "Toko Sumber Rejeki",
+    kind: "OUTLET_VISIT",
+    serviceType: "NORMAL",
     salesUserId: IDS.userSales,
     salesUserName: "Fajri Khairan Masti",
     status: "COMPLETED",
     checkInAt: timeAt(-5),
+    createdTz: "Asia/Jakarta",
     checkInLat: 5.5483,
     checkInLng: 95.3238,
     completedAt: timeAt(-5),
@@ -169,10 +178,13 @@ export const mockActivities: Activity[] = [
     tripId: IDS.tripAceh,
     outletId: IDS.outletSumber,
     outletName: "Toko Sumber Rejeki",
+    kind: "OUTLET_VISIT",
+    serviceType: "NORMAL",
     salesUserId: IDS.userSales,
     salesUserName: "Fajri Khairan Masti",
     status: "COMPLETED",
     checkInAt: timeAt(-20),
+    createdTz: "Asia/Jakarta",
     checkInLat: 5.5483,
     checkInLng: 95.3238,
     completedAt: timeAt(-20),
@@ -186,29 +198,40 @@ export const mockActivities: Activity[] = [
     tripId: IDS.tripAceh,
     outletId: IDS.outletGrosir,
     outletName: "Grosir Payakumbuh Jaya",
+    kind: "OUTLET_VISIT",
+    serviceType: "NORMAL",
     salesUserId: IDS.userSales,
     salesUserName: "Fajri Khairan Masti",
     status: "COMPLETED",
     checkInAt: timeAt(-10),
+    createdTz: "Asia/Jakarta",
     completedAt: timeAt(-10),
     notes: "Penjualan",
     photos: [],
   },
   {
     /**
-     * Kunjungan DIBATALKAN ikut ada: sales datang tapi toko tutup adalah kejadian
-     * lapangan yang justru perlu terlihat owner, bukan baris rusak yang disembunyikan.
+     * Sales datang tapi toko tutup — kejadian lapangan yang justru perlu terlihat owner.
+     *
+     * `serviceType: "CLOSED"` dengan status COMPLETED, BUKAN status CANCELED seperti
+     * fixture ini dulu ditulis: kunjungannya benar-benar terjadi dan sah, sedangkan
+     * CANCELED bermakna "catatan ini keliru, tiadakan". Menyatukan keduanya membuat
+     * owner tak bisa membedakan sales yang mendatangi toko tertutup — kerja yang patut
+     * dihargai — dari sales yang salah input lalu membatalkan.
      */
     id: IDS.actAmbunBatal,
     tripId: IDS.tripAceh,
     outletId: IDS.outletAmbun,
     outletName: "Kios Ambun Pagi",
+    kind: "OUTLET_VISIT",
+    serviceType: "CLOSED",
     salesUserId: IDS.userSales,
     salesUserName: "Fajri Khairan Masti",
-    status: "CANCELED",
+    status: "COMPLETED",
     checkInAt: timeAt(-12),
-    canceledAt: timeAt(-12),
-    cancelReason: "Toko tutup",
+    createdTz: "Asia/Jakarta",
+    completedAt: timeAt(-12),
+    notes: "Toko tutup saat didatangi",
     photos: [],
   },
 ];

@@ -1,4 +1,5 @@
 import { mockUsers } from "@anekasnack/mock";
+import { ERROR_MESSAGES, isPlatformAllowedForRole } from "@anekasnack/constants";
 import type { AuthApi, LoginCredentials } from "../types";
 import type { LoginResult, User } from "@anekasnack/types";
 
@@ -17,6 +18,15 @@ export const authMock: AuthApi = {
     const user = findUser(creds.email);
     if (!user || creds.password !== MOCK_PASSWORD) {
       throw new Error("Email atau password salah");
+    }
+    /**
+     * Aplikasi ini SELALU platform MOBILE, jadi yang diperiksa hanya rolenya: owner &
+     * gudang bekerja di web. Diperiksa SESUDAH kredensial, meniru urutan
+     * `LoginServiceImpl` — bila didahulukan, beda pesan antara "password salah" dan
+     * "platform salah" membocorkan role sebuah email ke siapa pun yang mencoba.
+     */
+    if (!isPlatformAllowedForRole(user.role.name, "MOBILE")) {
+      throw new Error(ERROR_MESSAGES.AUTH_PLATFORM_NOT_ALLOWED);
     }
     return {
       accessToken: `mock-access-${user.id}`,

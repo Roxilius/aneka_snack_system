@@ -87,7 +87,7 @@ class OutletSalesControllerTest extends ControllerTestSupport {
     void listInvoicesDenganIzinBerhasil() throws Exception {
         InvoiceResponse invoice = new InvoiceResponse(UUID.randomUUID(), "IN-0826-000004",
                 OUTLET_ID, "Toko Sumber Rejeki", 135000L, 0L, 135000L, InvoiceStatus.UNPAID,
-                LocalDateTime.now(), LocalDate.now().plusDays(9), List.of());
+                LocalDateTime.now(), LocalDate.now().plusDays(9), List.of(), "Asia/Makassar");
         when(outletSalesService.listInvoices(eq(OUTLET_ID), any())).thenReturn(
                 new PageResponse<>(List.of(invoice),
                         new PageResponse.Metadata(0, 20, 1, 1, true, true, false)));
@@ -173,7 +173,7 @@ class OutletSalesControllerTest extends ControllerTestSupport {
                 OUTLET_ID, "Toko Sumber Rejeki", UUID.randomUUID(), "Uda Budi",
                 ActivityStatus.COMPLETED, LocalDateTime.now().minusDays(5), null, null,
                 LocalDateTime.now().minusDays(5).plusMinutes(40), null, null,
-                "Penjualan + tagih piutang", List.of());
+                "Penjualan + tagih piutang", List.of(), "Asia/Makassar");
         when(outletSalesService.listActivities(eq(OUTLET_ID), any())).thenReturn(
                 new PageResponse<>(List.of(activity),
                         new PageResponse.Metadata(0, 20, 1, 1, true, true, false)));

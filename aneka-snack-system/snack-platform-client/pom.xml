@@ -18,11 +18,56 @@
     <!-- Kontrak harus pure Java agar tidak menyeret framework ke classpath
          modul pemanggil. snack-common aman: dependency Spring-nya optional
          (tidak transitif), dan class yang dipakai dari sini (interface
-         ErrorCode) pure Java — dijaga ArchUnit. -->
+         ErrorCode) pure Java — dijaga ArchUnit.
+
+         jakarta.validation-api BUKAN pelanggaran aturan itu: ia spesifikasi
+         Jakarta EE, bukan framework Spring/JPA, dan ArchUnit memang hanya
+         melarang org.springframework.. + jakarta.persistence.. di ..client..
+         Anotasi @ValidTimeZone tinggal di sini karena snack-sales, snack-trip,
+         dan snack-stock ketiganya sudah bergantung pada modul ini — snack-trip
+         TIDAK bergantung pada snack-platform, jadi menaruhnya di sana akan
+         memaksa dependency baru. optional=true agar tidak transitif; ketiga
+         modul pemakainya sudah punya spring-boot-starter-validation sendiri. -->
     <dependencies>
         <dependency>
             <groupId>com.anekasnack</groupId>
             <artifactId>snack-common</artifactId>
         </dependency>
+        <dependency>
+            <groupId>jakarta.validation</groupId>
+            <artifactId>jakarta.validation-api</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!-- JUnit polos, BUKAN spring-boot-starter-test: ValidTimeZoneValidator murni
+             dan tak butuh konteks Spring, sedangkan starter-nya akan menyeret persis
+             yang dijaga tidak masuk ke modul -client. -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <!-- argLine parent memasang java agent Mockito lewat property
+                     ${org.mockito:mockito-core:jar}. Modul ini tak punya Mockito
+                     (validatornya murni, tak ada yang perlu di-mock), sehingga
+                     placeholder-nya tidak pernah ter-resolve dan JVM fork gagal start
+                     dengan "Error occurred during initialization of VM" — bukan
+                     kegagalan test, tapi terbaca seperti itu.
+
+                     Menambahkan Mockito hanya demi memuaskan argLine akan menyeret
+                     dependency yang tak dipakai ke modul kontrak; jadi argLine-nya
+                     yang di-override. -Duser.timezone=UTC TETAP dipertahankan —
+                     itu justru penjaga yang paling relevan di modul ini. -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <argLine>-Duser.timezone=UTC</argLine>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
 </project>

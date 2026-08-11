@@ -82,6 +82,7 @@ public class StockMovementServiceImpl implements StockMovementService {
         movement.setDocNo(cmd.docNo());
         movement.setNotes(cmd.notes());
         movement.setCreatedByUserId(cmd.actorId());
+        movement.setCreatedTz(cmd.createdTz());
         return movementRepository.save(movement);
     }
 
@@ -99,7 +100,7 @@ public class StockMovementServiceImpl implements StockMovementService {
         // menampilkan label jenisnya sebagai gantinya.
         StockMovement movement = move(new MovementCommand(req.productId(), from, to, req.qty(),
                 req.condition(), req.movementType(), req.refType(), null, null, actorId,
-                req.notes()));
+                req.notes(), req.createdTz()));
         cache.bumpVersion(RES_MOVEMENTS, RES_BALANCES);
         log.info("Movement {} {} qty {} produk {} dicatat", movement.getMovementType(),
                 movement.getRefType(), movement.getQty(), movement.getProductId());
@@ -139,7 +140,7 @@ public class StockMovementServiceImpl implements StockMovementService {
                 m.getFromLocation() == null ? null : m.getFromLocation().getId(),
                 m.getToLocation() == null ? null : m.getToLocation().getId(),
                 m.getQty(), m.getCondition(), m.getMovementType(), m.getRefType(),
-                m.getRefId(), m.getDocNo(), m.getNotes(), m.getCreatedAt());
+                m.getRefId(), m.getDocNo(), m.getNotes(), m.getCreatedAt(), m.getCreatedTz());
     }
 
     private static LocalDateTime startOfDay(LocalDate date) {

@@ -10,6 +10,16 @@ import { parseJsonArray } from "./json";
  * defensif lewat `parseJsonArray`. File ini MURNI sehingga bisa diuji di Node.
  */
 
+/**
+ * Zona jatuh-balik untuk baris cache yang di-pull SEBELUM `created_tz` ada.
+ *
+ * Ditulis di sini, bukan mengimpor `DISPLAY_TIME_ZONE` dari `@anekasnack/format`:
+ * lapisan `db` tidak boleh bergantung pada lapisan tampilan, dan nilai ini bukan
+ * "zona tampilan" melainkan tebakan tentang data lama — kebetulan sama, tapi kalau
+ * salah satunya berubah, yang lain tidak boleh ikut berubah diam-diam.
+ */
+const DEFAULT_CREATED_TZ = "Asia/Jakarta";
+
 export function invoiceToDomain(row: InvoiceRow): Invoice {
   return {
     id: row.id,
@@ -21,6 +31,9 @@ export function invoiceToDomain(row: InvoiceRow): Invoice {
     outstandingAmount: row.outstandingAmount,
     status: row.status as InvoiceStatus,
     issuedAt: row.issuedAt ?? undefined,
+    // Baris cache lama (di-pull sebelum kolomnya ada) jatuh ke WIB — sama dengan
+    // perilaku sebelum T-12, jadi tidak ada yang berubah untuk data lama.
+    createdTz: row.createdTz ?? DEFAULT_CREATED_TZ,
     dueDate: row.dueDate ?? undefined,
     items: parseJsonArray<LineItem>(row.items),
   };
@@ -46,6 +59,7 @@ export function invoiceToRow(invoice: Invoice): InvoiceInsert {
     outstandingAmount: invoice.outstandingAmount ?? invoice.totalAmount,
     status: invoice.status,
     issuedAt: invoice.issuedAt ?? null,
+    createdTz: invoice.createdTz,
     dueDate: invoice.dueDate ?? null,
     items: invoice.items ? JSON.stringify(invoice.items) : null,
     synced: true,

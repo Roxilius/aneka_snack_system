@@ -39,13 +39,19 @@ class StockOpnameControllerTest extends ControllerTestSupport {
     private StockOpnameService stockOpnameService;
 
     private static final String BODY = """
+            {"locationId":"%s","opnameDate":"2026-05-27","createdTz":"Asia/Makassar",
+             "items":[{"productId":"%s","condition":"GOOD","actualQty":80}]}
+            """.formatted(UUID.randomUUID(), UUID.randomUUID());
+
+    /** Sama seperti BODY tetapi TANPA createdTz — klien yang lupa mengirimnya. */
+    private static final String BODY_TANPA_TZ = """
             {"locationId":"%s","opnameDate":"2026-05-27",
              "items":[{"productId":"%s","condition":"GOOD","actualQty":80}]}
             """.formatted(UUID.randomUUID(), UUID.randomUUID());
 
     private StockOpnameResponse sample() {
         return new StockOpnameResponse(UUID.randomUUID(), "OP-0526-000001", UUID.randomUUID(),
-                LocalDate.of(2026, 5, 27), OpnameStatus.COMPLETED, List.of());
+                LocalDate.of(2026, 5, 27), OpnameStatus.COMPLETED, List.of(), "Asia/Makassar");
     }
 
     @Test
@@ -77,6 +83,19 @@ class StockOpnameControllerTest extends ControllerTestSupport {
                         .contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.docNo").value("OP-0526-000001"))
-                .andExpect(jsonPath("$.data.status").value("COMPLETED"));
+                .andExpect(jsonPath("$.data.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.data.createdTz").value("Asia/Makassar"));
+    }
+
+    @Test
+    void postTanpaCreatedTzDitolak400() throws Exception {
+        // Opname akhir trip van dilakukan sales di tempat dia berada; menganggapnya WIB
+        // secara diam-diam justru cacat yang sedang dilunasi.
+        mockMvc.perform(post("/api/stock/opnames")
+                        .header("Authorization", "Bearer " + tokenDenganIzin("WAREHOUSE_STAFF", "stock:opname"))
+                        .header("X-Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON).content(BODY_TANPA_TZ))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.fields.createdTz").exists());
     }
 }

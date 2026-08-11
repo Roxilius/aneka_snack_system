@@ -87,6 +87,7 @@ public class StockOpnameServiceImpl implements StockOpnameService {
         opname.setNotes(req.notes());
         opname.setStatus(OpnameStatus.DRAFT);
         opname.setCreatedByUserId(actorId);
+        opname.setCreatedTz(req.createdTz());
         StockOpname savedOpname = opnameRepository.saveAndFlush(opname);
 
         // Kunci & baca SEMUA saldo lokasi dalam satu query (bukan N× per item).
@@ -117,12 +118,14 @@ public class StockOpnameServiceImpl implements StockOpnameService {
                 continue;
             }
             boolean surplus = discrepancy > 0; // fisik lebih → IN; kurang → OUT
+            // Zona movement DIWARISI dari opname, bukan dibaca dari server (yang selalu
+            // UTC): koreksi dan dokumen yang melahirkannya harus tampil pada jam sama.
             movementService.move(new MovementCommand(item.getProductId(),
                     surplus ? null : location, surplus ? location : null,
                     Math.abs(discrepancy), item.getCondition(), StockMovementType.ADJUSTMENT,
                     StockMovementRef.OPNAME_ADJUSTMENT, savedOpname.getId(),
                     savedOpname.getDocNo(), actorId,
-                    "Koreksi opname " + savedOpname.getDocNo()));
+                    "Koreksi opname " + savedOpname.getDocNo(), savedOpname.getCreatedTz()));
         }
 
         savedOpname.setStatus(OpnameStatus.COMPLETED);
@@ -173,7 +176,7 @@ public class StockOpnameServiceImpl implements StockOpnameService {
                         i.getSystemQty(), i.getActualQty(), i.getDiscrepancy()))
                 .toList();
         return new StockOpnameResponse(o.getId(), o.getDocNo(), o.getLocation().getId(),
-                o.getOpnameDate(), o.getStatus(), responseItems);
+                o.getOpnameDate(), o.getStatus(), responseItems, o.getCreatedTz());
     }
 
     /** Kunci saldo/baris opname: unik per (produk, kondisi) dalam satu lokasi/opname. */

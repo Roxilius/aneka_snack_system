@@ -5,7 +5,9 @@ import {
   formatCurrencyDelta,
   formatDate,
   formatDateFull,
+  formatDateTime,
   formatPercent,
+  formatTime,
   parseCurrency,
 } from "./index";
 
@@ -73,5 +75,53 @@ describe("formatDate — WIB (UTC→Asia/Jakarta)", () => {
   it("formatDateFull menyertakan nama hari dan bulan panjang", () => {
     // 2026-07-25T07:32:00Z = Sabtu 25 Juli 2026, 14:32 WIB.
     expect(formatDateFull("2026-07-25T07:32:00")).toBe("Sabtu, 25 Juli 2026");
+  });
+});
+
+/**
+ * Zona pembuatan dokumen. Momen UTC-nya SATU dan tidak berubah; yang berbeda hanya
+ * jam dinding yang dilihat pembuatnya. Sebelum ini seluruh waktu dipaku ke WIB,
+ * sehingga dokumen yang dibuat sales di WITA/WIT tampil 1-2 jam meleset dari struk
+ * yang dicetak perangkatnya sendiri.
+ */
+describe("argumen tz — waktu dokumen ditampilkan pada zona pembuatannya", () => {
+  // 2026-08-12T14:54:45Z — satu momen, tiga jam dinding.
+  const iso = "2026-08-12T14:54:45";
+
+  it("tanpa tz berperilaku PERSIS seperti sebelumnya: WIB, tanpa label", () => {
+    // Jaring anti-regresi untuk layar non-dokumen (categories/users/notifications):
+    // menambah label di sana bukan bagian dari perbaikan ini.
+    expect(formatDateTime(iso)).toBe("12 Agu 2026, 21.54");
+    expect(formatTime(iso)).toBe("21.54");
+  });
+
+  it("zona Indonesia memberi label WIB/WITA/WIT dari id IANA-nya sendiri", () => {
+    expect(formatDateTime(iso, "Asia/Jakarta")).toBe("12 Agu 2026, 21.54 WIB");
+    expect(formatDateTime(iso, "Asia/Makassar")).toBe("12 Agu 2026, 22.54 WITA");
+    expect(formatDateTime(iso, "Asia/Jayapura")).toBe("12 Agu 2026, 23.54 WIT");
+  });
+
+  it("zona asing menurun ke offset numerik — jamnya tetap benar", () => {
+    // Backend sengaja TIDAK membatasi ke empat zona Indonesia (perangkat sales yang
+    // salah-setel tetap konsisten dengan struknya). Penurunan label ini karenanya
+    // perilaku yang dipilih, bukan kecelakaan — dikunci agar tidak berubah diam-diam
+    // saat versi ICU/Node naik.
+    expect(formatDateTime(iso, "Asia/Kuala_Lumpur")).toBe("12 Agu 2026, 22.54 GMT+8");
+  });
+
+  it("formatTime ikut berlabel; formatDate/formatDateFull tidak", () => {
+    expect(formatTime(iso, "Asia/Makassar")).toBe("22.54 WITA");
+    // Label pada teks tanpa jam terbaca ganjil ("12 Agu 2026 WITA").
+    expect(formatDate(iso, "Asia/Makassar")).toBe("12 Agu 2026");
+  });
+
+  it("INTI T-12: zona bisa memindahkan TANGGAL, bukan cuma jam", () => {
+    // 2026-08-12T16:30:00Z masih 12 Agu di WIB (23.30) tapi sudah 13 Agu di WIT
+    // (01.30). Dokumen yang dibuat sales Papua menjelang tengah malam akan tercatat
+    // di HARI yang salah bila zonanya diabaikan — bukan sekadar jam yang meleset.
+    const nearMidnight = "2026-08-12T16:30:00";
+    expect(formatDate(nearMidnight, "Asia/Jakarta")).toBe("12 Agu 2026");
+    expect(formatDate(nearMidnight, "Asia/Jayapura")).toBe("13 Agu 2026");
+    expect(formatDateFull(nearMidnight, "Asia/Jayapura")).toBe("Kamis, 13 Agustus 2026");
   });
 });

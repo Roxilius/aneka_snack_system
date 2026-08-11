@@ -5,6 +5,7 @@ import com.anekasnack.auth.entity.User;
 import com.anekasnack.auth.model.LoginRequest;
 import com.anekasnack.auth.model.LoginResponse;
 import com.anekasnack.auth.repository.UserRepository;
+import com.anekasnack.auth.security.RolePlatformPolicy;
 import com.anekasnack.auth.service.JwtService;
 import com.anekasnack.auth.service.LoginService;
 import com.anekasnack.auth.service.RefreshTokenStore;
@@ -26,6 +27,12 @@ import java.time.LocalDateTime;
  * is_active=false, dan soft-deleted (tersaring @SQLRestriction) semuanya
  * memberi pesan seragam AUTH_INVALID_CREDENTIALS agar tidak membocorkan
  * keberadaan akun.
+ *
+ * <p>Pemeriksaan platform ({@link RolePlatformPolicy}) sengaja dijalankan
+ * SESUDAH kredensial lolos. Bila didahulukan, beda pesan error antara
+ * "password salah" dan "platform salah" berubah menjadi orakel: siapa pun
+ * bisa menebak email mana yang milik owner cukup dengan mencoba login dari
+ * mobile memakai password asal.</p>
  */
 @Slf4j
 @Service
@@ -49,6 +56,13 @@ public class LoginServiceImpl implements LoginService {
                     log.warn("Login gagal untuk email: {}", request.email());
                     return new BusinessException(ErrorCode.AUTH_INVALID_CREDENTIALS);
                 });
+
+        String roleName = user.getRole().getName();
+        if (!RolePlatformPolicy.isAllowed(roleName, request.platform())) {
+            log.warn("Login ditolak: role {} tidak diizinkan dari platform {} ({})",
+                    roleName, request.platform(), user.getEmail());
+            throw new BusinessException(ErrorCode.AUTH_PLATFORM_NOT_ALLOWED);
+        }
 
         user.setLastLoginAt(LocalDateTime.now()); // entity managed → auto-flush saat commit
         log.info("Login sukses: {} (role {}, platform {})",

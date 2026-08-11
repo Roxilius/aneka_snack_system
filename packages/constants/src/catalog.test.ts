@@ -4,7 +4,7 @@ import { ERROR_CODES, ERROR_MESSAGES } from "./error-codes";
 
 /**
  * Dua katalog ini adalah MIRROR dari sisi server: `PERMISSIONS` mengikuti seed
- * `db-migration/V002__seed_initial_data.sql`, `ERROR_CODES` mengikuti API_CONTRACT §16.2.
+ * `db-migration/V003__seed_initial_auth_data.sql`, `ERROR_CODES` mengikuti API_CONTRACT §16.2.
  * Keduanya panjang dan disunting dengan tangan — persis bentuk berkas yang mudah kena
  * salin-tempel: satu nilai kembar, atau satu code yang lupa diberi pesan.
  *

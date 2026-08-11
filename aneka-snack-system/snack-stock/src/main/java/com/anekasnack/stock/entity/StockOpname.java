@@ -60,6 +60,15 @@ public class StockOpname {
     @Column(name = "created_by_user_id", nullable = false)
     private UUID createdByUserId;
 
+    /**
+     * Zona (id IANA, mis. {@code Asia/Makassar}) tempat dokumen ini DIBUAT — dikirim
+     * klien, bukan diturunkan dari lokasi. {@code createdAt} tetap UTC; kolom ini
+     * semata cara menampilkan ulang momen yang sama dengan jam dinding pembuatnya.
+     * Opname akhir trip dilakukan sales di tempat dia berada, bukan di gudang pusat.
+     */
+    @Column(name = "created_tz", nullable = false, length = 64)
+    private String createdTz;
+
     @Column(name = "completed_at")
     private LocalDateTime completedAt;
 

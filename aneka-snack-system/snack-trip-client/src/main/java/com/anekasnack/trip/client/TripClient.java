@@ -5,7 +5,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Kontrak baca trip untuk modul lain (master).
+ * Kontrak baca trip untuk modul lain (master, reporting).
  *
  * <p>Ada karena {@code trip.trips.route_id} menunjuk {@code master.routes} sebagai UUID
  * polos — FK lintas modul sengaja dilepas (PDD §2.4.2). Tanpa kontrak ini, modul master
@@ -39,4 +39,33 @@ public interface TripClient {
      * bahwa absen berarti nol (pola {@code UserClient.getUsers}).</p>
      */
     Map<UUID, Long> countActiveByRouteIds(Collection<UUID> routeIds);
+
+    /**
+     * Jumlah trip yang sedang BERJALAN ({@code IN_PROGRESS} saja) — KPI "Trip Aktif"
+     * dashboard owner (API_CONTRACT §14.1).
+     *
+     * <p><b>Sengaja TIDAK memakai kata "aktif" pada namanya.</b> Dua method di atas
+     * memakai "aktif" dengan arti {@code PLANNED} + {@code IN_PROGRESS}, karena guard
+     * hapus rute memang harus menahan trip yang baru direncanakan. KPI ini menjawab
+     * pertanyaan yang berbeda — berapa sales sedang di jalan hari ini — dan trip yang
+     * baru dijadwalkan bulan depan bukan jawabannya. Menumpang nama "aktif" untuk dua
+     * definisi berbeda dalam satu interface adalah jebakan bagi pembaca berikutnya.</p>
+     */
+    long countInProgressTrips();
+
+    /**
+     * Total kas yang sudah DISETOR sales ke owner lewat penutupan trip, sepanjang waktu.
+     *
+     * <p>Setengah dari KPI "kas belum disetor": sisanya — berapa kas yang diterima dari
+     * pelanggan — ada di modul sales ({@code receipts.cash_amount}), dan pemanggil yang
+     * mengurangkannya. Dipisah karena tidak satu pun dari kedua modul boleh mengetahui
+     * tabel milik yang lain.</p>
+     *
+     * <p>Tanpa rentang waktu — yang dihitung SALDO, bukan angka periode: setoran bulan
+     * lalu tetap mengurangi kas yang masih di tangan hari ini.</p>
+     *
+     * <p>Sekarang selalu 0: seed tidak membuat satu pun penutupan trip dan jalur
+     * tulisnya belum ada (TECH_DEBT T-2).</p>
+     */
+    long totalCashDeposited();
 }

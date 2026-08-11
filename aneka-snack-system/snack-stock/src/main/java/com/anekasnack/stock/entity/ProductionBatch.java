@@ -60,6 +60,14 @@ public class ProductionBatch {
     @Column(name = "created_by_user_id", nullable = false)
     private UUID createdByUserId;
 
+    /**
+     * Zona (id IANA, mis. {@code Asia/Makassar}) tempat dokumen ini DIBUAT — dikirim
+     * klien, bukan diturunkan dari lokasi gudang. {@code createdAt} tetap UTC; kolom
+     * ini semata cara menampilkan ulang momen yang sama dengan jam dinding pembuatnya.
+     */
+    @Column(name = "created_tz", nullable = false, length = 64)
+    private String createdTz;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

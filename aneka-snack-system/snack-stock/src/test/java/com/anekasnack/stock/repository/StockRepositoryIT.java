@@ -102,6 +102,10 @@ class StockRepositoryIT extends PostgresIT {
         opname.setLocation(warehouse());
         opname.setStatus(OpnameStatus.DRAFT);
         opname.setCreatedByUserId(seedUserId());
+        // WAJIB: DEFAULT 'Asia/Jakarta' di DDL hanya menolong baris seed/SQL polos.
+        // Hibernate selalu menyertakan kolomnya saat INSERT, jadi entity yang lupa
+        // mengisi tetap mengirim NULL dan ditolak NOT NULL — itu memang yang diinginkan.
+        opname.setCreatedTz("Asia/Jakarta");
         StockOpname saved = opnameRepository.saveAndFlush(opname);
 
         StockOpnameItem item = new StockOpnameItem();

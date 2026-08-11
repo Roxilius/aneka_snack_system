@@ -2,6 +2,7 @@ package com.anekasnack.stock.repository;
 
 import com.anekasnack.stock.entity.StockMovement;
 import com.anekasnack.stock.entity.StockMovementRef;
+import com.anekasnack.stock.repository.projection.MovementTypeCount;
 import com.anekasnack.stock.repository.projection.ProductQty;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -63,4 +64,34 @@ public interface StockMovementRepository extends JpaRepository<StockMovement, UU
                                @Param("dateFrom") LocalDateTime dateFrom,
                                @Param("dateTo") LocalDateTime dateTo,
                                Pageable pageable);
+
+    /**
+     * Cacah pergerakan per tipe pada rentang {@code [from, to)} — kartu "Pergerakan Hari
+     * Ini" pada dashboard gudang (API_CONTRACT §14.2).
+     *
+     * <p>SATU query {@code group by}, bukan tiga {@code count} terpisah: tiga query bisa
+     * jatuh pada tiga keadaan database berbeda dan melaporkan tiga angka yang tidak
+     * pernah benar-benar berlaku bersamaan.</p>
+     *
+     * <p>Yang dihitung banyaknya BARIS, bukan {@code sum(qty)} — pertanyaannya seberapa
+     * sibuk gudang, dan satu kiriman 500 bungkus bukan 500 kali kerja.</p>
+     *
+     * <p>Batas atas eksklusif agar pergerakan tepat tengah malam tidak terhitung di dua
+     * hari sekaligus.</p>
+     *
+     * <p>Batasnya {@code LocalDateTime} berisi UTC, dan itu hanya benar selama JVM
+     * berjalan di UTC — dijamin {@code UtcTimeZoneVerifier}. Parameter
+     * {@code LocalDateTime} ditafsirkan di zona JVM saat di-bind, jadi di server WIB
+     * "hari ini" bergeser 7 jam (terukur 11 Agu 2026, lihat
+     * {@code InvoiceRepository.sumBetween}).</p>
+     */
+    @Query("""
+            select new com.anekasnack.stock.repository.projection.MovementTypeCount(
+                       m.movementType, count(m))
+            from StockMovement m
+            where m.createdAt >= :from and m.createdAt < :to
+            group by m.movementType
+            """)
+    List<MovementTypeCount> countByTypeBetween(@Param("from") LocalDateTime from,
+                                               @Param("to") LocalDateTime to);
 }

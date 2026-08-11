@@ -50,6 +50,12 @@ INSERT INTO auth.permissions (resource, action, description) VALUES
   ('quotation', 'create', 'Membuat quotation'),
   ('balance_stock', 'create', 'Catat balance stock & generate invoice'),
   ('receipt', 'create', 'Catat pembayaran'),
+  -- Membatalkan penerimaan uang yang salah dicatat (12 Agu 2026). Keluarga yang sama
+  -- dengan receipt:create tapi TIDAK ikut tersapu ke SALES_STAFF di aturan bawah:
+  -- klausanya menyaring `p.action <> 'approve'`, bukan resource, jadi izin ini
+  -- dikecualikan eksplisit di sana. Pemisahannya meniru refund:create vs refund:approve —
+  -- yang mencatat dan yang membatalkan bukan orang yang sama.
+  ('receipt', 'void',   'Batalkan pembayaran yang salah dicatat'),
   ('refund', 'create', 'Request refund'),
   ('refund', 'approve', 'Approve / reject refund'),
   ('walk_in_sale', 'create', 'Walk-in sale'),
@@ -89,6 +95,12 @@ WHERE r.name = 'SALES_STAFF'
        OR p.action IN ('view_sales', 'read')
        OR (p.resource = 'outlet' AND p.action = 'create'))
   AND p.action <> 'approve'
+  -- DIKECUALIKAN: `receipt:void` tersapu klausa `p.resource IN (…, 'receipt')` di atas
+  -- karena penyaringnya `action <> 'approve'`, bukan nama resource. Membatalkan
+  -- penerimaan uang adalah wewenang Owner: void TIDAK menggerakkan stok, sehingga
+  -- penyalahgunaannya tak tertangkap opname van, dan rekonsiliasi setoran pun buta —
+  -- setoran-seharusnya ikut turun sebesar receipt yang di-void.
+  AND NOT (p.resource = 'receipt' AND p.action = 'void')
   -- price_code tersapu `p.action IN (…,'read')` kalau tidak dikecualikan. Sales tidak
   -- pernah membaca price code — /sync/pull mengirim harga yang SUDAH diratakan server
   -- per (outlet, produk), bukan daftar harga beserta aturannya.
@@ -143,3 +155,78 @@ INSERT INTO auth.role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM auth.roles r CROSS JOIN auth.permissions p
 WHERE r.name = 'SALES_STAFF'
   AND p.resource = 'notification' AND p.action = 'read';
+
+-- ---------------------------------------------------------------------
+-- 9.10 Permissions logistik lapangan — top-up, cargo, titip barang
+--
+-- API_CONTRACT §6.2–§6.4 menuntut izin yang TIDAK dimiliki pelakunya:
+-- top-up ditulis butuh `trip:create` (milik Owner saja), titip butuh
+-- `stock:movement` (milik gudang saja), dan cargo pickup tidak menyebut izin
+-- sama sekali. Akibatnya seluruh alur resupply di tengah rute akan 403 begitu
+-- controller-nya jadi. Diperbaiki dengan keluarga izin SENDIRI per domain,
+-- BUKAN dengan memberi sales `stock:movement` — izin itu juga membuka
+-- POST /stock/movements manual, yaitu kemampuan mengarang mutasi stok
+-- sesukanya, yang justru dijaga oleh pemisahan gudang vs lapangan.
+--
+-- Polanya meniru `refund:create` (peminta) vs `refund:approve` (pemutus) yang
+-- sudah ada di atas: yang mengajukan dan yang memenuhi dipisah.
+--
+-- SENGAJA blok terpisah, bukan disisipkan ke INSERT pertama: aturan
+-- WAREHOUSE_STAFF & SALES_STAFF di sana menyapu `p.action IN (…, 'read')`,
+-- jadi `topup:read`/`cargo:read`/`titip:read` yang ditaruh di atas akan
+-- terbagi ke kedua role secara diam-diam. Grant di bawah ditulis eksplisit
+-- supaya siapa-dapat-apa terbaca langsung tanpa menelusuri klausa sapuan.
+-- ---------------------------------------------------------------------
+INSERT INTO auth.permissions (resource, action, description) VALUES
+  ('topup', 'create',  'Ajukan permintaan top-up stok van'),
+  ('topup', 'fulfill', 'Penuhi / tolak permintaan top-up'),
+  ('topup', 'read',    'Lihat permintaan top-up'),
+  ('cargo', 'create',  'Kirim cargo via ekspedisi'),
+  ('cargo', 'pickup',  'Ambil cargo di loket tujuan'),
+  ('cargo', 'read',    'Lihat pengiriman cargo'),
+  -- Titip barang BUKAN konsinyasi: barang diparkir di tempat mana pun (loket,
+  -- outlet, rumah orang) saat van penuh, boleh diambil sebagian, dan sisa
+  -- titipan bertahan melewati batas trip (PRD §10.9 FR-CARGO). Karena itu
+  -- keluarga sendiri, bukan menumpang `cargo:*`.
+  ('titip', 'create',  'Titip barang di tempat perantara'),
+  ('titip', 'pickup',  'Ambil kembali barang titipan (sebagian/penuh)'),
+  ('titip', 'read',    'Lihat titipan yang masih terbuka');
+
+-- Map ke role OWNER (semua permission logistik lapangan)
+INSERT INTO auth.role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM auth.roles r CROSS JOIN auth.permissions p
+WHERE r.name = 'OWNER'
+  AND p.resource IN ('topup', 'cargo', 'titip');
+
+-- WAREHOUSE_STAFF: sisi PEMENUHAN — menanggapi permintaan top-up dan
+-- mengirim cargo. Tidak diberi `cargo:pickup` (pengambilan di loket dilakukan
+-- sales di lapangan) maupun `titip:*` (titip lahir dari van yang penuh).
+INSERT INTO auth.role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM auth.roles r CROSS JOIN auth.permissions p
+WHERE r.name = 'WAREHOUSE_STAFF'
+  AND (p.resource, p.action) IN (
+        ('topup', 'fulfill'), ('topup', 'read'),
+        ('cargo', 'create'),  ('cargo', 'read')
+      );
+
+-- SALES_STAFF: sisi LAPANGAN — mengajukan top-up, mengambil cargo, menitipkan
+-- dan mengambil kembali titipan. Tidak diberi `topup:fulfill` (pemenuhan =
+-- wewenang gudang) maupun `cargo:create` (pengiriman ekspedisi dari gudang).
+INSERT INTO auth.role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM auth.roles r CROSS JOIN auth.permissions p
+WHERE r.name = 'SALES_STAFF'
+  AND (p.resource, p.action) IN (
+        ('topup', 'create'), ('topup', 'read'),
+        ('cargo', 'pickup'), ('cargo', 'read'),
+        ('titip', 'create'), ('titip', 'pickup'), ('titip', 'read')
+      );
+
+-- SALES_STAFF juga butuh `stock:view`: stok van adalah lokasi stok biasa
+-- (stock.locations bertipe VAN), dan sales harus bisa membaca sisa muatannya
+-- sebelum menawarkan barang ke outlet. Tanpa ini GET /stock/balances 403.
+-- Diberikan TERPISAH dari sapuan `p.resource IN ('stock', …)` milik warehouse:
+-- sales dapat MEMBACA stok, bukan mencatat movement atau opname.
+INSERT INTO auth.role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM auth.roles r CROSS JOIN auth.permissions p
+WHERE r.name = 'SALES_STAFF'
+  AND p.resource = 'stock' AND p.action = 'view';

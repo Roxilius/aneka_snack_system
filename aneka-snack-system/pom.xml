@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- =====================================================================
      Parent POM — Aneka Snack Minang (modular monolith, PDD §2.4.1)
-     8 modul impl + 6 modul client + 1 modul app = 15 modul Maven.
+     8 modul impl + 7 modul client + 1 modul app = 16 modul Maven.
      Spring Boot 4.1 / Java 21 LTS (keputusan PDD §2.4.1).
      ===================================================================== -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -51,6 +51,7 @@
         <module>snack-trip</module>
         <module>snack-notification-client</module>
         <module>snack-notification</module>
+        <module>snack-sales-client</module>
         <module>snack-sales</module>
         <module>snack-reporting</module>
         <module>snack-app</module>
@@ -113,11 +114,17 @@
                 <!-- Mockito dipasang sebagai java agent eksplisit — JDK mendatang
                      melarang self-attach inline-mock-maker (warning saat test).
                      Modul -client tanpa test tidak fork JVM, argLine tak terpakai
-                     di sana. -Xshare:off meredam warning CDS akibat javaagent. -->
+                     di sana. -Xshare:off meredam warning CDS akibat javaagent.
+
+                     -Duser.timezone=UTC menyamakan test dengan produksi (TZ=UTC di
+                     Dockerfile, dijaga UtcTimeZoneVerifier). Tanpa ini, test yang
+                     menyentuh waktu LULUS di mesin developer WIB lalu berperilaku
+                     beda di server — persis cara cacat pergeseran 7 jam pada
+                     dashboard lolos dari 53 test yang hijau (11 Agu 2026). -->
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
-                    <argLine>-javaagent:${org.mockito:mockito-core:jar} -Xshare:off</argLine>
+                    <argLine>-javaagent:${org.mockito:mockito-core:jar} -Xshare:off -Duser.timezone=UTC</argLine>
                 </configuration>
             </plugin>
         </plugins>

@@ -52,7 +52,15 @@ public interface StockMovementService {
             /** Nomor dokumen sumber; null untuk movement manual tanpa dokumen. */
             String docNo,
             UUID actorId,
-            String notes
+            String notes,
+            /**
+             * Zona (id IANA) yang DIWARISI dari dokumen sumber — mis. zona batch
+             * produksi atau opname yang memicu mutasi ini; untuk movement manual, zona
+             * klien yang memicunya. Sengaja ikut di command, bukan dibaca ulang dari
+             * server: server berjalan di UTC, sehingga membacanya di sini akan membuat
+             * setiap mutasi tampil 7 jam meleset dari dokumen yang melahirkannya.
+             */
+            String createdTz
     ) {
     }
 }

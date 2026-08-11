@@ -6,7 +6,12 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
-/** Response FOC + items + photos (API_CONTRACT §10.A.1–10.A.3). */
+/**
+ * Response FOC + items + photos (API_CONTRACT §10.A.1–10.A.3).
+ *
+ * @param createdTz zona (id IANA) tempat pemberian dicatat; {@code givenAt} di atasnya
+ *                  UTC. Klien menampilkan {@code givenAt} MEMAKAI zona ini.
+ */
 public record FocTransactionResponse(
         UUID id,
         String docNo,
@@ -20,7 +25,8 @@ public record FocTransactionResponse(
         String notes,
         LocalDateTime givenAt,
         List<Item> items,
-        List<Photo> photos
+        List<Photo> photos,
+        String createdTz
 ) {
 
     public record Item(

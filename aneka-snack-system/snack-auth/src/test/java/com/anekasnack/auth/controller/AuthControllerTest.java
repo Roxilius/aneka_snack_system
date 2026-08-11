@@ -131,7 +131,8 @@ class AuthControllerTest {
 
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"owner@anekasnack.com\",\"password\":\"password123\"}"))
+                        .content("{\"email\":\"owner@anekasnack.com\",\"password\":\"password123\","
+                                + "\"platform\":\"MOBILE\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.message").value("Login berhasil"))
@@ -178,11 +179,27 @@ class AuthControllerTest {
     void loginBodyTidakValidDitolak400DenganPetaFieldError() throws Exception {
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"bukan-email\",\"password\":\"\"}"))
+                        .content("{\"email\":\"bukan-email\",\"password\":\"\",\"platform\":\"WEB\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.message").value("Validation failed"))
                 .andExpect(jsonPath("$.errors.fields.password").exists());
+    }
+
+    /**
+     * `platform` wajib sejak 11 Agu 2026. Yang dijaga di sini adalah BENTUK
+     * penolakannya: 400 dengan nama field, bukan 403 AUTH_PLATFORM_NOT_ALLOWED.
+     * Dulu field ini di-default ke MOBILE bila hilang; kalau default itu kembali,
+     * owner yang lupa mengirimnya akan ditolak dengan pesan yang menyalahkan
+     * platform, padahal yang kurang cuma satu field.
+     */
+    @Test
+    void loginTanpaPlatformDitolak400BukanDianggapMobile() throws Exception {
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"owner@anekasnack.com\",\"password\":\"password123\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.fields.platform").exists());
     }
 
     @Test
@@ -192,12 +209,34 @@ class AuthControllerTest {
 
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"owner@anekasnack.com\",\"password\":\"salah\"}"))
+                        .content("{\"email\":\"owner@anekasnack.com\",\"password\":\"salah\","
+                                + "\"platform\":\"WEB\"}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.message").value("Email atau password salah"))
                 .andExpect(jsonPath("$.errors.code").value("AUTH_INVALID_CREDENTIALS"))
                 .andExpect(jsonPath("$.status").value(401));
+    }
+
+    /**
+     * 403, dan yang penting: TANPA cookie sesi. Penolakan yang terlanjur
+     * menetapkan `asnack_sid` akan meninggalkan browser dengan sesi setengah
+     * jadi untuk peran yang justru tidak boleh ada di web.
+     */
+    @Test
+    void loginPlatformTidakSesuaiRoleDitolak403TanpaCookieSesi() throws Exception {
+        when(loginService.execute(any(), any(), any()))
+                .thenThrow(new BusinessException(ErrorCode.AUTH_PLATFORM_NOT_ALLOWED));
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"sales@anekasnack.com\",\"password\":\"password123\","
+                                + "\"platform\":\"WEB\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.errors.code").value("AUTH_PLATFORM_NOT_ALLOWED"))
+                .andExpect(jsonPath("$.status").value(403))
+                .andExpect(cookie().doesNotExist(SID_COOKIE));
     }
 
     // ---------- ME (Bearer + sesi web) ----------

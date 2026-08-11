@@ -42,7 +42,15 @@ class StockMovementControllerTest extends ControllerTestSupport {
 
     private static final String TRANSFER = """
             {"productId":"%s","fromLocationId":"%s","toLocationId":"%s","qty":30,
-             "condition":"GOOD","movementType":"TRANSFER","refType":"MANUAL"}
+             "condition":"GOOD","movementType":"TRANSFER","refType":"MANUAL",
+             "createdTz":"Asia/Makassar"}
+            """.formatted(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+
+    /** Sama seperti TRANSFER tetapi zonanya bentuk OFFSET, bukan id wilayah. */
+    private static final String TRANSFER_TZ_NGAWUR = """
+            {"productId":"%s","fromLocationId":"%s","toLocationId":"%s","qty":30,
+             "condition":"GOOD","movementType":"TRANSFER","refType":"MANUAL",
+             "createdTz":"GMT+7"}
             """.formatted(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
 
     @Test
@@ -86,13 +94,28 @@ class StockMovementControllerTest extends ControllerTestSupport {
                         com.anekasnack.stock.entity.StockMovementType.TRANSFER,
                         // refId, docNo, notes: movement manual memang tanpa dokumen sumber.
                         com.anekasnack.stock.entity.StockMovementRef.MANUAL, null, null, null,
-                        java.time.LocalDateTime.now()));
+                        java.time.LocalDateTime.now(), "Asia/Makassar"));
 
         mockMvc.perform(post("/api/stock/movements")
                         .header("Authorization", "Bearer " + tokenDenganIzin("WAREHOUSE_STAFF", "stock:movement"))
                         .header("X-Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON).content(TRANSFER))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.qty").value(30));
+                .andExpect(jsonPath("$.data.qty").value(30))
+                .andExpect(jsonPath("$.data.createdTz").value("Asia/Makassar"));
+    }
+
+    @Test
+    void postCreatedTzBentukOffsetDitolak400() throws Exception {
+        // "GMT+7" LOLOS ZoneId.of() tapi membuat Intl.DateTimeFormat di klien melempar
+        // RangeError. Kalau nilai ini tersimpan, layar akan gagal setiap kali mutasinya
+        // dibuka — dan tak bisa dikoreksi tanpa menebak zona yang dimaksud. Karena itu
+        // validatornya memakai getAvailableZoneIds(), bukan ZoneId.of().
+        mockMvc.perform(post("/api/stock/movements")
+                        .header("Authorization", "Bearer " + tokenDenganIzin("WAREHOUSE_STAFF", "stock:movement"))
+                        .header("X-Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON).content(TRANSFER_TZ_NGAWUR))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.fields.createdTz").exists());
     }
 }

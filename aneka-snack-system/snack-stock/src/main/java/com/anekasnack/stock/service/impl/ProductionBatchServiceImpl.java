@@ -63,13 +63,16 @@ public class ProductionBatchServiceImpl implements ProductionBatchService {
         batch.setNotes(req.notes());
         batch.setWarehouseLocation(warehouse);
         batch.setCreatedByUserId(actorId);
+        batch.setCreatedTz(req.createdTz());
         // saveAndFlush agar @CreationTimestamp terisi untuk response create.
         ProductionBatch saved = batchRepository.saveAndFlush(batch);
 
         // Side effect: naikkan saldo GOOD di gudang lewat jalur mutasi tunggal.
+        // Zona movement DIWARISI dari batch, bukan dibaca dari server (yang selalu UTC):
+        // mutasi dan dokumen yang melahirkannya harus tampil pada jam yang sama.
         movementService.move(new MovementCommand(saved.getProductId(), null, warehouse, saved.getQty(),
                 StockCondition.GOOD, StockMovementType.IN, StockMovementRef.PRODUCTION, saved.getId(),
-                saved.getDocNo(), actorId, null));
+                saved.getDocNo(), actorId, null, saved.getCreatedTz()));
 
         cache.bumpVersion(RES_BATCHES, RES_MOVEMENTS, RES_BALANCES);
         log.info("Batch produksi {} ({} unit produk {}) dibuat", saved.getDocNo(), saved.getQty(),
@@ -88,6 +91,7 @@ public class ProductionBatchServiceImpl implements ProductionBatchService {
 
     private ProductionBatchResponse toResponse(ProductionBatch b) {
         return new ProductionBatchResponse(b.getId(), b.getDocNo(), b.getProductId(), b.getQty(),
-                b.getBatchCode(), b.getProductionDate(), b.getExpiryDate(), b.getCreatedAt());
+                b.getBatchCode(), b.getProductionDate(), b.getExpiryDate(), b.getCreatedAt(),
+                b.getCreatedTz());
     }
 }

@@ -35,7 +35,7 @@ Lima aturan yang berlaku di **setiap** lapisan. Melanggarnya menimbulkan bug yan
 | Aturan | Alasan |
 |---|---|
 | **Uang = integer Rupiah.** Tidak ada `double`, `float`, `BigDecimal`, atau `number` desimal untuk uang. `bigint` untuk agregat. | Rupiah tidak punya pecahan. Floating-point menimbulkan selisih pembulatan yang tidak bisa direkonsiliasi pada laporan keuangan. |
-| **Waktu disimpan UTC, ditampilkan WIB.** Kolom `TIMESTAMP` tanpa timezone berisi UTC. Konversi ke WIB **hanya** lewat `@anekasnack/format`. | Satu titik konversi = satu titik yang bisa salah. Konversi tersebar = data lintas zona yang tak konsisten. |
+| **Waktu disimpan UTC, ditampilkan memakai zona PEMBUATAN dokumen.** Kolom `TIMESTAMP` tanpa timezone berisi UTC; tabel dokumen menyimpan zonanya di `created_tz` dan layar memanggil `formatDateTime(iso, doc.createdTz)`. WIB hanya DEFAULT untuk waktu yang tak punya zona (master data, notifikasi). Konversi **hanya** lewat `@anekasnack/format`. | Satu titik konversi = satu titik yang bisa salah. UTC saja tidak cukup: yang tercetak di struk adalah jam dinding perangkat sales, dan memaku tampilan ke WIB membuat dokumen dari WITA/WIT meleset 1-2 jam — menjelang tengah malam bahkan salah TANGGAL. |
 | **Wire JSON camelCase**, tanpa konversi snake↔camel di mana pun. | Menghapus satu lapisan transformasi beserta seluruh kelas bug-nya. Kolom DB `snake_case` dan field JSON `camelCase` memang berbeda — itu disengaja, bukan inkonsistensi. |
 | **Enum = `UPPERCASE_SNAKE_CASE`** di DB, di JSON, dan di TypeScript. | Nilai enum melintasi tiga sistem; satu bentuk berarti tidak ada mapping. |
 | **Semua id = UUID v4.** | Aman digenerate klien saat offline (mobile membuat id sebelum server tahu). |
@@ -252,6 +252,44 @@ Katalog `ErrorCode` milik project tetap di `snack-platform-client` dan `implemen
 
 - **Perubahan saldo stok hanya lewat `StockMovementService`.** Tidak ada kode yang meng-`UPDATE`
   balance langsung. Saldo adalah turunan dari movement, bukan sumber kebenaran.
+
+### 3.8 Waktu — JVM WAJIB berjalan di UTC
+
+Semua field waktu entity bertipe `LocalDateTime` (jam dinding **tanpa zona**) sedangkan kolomnya
+`timestamp without time zone` berisi **UTC** (DB_SCHEMA §1). Hibernate menerjemahkan keduanya lewat
+**zona default JVM**, jadi di zona lain setiap timestamp bergeser sebesar offsetnya — pada baca,
+tulis, maupun sebagai parameter rentang query.
+
+Ini pernah terjadi dan tidak terlihat sama sekali (11 Agu 2026): di JVM WIB,
+`auth.users.created_at` yang berisi `14:54:45` dikirim `GET /users` sebagai `21:54:45`, dan karena
+`@anekasnack/format` menggeser lagi UTC→WIB layar meleset 14 jam. Tidak ada error, status tetap
+200 — hanya angkanya yang salah.
+
+- Jalankan dengan `TZ=UTC` (sudah di `Dockerfile`) atau `-Duser.timezone=UTC`.
+- `UtcTimeZoneVerifier` (`snack-app`) **menolak boot** bila zonanya bukan UTC. Jangan dilemahkan
+  jadi peringatan: peringatan akan terlewat persis di lingkungan tempat cacat ini paling mahal.
+- Surefire juga dipaksa `-Duser.timezone=UTC` supaya test tidak lulus di mesin developer lalu
+  berperilaku beda di server.
+- **Jangan menghitung batas periode dengan `LocalDate.now()`/`LocalDateTime.now()` langsung.**
+  Pakai `Clock` yang di-inject (lihat `DashboardPeriodRange`) — selain bisa diuji, ia memaksa
+  zonanya ditulis eksplisit alih-alih diwarisi dari setelan mesin.
+
+### 3.9 Zona pembuatan dokumen — `createdTz` (12 Agu 2026)
+
+JVM di UTC menyelesaikan "angka yang tersimpan benar". Ia TIDAK menyelesaikan "angka yang
+DITAMPILKAN cocok dengan yang dilihat pembuatnya" — untuk itu zona pembuatan harus ikut
+disimpan (`created_tz`, DB_SCHEMA §1). Aturannya:
+
+- **Klien mengirim `createdTz` di BODY**, divalidasi `@NotBlank @ValidTimeZone`
+  (`snack-platform-client`). Bukan header: mobile offline-first memasang header saat PUSH,
+  jadi yang tercatat akan jadi zona waktu sinkron — bukan zona waktu pembuatan.
+- **Jangan mengisinya di server.** Server berjalan di UTC (§3.8); membacanya di sana
+  menghasilkan `"UTC"` untuk setiap dokumen dan mengembalikan cacat yang baru dilunasi.
+- **Dokumen turunan MEWARISI zona induknya** — movement dari batch/opname, invoice dari
+  quotation. Polanya `MovementCommand.createdTz` (`StockMovementService`), ber-test di
+  `ProductionBatchServiceImplTest`/`StockOpnameServiceImplTest`.
+- **Response ikut membawanya** untuk setiap DTO yang memajang waktu, termasuk slice
+  lintas modul (`RecentInvoiceSlice`, `RecentMovementSlice`).
 
 ---
 
@@ -585,7 +623,7 @@ Konvensi lengkap + DDL: [DB_SCHEMA.md](DB_SCHEMA.md) §1. Ringkasnya:
 | Enum | `VARCHAR` + CHECK constraint, nilai `UPPERCASE_SNAKE_CASE` (lebih portable daripada tipe ENUM PostgreSQL) |
 | Boolean | `BOOLEAN NOT NULL DEFAULT FALSE` |
 | Audit | `created_by_user_id`, `updated_by_user_id` di tabel transaksional |
-| Timezone | `TIMESTAMP` tanpa timezone, berisi **UTC** |
+| Timezone | `TIMESTAMP` tanpa timezone, berisi **UTC**; tabel dokumen + `created_tz VARCHAR(64)` (id IANA) |
 | Charset | UTF-8 |
 
 ### Aturan migrasi

@@ -223,6 +223,10 @@ Refund, saldo kredit pelanggan, dan forecasting tetap berprioritas lebih rendah 
 
 ## 9. User Stories
 
+> User story menyatakan **apa yang diinginkan** pengguna; langkah-langkah rincinya —
+> pre-condition, alur utama, alur alternatif, dan penanganan kegagalan — ada di
+> [USE_CASES.md](USE_CASES.md), yang memetakan tiap use case kembali ke US dan FR di sini.
+
 ### 9.1 Owner
 | ID | User Story |
 |---|---|
@@ -300,7 +304,8 @@ Beberapa klarifikasi lain: konsinyasi dihitung pada kunjungan berikutnya (biasan
 | FR-RBAC-02 | Tabel `permissions` granular per `resource:action` (mis. `outlet:create`, `outlet:approve`, `refund:approve`). | Permissions ter-seed via migration. | M |
 | FR-RBAC-03 | Mapping `role_permissions` (M:N) — owner punya semua, warehouse punya subset stock+production, sales punya subset trip+activity+sales. | Mapping ter-seed via migration. | M |
 | FR-RBAC-04 | Backend enforce permission di endpoint via filter/interceptor. | Request tanpa permission → 403 Forbidden. | M |
-| FR-RBAC-05 | Frontend route guard redirect ke halaman yang sesuai role. | Sales mencoba akses URL owner → redirect ke dashboard sales. | M |
+| FR-RBAC-05 | Frontend route guard mengarahkan ke halaman yang sesuai izin. | Pengguna membuka URL yang izinnya tidak ia punya → `/403` (sesi sah, hanya kurang izin), bukan `/login`. Dikoreksi 11 Agu 2026: acceptance lama berbunyi "sales → redirect ke dashboard sales", padahal sales tidak punya layar web sama sekali (lihat FR-RBAC-06). | M |
+| FR-RBAC-06 | Login menegakkan pasangan role × platform: OWNER & WAREHOUSE_STAFF hanya WEB, SALES_STAFF hanya MOBILE. | Given kredensial benar, When login dari platform yang tidak sesuai role, Then **403 `AUTH_PLATFORM_NOT_ALLOWED`** dan tidak ada sesi/token yang terbit. Diperiksa SESUDAH verifikasi kredensial agar beda pesan error tidak membocorkan role sebuah email. | M |
 
 ### 10.3 FR-DASH — Dashboard
 | ID | Deskripsi | Acceptance Criteria | MoSCoW |
@@ -397,10 +402,20 @@ Cargo dan titip barang kini menjadi fitur wajib MVP karena penting untuk rute pa
 | ID | Deskripsi | Acceptance Criteria | MoSCoW |
 |---|---|---|---|
 | FR-ACT-01a | Sales start activity di outlet: catat outlet, trip, waktu check-in, sales user. | Status activity → `STARTED`. | M |
-| FR-ACT-01b | Capture GPS (lat/long) + foto outlet (≥1) saat check-in sebagai bukti kunjungan. | Toleransi: bila device gagal *lock* GPS dalam 10 detik, `check_in_lat`/`check_in_lng` tetap `NULL` (kolom bersifat *nullable*) dan foto tetap wajib (R-06). | M |
+| FR-ACT-01b | Capture GPS (lat/long) + foto bukti saat check-in. | Keduanya **opsional** (revisi 12 Agu 2026): bila device gagal *lock* GPS dalam 10 detik, `check_in_lat`/`check_in_lng` tetap `NULL`. **Foto juga tidak lagi wajib** — mewajibkannya menghalangi penjualan di tempat bersinyal buruk, persis tempat yang paling sering dikunjungi, dan `kind = WALK_IN` tak punya outlet untuk difoto. | M |
+| FR-ACT-01c | Activity punya `kind` ∈ (`OUTLET_VISIT`, `WALK_IN`); walk-in ber-`outlet_id` NULL dan dibuat implisit oleh `POST /walk-in-sales`. | Owner bisa melihat SATU lini masa per trip lewat `GET /activities?tripId=`, memuat kunjungan outlet dan walk-in berdampingan. | M |
+| FR-ACT-01d | Sales memilih `service_type` ∈ (`NORMAL`, `CLOSED`) **saat check-in**. | `CLOSED` → activity langsung `COMPLETED` dan **tidak boleh punya transaksi apa pun** (quotation/retur/FOC/receipt ditolak). Wajib `NORMAL` bila `kind = WALK_IN`. | M |
 | FR-ACT-02 | Sales complete activity setelah selesai semua transaksi di outlet. | Status → `COMPLETED`. | M |
-| FR-ACT-03 | Sales cancel activity (outlet tutup/rest): rollback total — stock return dibatalkan, anggap tidak terjadi. | Status → `CANCELED`. Stock movement & quotation yang sudah dibuat di-revert. | M |
-| FR-ACT-04 | Sales bisa start activity baru ke outlet yang sama setelah cancel (mis. balik nanti). | Activity baru independent. | M |
+| FR-ACT-03 | Sales cancel activity **karena catatannya keliru** (mis. salah pilih outlet, salah input): rollback total — anggap tidak terjadi. | Status → `CANCELED`. Quotation di-void, invoice direct → `VOID`, stock movement di-revert, FOC yang menempel ikut batal. Receipt ikut di-void **hanya bila** alokasinya tidak menyentuh invoice di luar activity ini; bila menyentuh → **422 `RECEIPT_SPANS_OTHER_INVOICES`**. | M |
+| FR-ACT-04 | Satu outlet boleh punya **beberapa** activity dalam satu trip. | Tutup saat jalan pergi lalu buka saat jalan pulang → dua baris (`CLOSED` lalu `NORMAL`); begitu pula setelah cancel. Tiap activity independen; `CANCELED` & `COMPLETED` adalah status akhir, jadi check-in diulang. **Metrik "outlet dikunjungi" = outlet BERBEDA yang punya ≥1 activity `NORMAL`+`COMPLETED`**, bukan jumlah baris activity. | M |
+
+> **Kenapa outlet tutup TIDAK memakai cancel** (revisi 12 Agu 2026). Alur lama adalah
+> check-in lalu cancel. Itu keliru: outlet tutup adalah **hasil kunjungan yang sah dan
+> benar-benar terjadi**, sedangkan `CANCELED` bermakna "catatan ini keliru, tiadakan".
+> Menyatukan keduanya membuat satu status memikul dua arti, dan owner tak bisa membedakan
+> sales yang mendatangi outlet tertutup dari sales yang salah input lalu membatalkan —
+> padahal yang pertama adalah kerja yang patut dihargai. Check-in tetap dilakukan meski
+> outletnya tutup: GPS & foto itulah bukti ia benar-benar mendatanginya.
 | FR-ACT-05 | Upload foto outlet ke server (queue offline → sync). | Foto disimpan di storage (file system / S3-compatible); dikompresi < 500 KB sebelum upload (§11, R-07). | M |
 
 ### 10.11 FR-SALES — Sales Transaction
@@ -437,6 +452,21 @@ Cargo dan titip barang kini menjadi fitur wajib MVP karena penting untuk rute pa
 | FR-PAY-06 | Update invoice.status berdasarkan total allocated: UNPAID / PARTIAL / PAID. | Trigger di-handle service layer. | M |
 | FR-PAY-07 | Receipt auto-generate `doc_no` prefix `OR`. | | M |
 | FR-PAY-08 | Cetak struk thermal setelah receipt dibuat. | Opsional di mobile UX. | M |
+| FR-PAY-09 | **Owner** bisa membatalkan receipt yang salah dicatat: `POST /receipts/{id}/void` (`receipt:void`), alasan **wajib**. | Given receipt `ACTIVE`, When owner void dengan alasan, Then `receipts.status = VOID` + `voided_at`/`voided_by_user_id`/`void_reason` terisi, **SELURUH** alokasinya dibalik (`invoices.paid_amount` dikurangi), dan status tiap invoice dihitung ulang: `0` → `UNPAID`, `0 < paid < total` → `PARTIAL`, `= total` → `PAID`. Void kedua → **422 `RECEIPT_ALREADY_VOID`**. | M |
+| FR-PAY-10 | Void bersifat **lunak**: baris receipt & alokasinya tidak dihapus, dan receipt `VOID` diabaikan seluruh perhitungan uang. | Ringkasan penjualan (§8.4b), piutang (§13), dan setoran trip (§6.1) tidak menghitung receipt `VOID`; daftar & audit tetap menampilkannya. | M |
+
+> **Kenapa FR-PAY-09 ada, dan kenapa Owner.** Sebelumnya `receipts` tak punya status sama
+> sekali — sekali tertulis ia permanen, sehingga receipt yang salah input tidak punya jalan
+> koreksi mana pun. Memakai refund sebagai gantinya keliru: ia mengarang kejadian "pelanggan
+> bayar lalu kami kembalikan" yang tak pernah terjadi, sekaligus mencemari laporan refund.
+>
+> Wewenangnya Owner mengikuti pemisahan FR-REFUND (sales mengajukan, owner memutuskan) —
+> membatalkan penerimaan uang sama sensitifnya dengan mengembalikannya. Yang menentukan:
+> void receipt **tidak menggerakkan stok**, jadi penyalahgunaannya tak tertangkap opname van,
+> dan rekonsiliasi setoran pun buta terhadapnya sebab setoran-seharusnya ikut turun sebesar
+> receipt yang di-void. Bandingkan dengan cancel activity `WALK_IN`, yang mengembalikan barang
+> ke van sehingga selisihnya **tertangkap** opname — itulah sebabnya yang satu boleh dilakukan
+> sales sendiri dan yang lain tidak.
 
 ### 10.13.A FR-CHK — Checkout (Mobile Transition Step)
 | ID | Deskripsi | Acceptance Criteria | MoSCoW |

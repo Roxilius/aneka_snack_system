@@ -68,6 +68,15 @@ public class Refund {
     @Column(name = "requested_by_user_id", nullable = false)
     private UUID requestedByUserId;
 
+    /**
+     * Zona (id IANA, mis. {@code Asia/Makassar}) tempat refund ini DIAJUKAN — dikirim
+     * klien. {@code createdAt} tetap UTC; ini semata cara menampilkan ulang momen yang
+     * sama dengan jam dinding PENGAJU di lapangan, bukan jam owner yang menyetujui
+     * belakangan dari kantor.
+     */
+    @Column(name = "created_tz", nullable = false, length = 64)
+    private String createdTz;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

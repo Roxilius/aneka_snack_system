@@ -4,6 +4,8 @@
  */
 import { z } from "zod";
 import {
+  ACTIVITY_KINDS,
+  ACTIVITY_SERVICE_TYPES,
   ACTIVITY_STATUSES,
   INVOICE_STATUSES,
   MOVEMENT_REF_TYPES,
@@ -22,6 +24,16 @@ const conditionSchema = z.enum(STOCK_CONDITIONS);
 const outletStatusSchema = z.enum(OUTLET_STATUSES);
 const invoiceStatusSchema = z.enum(INVOICE_STATUSES);
 const isoDate = z.string();
+
+/**
+ * Zona pembuatan dokumen (id IANA), mis. "Asia/Makassar".
+ *
+ * Sengaja hanya `min(1)` dan BUKAN daftar zona: otoritasnya backend, yang menerima
+ * persis isi `ZoneId.getAvailableZoneIds()`. Meniru daftar itu di sini melahirkan
+ * sumber kebenaran kedua yang pasti menyimpang saat tzdb diperbarui — dan layar
+ * akan menolak dokumen yang sebenarnya sah.
+ */
+const createdTzSchema = z.string().min(1);
 
 // ── Category (§4.3) ──────────────────────────────────────────────────────────
 export const categorySchema = z.object({
@@ -223,6 +235,7 @@ export const invoiceSchema = z.object({
   issuedAt: z.string().nullish(),
   dueDate: isoDate.nullish(),
   items: z.array(lineItemSchema).nullish(),
+  createdTz: createdTzSchema,
 });
 
 // ── Kunjungan sales (§7) ─────────────────────────────────────────────────────
@@ -243,7 +256,14 @@ export const activityPhotoSchema = z.object({
 export const activitySchema = z.object({
   id: uuidSchema,
   tripId: uuidSchema,
-  outletId: uuidSchema,
+  kind: z.enum(ACTIVITY_KINDS),
+  /**
+   * Hasil kunjungan. `CLOSED` = sales mendatangi outlet tapi tertutup — kunjungan yang
+   * SAH, karena itu ia berpasangan dengan status `COMPLETED`, bukan `CANCELED`.
+   */
+  serviceType: z.enum(ACTIVITY_SERVICE_TYPES),
+  /** Null bila `kind === "WALK_IN"` — pembeli perorangan tak punya outlet. */
+  outletId: uuidSchema.nullish(),
   outletName: z.string().nullish(),
   salesUserId: uuidSchema,
   salesUserName: z.string().nullish(),
@@ -256,6 +276,7 @@ export const activitySchema = z.object({
   cancelReason: z.string().nullish(),
   notes: z.string().nullish(),
   photos: z.array(activityPhotoSchema).nullish(),
+  createdTz: createdTzSchema,
 });
 
 // ── Rute (§4.7) ──────────────────────────────────────────────────────────────
@@ -333,6 +354,7 @@ export const recentOrderSchema = z.object({
   outletName: z.string(),
   totalAmount: rupiahSchema,
   issuedAt: z.string(),
+  createdTz: createdTzSchema,
 });
 
 /**
@@ -389,6 +411,7 @@ export const stockMovementSchema = z.object({
   refId: uuidSchema.nullish(),
   notes: z.string().nullish(),
   createdAt: z.string(),
+  createdTz: createdTzSchema,
 });
 
 export const productionBatchSchema = z.object({
@@ -400,6 +423,7 @@ export const productionBatchSchema = z.object({
   productionDate: isoDate.optional(),
   expiryDate: isoDate.nullish(),
   createdAt: z.string().optional(),
+  createdTz: createdTzSchema,
 });
 
 // ── Forecast produk (§14.4) ──────────────────────────────────────────────────

@@ -4,6 +4,7 @@ import com.anekasnack.auth.config.JwtProperties;
 import com.anekasnack.auth.entity.Role;
 import com.anekasnack.auth.entity.User;
 import com.anekasnack.auth.model.LoginRequest;
+import com.anekasnack.auth.model.LoginRequest.Platform;
 import com.anekasnack.auth.model.LoginResponse;
 import com.anekasnack.auth.repository.UserRepository;
 import com.anekasnack.auth.service.JwtService;
@@ -78,7 +79,7 @@ class LoginServiceTest {
         when(jwtService.sha256Hex("raw-refresh")).thenReturn("hash-of-raw-refresh");
 
         LoginResponse response = loginService.execute(
-                new LoginRequest("owner@anekasnack.com", "password123", null, null),
+                new LoginRequest("owner@anekasnack.com", "password123", Platform.WEB, null),
                 "127.0.0.1", "JUnit");
 
         assertThat(response.accessToken()).isEqualTo("access-jwt");
@@ -100,7 +101,7 @@ class LoginServiceTest {
         when(userRepository.findByEmailWithRole("nobody@anekasnack.com")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> loginService.execute(
-                new LoginRequest("nobody@anekasnack.com", "password123", null, null), null, null))
+                new LoginRequest("nobody@anekasnack.com", "password123", Platform.WEB, null), null, null))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getCode()).isEqualTo(ErrorCode.AUTH_INVALID_CREDENTIALS));
     }
@@ -110,7 +111,7 @@ class LoginServiceTest {
         when(userRepository.findByEmailWithRole("owner@anekasnack.com")).thenReturn(Optional.of(user));
 
         assertThatThrownBy(() -> loginService.execute(
-                new LoginRequest("owner@anekasnack.com", "salah123", null, null), null, null))
+                new LoginRequest("owner@anekasnack.com", "salah123", Platform.WEB, null), null, null))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getCode()).isEqualTo(ErrorCode.AUTH_INVALID_CREDENTIALS));
         verify(refreshTokenStore, never()).save(anyString(), any(), any());
@@ -122,7 +123,50 @@ class LoginServiceTest {
         when(userRepository.findByEmailWithRole("owner@anekasnack.com")).thenReturn(Optional.of(user));
 
         assertThatThrownBy(() -> loginService.execute(
-                new LoginRequest("owner@anekasnack.com", "password123", null, null), null, null))
+                new LoginRequest("owner@anekasnack.com", "password123", Platform.WEB, null), null, null))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(ErrorCode.AUTH_INVALID_CREDENTIALS));
+    }
+
+    @Test
+    void ownerLoginDariMobileDitolakPlatformNotAllowed() {
+        when(userRepository.findByEmailWithRole("owner@anekasnack.com")).thenReturn(Optional.of(user));
+
+        assertThatThrownBy(() -> loginService.execute(
+                new LoginRequest("owner@anekasnack.com", "password123", Platform.MOBILE, null), null, null))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(ErrorCode.AUTH_PLATFORM_NOT_ALLOWED));
+
+        // Ditolak SEBELUM token terbit — sesi tidak boleh setengah jadi.
+        verify(refreshTokenStore, never()).save(anyString(), any(), any());
+        assertThat(user.getLastLoginAt()).isNull();
+    }
+
+    @Test
+    void salesLoginDariWebDitolakPlatformNotAllowed() {
+        user.getRole().setName("SALES_STAFF");
+        user.setEmail("sales@anekasnack.com");
+        when(userRepository.findByEmailWithRole("sales@anekasnack.com")).thenReturn(Optional.of(user));
+
+        assertThatThrownBy(() -> loginService.execute(
+                new LoginRequest("sales@anekasnack.com", "password123", Platform.WEB, null), null, null))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(ErrorCode.AUTH_PLATFORM_NOT_ALLOWED));
+    }
+
+    /**
+     * Yang dijaga di sini BUKAN sekadar "kode errornya benar", melainkan URUTAN
+     * pemeriksaannya. Kalau platform diperiksa lebih dulu, beda pesan antara
+     * "password salah" dan "platform salah" berubah jadi orakel: penyerang bisa
+     * memetakan email mana yang milik owner cukup dengan mencoba login dari
+     * mobile memakai password asal.
+     */
+    @Test
+    void passwordSalahDariPlatformSalahTetapMenyebutInvalidCredentials() {
+        when(userRepository.findByEmailWithRole("owner@anekasnack.com")).thenReturn(Optional.of(user));
+
+        assertThatThrownBy(() -> loginService.execute(
+                new LoginRequest("owner@anekasnack.com", "salah123", Platform.MOBILE, null), null, null))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getCode()).isEqualTo(ErrorCode.AUTH_INVALID_CREDENTIALS));
     }

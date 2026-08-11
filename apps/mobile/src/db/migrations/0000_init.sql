@@ -64,6 +64,7 @@ CREATE TABLE `invoices` (
 	`outstanding_amount` integer DEFAULT 0 NOT NULL,
 	`status` text NOT NULL,
 	`issued_at` text,
+	`created_tz` text,
 	`due_date` text,
 	`items` text,
 	`synced` integer DEFAULT true NOT NULL

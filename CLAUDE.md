@@ -74,7 +74,12 @@ packages/*      pure TS: types constants contracts format calc mock theme (+ tsc
 5. Auth: field `platform` di **body** login (`WEB`/`MOBILE`), bukan header.
 6. Idempotency: header **`X-Idempotency-Key`** (UUID v4) untuk mutasi create/payment mobile.
 7. Sync pull mobile = **agregat `GET /api/sync/pull`** (bukan per-resource). Push = per-endpoint (§15.3).
-8. Uang = **integer Rupiah**; waktu UTC disimpan, **WIB** hanya di `@anekasnack/format`.
+8. Uang = **integer Rupiah**; waktu UTC disimpan, konversi tampilan **hanya** di
+   `@anekasnack/format`. Dokumen membawa `createdTz` (id IANA) dan ditampilkan memakai
+   zona itu — `formatDateTime(iso, doc.createdTz)`, berlabel WIB/WITA/WIT. Tanpa argumen
+   kedua perilakunya WIB tanpa label, dan itulah yang dipakai waktu NON-dokumen
+   (master data, notifikasi). Klien mengirim `createdTz` di **body** (bukan header:
+   outbox mobile di-push belakangan, jadi header akan merekam zona waktu sinkron).
 9. Wire JSON **camelCase** — TANPA konversi snake↔camel.
 
 ## Arah dependensi (ditegakkan kedua app)

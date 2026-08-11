@@ -7,7 +7,13 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
-/** Response invoice + items dengan productName hasil join (API_CONTRACT §8.4). */
+/**
+ * Response invoice + items dengan productName hasil join (API_CONTRACT §8.4).
+ *
+ * @param createdTz zona (id IANA) tempat invoice dibuat; {@code issuedAt} di atasnya
+ *                  UTC. Klien menampilkan {@code issuedAt} MEMAKAI zona ini, sehingga
+ *                  jam di layar owner sama dengan jam pada struk pelanggan.
+ */
 public record InvoiceResponse(
         UUID id,
         String docNo,
@@ -19,7 +25,8 @@ public record InvoiceResponse(
         InvoiceStatus status,
         LocalDateTime issuedAt,
         LocalDate dueDate,
-        List<Item> items
+        List<Item> items,
+        String createdTz
 ) {
 
     public record Item(
