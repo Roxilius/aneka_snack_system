@@ -93,14 +93,15 @@ public class OutletSalesController {
     }
 
     /**
-     * Riwayat kunjungan. Ketiga filter OPSIONAL dan boleh digabung.
+     * Riwayat kunjungan. {@code outletId} ATAU {@code tripId} wajib — salah satu, tidak
+     * harus keduanya; {@code kind} & {@code status} opsional dan boleh digabung.
      *
-     * <p><b>{@code outletId} tidak lagi wajib</b> (12 Agu 2026). Sejak walk-in dilipat
+     * <p><b>{@code outletId} tidak lagi berdiri sendiri</b> (12 Agu 2026). Sejak walk-in dilipat
      * menjadi activity, DDL memaksa {@code kind = 'WALK_IN'} punya {@code outlet_id
      * IS NULL}; mewajibkan {@code outletId} membuat SELURUH penjualan walk-in mustahil
      * terbaca lewat endpoint mana pun, karena {@code NULL = ?} tidak pernah benar di
-     * SQL. {@code tripId} melengkapinya menjadi "satu lini masa per trip"
-     * (USE_CASES §10.0 temuan 8).</p>
+     * SQL. {@code tripId} melengkapinya menjadi "satu lini masa per trip", memuat
+     * kunjungan outlet dan walk-in berdampingan.</p>
      */
     @GetMapping("/activities")
     @PreAuthorize("hasAuthority('activity:read')")

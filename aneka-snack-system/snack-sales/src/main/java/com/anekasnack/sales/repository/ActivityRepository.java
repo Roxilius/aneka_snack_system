@@ -31,7 +31,8 @@ public interface ActivityRepository extends JpaRepository<Activity, UUID> {
      * pernah benar untuk baris itu — {@code NULL = ?} selalu unknown di SQL — sehingga
      * seluruh penjualan walk-in mustahil terbaca lewat endpoint mana pun, berapa pun
      * nilai yang dikirim. Menyaringnya lewat {@code :outletId is null or …} membuat
-     * "satu lini masa per trip" (USE_CASES §10.0 temuan 8) benar-benar bisa dirakit.</p>
+     * "satu lini masa per trip" — kunjungan outlet dan walk-in berdampingan — benar-benar
+     * bisa dirakit.</p>
      */
     @Query("""
             select a from Activity a

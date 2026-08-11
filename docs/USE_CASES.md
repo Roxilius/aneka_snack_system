@@ -27,8 +27,7 @@
 7. [UC-W — Use Case Warehouse Staff](#7-uc-w--use-case-warehouse-staff)
 8. [UC-S — Use Case Sales Staff](#8-uc-s--use-case-sales-staff)
 9. [Matriks Keterlacakan](#9-matriks-keterlacakan)
-10. [Koreksi terhadap Dokumen Lain](#10-koreksi-terhadap-dokumen-lain)
-11. [Lampiran](#11-lampiran)
+10. [Lampiran](#10-lampiran)
 
 ---
 
@@ -230,7 +229,8 @@ graph LR
 ```
 
 > **Trip tidak muncul di Gambar 3.3.** Sales *menjalankan* trip, tapi yang membuat dan
-> menutupnya adalah Owner (`trip:create` & `trip:close` milik OWNER — lihat §10 temuan 1).
+> menutupnya adalah Owner (`trip:create` & `trip:close` milik OWNER di seed V003; PDD §3.1 yang menggambar
+> Sales sudah dikoreksi).
 
 ---
 
@@ -749,7 +749,7 @@ lalu bacaan analitik.
 | **Alternative Flow A — Trip berjalan** | Status menjadi `IN_PROGRESS` **bukan** oleh owner, melainkan sebagai akibat van loading gudang. Trip yang "berjalan" tanpa muatan tidak berarti apa-apa. |
 | **Exception E1 — Sales sudah punya trip `IN_PROGRESS`** | Ditolak: satu sales satu trip aktif. Van dimuat dari nol tiap trip, jadi dua trip aktif membuat isi van tak bisa ditelusuri ke salah satunya. |
 | **Exception E2 — Rute tanpa outlet** | **400 `VALIDATION_FAILED`**. |
-| **Permission** | `trip:create` — **OWNER saja** (lihat §10 temuan 1) |
+| **Permission** | `trip:create` — **OWNER saja** (seed V003; PDD lama menulis "Owner/Warehouse") |
 | **Endpoint** | `POST /trips`, `GET /trips`, `GET /trips/{id}` (§6.1) |
 | **Status** | ⏳ BELUM ADA — `snack-trip` baru punya entity + `TripQueryServiceImpl` |
 
@@ -1586,7 +1586,7 @@ cetak dokumen → checkout**. Pembayaran (UC-S-11) sengaja berdiri di luar uruta
 | **Alternative Flow A — Gudang menetapkan tujuan sebenarnya** | Usulan sales hanya masukan; gudang yang tahu loket mana yang dilayani ekspedisinya. |
 | **Exception E1 — Ditolak gudang** | Status `REJECTED` beserta alasannya; sales bisa mengajukan ulang atau mengatur ulang rutenya. |
 | **Exception E2 — Dipenuhi sebagian** | Status `PARTIALLY_FULFILLED`; sales tahu tidak semua yang diminta akan datang. |
-| **Permission** | `topup:create` — izin **baru** (11 Agu 2026). Kontrak lama menuntut `trip:create` yang tidak pernah dimiliki sales; lihat §10 temuan 2 |
+| **Permission** | `topup:create` — izin **baru** (11 Agu 2026). Kontrak lama menuntut `trip:create` yang tidak pernah dimiliki sales |
 | **Endpoint** | `POST /topup-requests`, `GET /topup-requests` (§6.3) |
 | **Status** | ⏳ BELUM ADA |
 
@@ -1624,7 +1624,7 @@ cetak dokumen → checkout**. Pembayaran (UC-S-11) sengaja berdiri di luar uruta
 | **Alternative Flow A — Tempatnya bebas** | Loket, outlet, bahkan rumah kenalan. Realitas lapangan tidak mengenal daftar tempat resmi, dan memaksakannya akan membuat sales mencatat tempat yang salah. |
 | **Alternative Flow B — Bukan konsinyasi** | Titip adalah **parkir**, bukan penitipan untuk dijual. Tidak ada quotation, tidak ada uang, dan tidak ada invoice yang menyusul. |
 | **Exception E1 — Stok asal tidak cukup** | **422 `STOCK_INSUFFICIENT`**. |
-| **Permission** | `titip:create` — izin **baru**; kontrak lama menuntut `stock:movement` yang tidak dimiliki sales (§10 temuan 3) |
+| **Permission** | `titip:create` — izin **baru**; kontrak lama menuntut `stock:movement` yang tidak dimiliki sales — dan izin itu juga membuka `POST /stock/movements` manual |
 | **Endpoint** | `POST /stock/titips` (§6.4) |
 | **Status** | ⏳ BELUM ADA |
 
@@ -1693,7 +1693,7 @@ cetak dokumen → checkout**. Pembayaran (UC-S-11) sengaja berdiri di luar uruta
 | **Post-condition** | Murni baca. |
 | **Main Flow** | 1. Sales membuka Muatan Van.<br/>2. Ditampilkan saldo per produk & kondisi pada lokasi van tripnya.<br/>3. Angka berkurang seiring penjualan dan bertambah seiring retur/top-up. |
 | **Alternative Flow A — Saat offline** | Dihitung dari cache lokal ditambah antrean yang belum terkirim, sehingga angkanya mencerminkan yang benar-benar ada di van — bukan yang terakhir diketahui server. |
-| **Exception E1 — Tanpa `stock:view`** | **403 `PERMISSION_DENIED`**. Izin ini **baru diberikan** ke sales pada 11 Agu 2026; sebelumnya pembacaan stok van pasti gagal (§10 temuan 4). |
+| **Exception E1 — Tanpa `stock:view`** | **403 `PERMISSION_DENIED`**. Izin ini **baru diberikan** ke sales pada 11 Agu 2026; sebelumnya pembacaan stok van pasti gagal. |
 | **Permission** | `stock:view` |
 | **Endpoint** | `GET /stock/balances` (§5.3) |
 | **Status** | ⏳ BELUM ADA |
@@ -1779,90 +1779,7 @@ Belum ada layar untuk UC-O-14 (Atur Izin Role), UC-O-22 (Laporan FOC), UC-O-23
 
 ---
 
-## 10. Koreksi terhadap Dokumen Lain
-
-Enam pertentangan ditemukan saat menyusun berkas ini. Empat di antaranya membuat alur
-yang sudah dirancang **mustahil dijalankan**, satu membuat mode mock berperilaku berbeda
-dari mode nyata, dan satu membiarkan sales masuk ke aplikasi yang bukan miliknya.
-**Semuanya sudah diperbaiki** pada 11 Agu 2026 — daftar ini menjelaskan apa yang berubah
-dan kenapa, bukan mencatat pekerjaan yang menunggu.
-
-| # | Temuan | Sumber yang bertentangan | Yang berlaku sekarang |
-|---|---|---|---|
-| 1 | **Siapa membuat & menutup trip** | PDD §3.1 menggambar Sales; PDD §3.2 UC-12 menulis "Owner/Warehouse"; seed V003 memberi `trip:create`/`trip:close` **hanya OWNER**; API_CONTRACT §6.1 menandai `close` sebagai Owner | **Owner.** Seed & API_CONTRACT sepakat; diagram dan katalog PDD dikoreksi. Sales menjalankan trip dan menyetorkan uang, owner menjadwalkan & merekonsiliasi |
-| 2 | **Top-up menuntut izin yang tak dimiliki sales** | API_CONTRACT §6.3 menulis `POST /topup-requests (Sales, trip:create)`, padahal SALES_STAFF tidak punya `trip:create` | Keluarga izin baru **`topup:create`** (sales) / **`topup:fulfill`** (gudang) / **`topup:read`**. Meniru pemisahan `refund:create` vs `refund:approve` |
-| 3 | **Titip barang menuntut `stock:movement`** | API_CONTRACT §6.4, izin yang juga tidak dimiliki sales | Keluarga baru **`titip:create`** / **`titip:pickup`** / **`titip:read`**. **Bukan** dengan memberi sales `stock:movement` — izin itu juga membuka `POST /stock/movements` manual, yaitu kemampuan mengarang mutasi stok sesukanya |
-| 4 | **Sales tidak punya `stock:view`** | Pembacaan sisa muatan van (UC-S-23) pasti 403 | **`stock:view` diberikan** ke SALES_STAFF, terpisah dari sapuan milik gudang: sales boleh **membaca** stok, bukan mencatat movement atau opname |
-| 5 | **Izin mock ≠ seed SQL** | `packages/mock/src/master.ts` memberi gudang 6 izin (seed: 12) dan sales 6 (seed: 16), sehingga menu di mode mock berbeda dari mode nyata (gudang tak pernah melihat Opname) | Kedua daftar **disalin lengkap** dari seed (16 & 24). Ditambah uji penjaga `roles.test.ts` yang menjadi merah bila keduanya menyimpang lagi |
-| 6 | **Sales bisa login di web** | `apps/web/src/app/page.tsx` melempar setiap pengguna non-gudang ke `/owner/dashboard`, sehingga sales berakhir di `/403` dengan sesi yang sah | Login **menegakkan** pasangan role × platform (§2.2): **403 `AUTH_PLATFORM_NOT_ALLOWED`**. `platform` menjadi field wajib. Pengarahan root juga dibuat eksplisit dua arah |
-
-### 10.0 Tiga perbaikan menyusul (12 Agu 2026)
-
-Ketiganya lahir dari satu pertanyaan: *"cancel activity itu reset ke keadaan sebelum
-check-in, kan? misalnya ada data yang salah input."* Menelusurinya membuka tiga lubang
-yang saling bertaut.
-
-| # | Lubang | Yang berlaku sekarang |
-|---|---|---|
-| 7 | **Receipt salah input tak punya jalan koreksi.** Tabel `receipts` tidak punya kolom status sama sekali; endpointnya hanya `POST` dan dua `GET`. Sekali tertulis ia permanen, dan aturan lama ("kalau sudah ada receipt, activity tak bisa di-cancel — selesaikan lewat swap/refund") buntu: swap mengurus barang, refund mengurus pengembalian uang. Memakai refund sebagai koreksi mengarang kejadian *"pelanggan bayar lalu kami kembalikan"* yang tak pernah terjadi | **UC-O-28** `POST /receipts/{id}/void` (`receipt:void`, **Owner**), alasan wajib, membalik **seluruh** alokasinya. Cancel activity kini hanya memasang pagar `RECEIPT_SPANS_OTHER_INVOICES`, bukan menduplikasi logikanya |
-| 8 | **Walk-in tidak punya activity** (`activity_id` NULL, tak ada tabel `walk_in_sales`). Akibatnya owner tak punya satu lini masa per trip — `GET /activities` bahkan mewajibkan `outletId` — dan walk-in yang salah input tak punya jalan mundur: mem-void receipt-nya saja menyisakan invoice walk-in ber-status `UNPAID`, padahal walk-in wajib lunas dan tak ada outlet yang bisa ditagih. Penghambatnya cuma satu kolom: `activities.outlet_id NOT NULL` | `activities.kind ∈ (OUTLET_VISIT, WALK_IN)`, `outlet_id` nullable & dipasangkan lewat CHECK. Activity walk-in dibuat implisit oleh `POST /walk-in-sales`. `GET /activities` menerima `tripId`. Endpoint void walk-in tersendiri jadi **tidak perlu** |
-| 9 | **"Outlet tutup" direkam sebagai `CANCELED`.** Padahal itu hasil kunjungan yang **sah dan benar-benar terjadi**, sedangkan `CANCELED` bermakna "catatan ini keliru, tiadakan". Satu status memikul dua arti, dan owner tak bisa membedakan sales yang mendatangi outlet tertutup dari sales yang salah input lalu membatalkan | `activities.service_type ∈ (NORMAL, CLOSED)`, dipilih saat check-in. `CLOSED` → langsung `COMPLETED`, tanpa transaksi. **Cancel jadi murni** untuk catatan yang keliru |
-
-> **Status jujur temuan 7–9 (per 12 Agu 2026).** Kolom "Yang berlaku sekarang" di atas
-> menyebut KEPUTUSAN rancangannya, dan itu memang sudah terpasang di **skema DB, katalog
-> izin, dan enum/tipe**: `receipts.status/voided_at/void_reason`, `activities.kind`,
-> `activities.service_type`, `PERMISSIONS.RECEIPT_VOID`, `ErrorCode.RECEIPT_ALREADY_VOID`
-> & `RECEIPT_SPANS_OTHER_INVOICES`. **Endpoint-nya belum ada satu pun** — tidak ada
-> `ReceiptController`, `ActivityController`, maupun `WalkInSaleController`, sebab semuanya
-> sisi TULIS penjualan (TECH_DEBT T-2). Jangan membaca tabel ini sebagai daftar API yang
-> sudah bisa dipanggil.
->
-> Satu bagian temuan 8 yang **sudah** dikerjakan karena ia sisi BACA: `GET /activities`
-> kini menerima `?tripId=` dan `?status=`, dan `outletId` menjadi **opsional**. Ini bukan
-> kemewahan — DDL memaksa `kind = 'WALK_IN'` punya `outlet_id IS NULL`, sedangkan query
-> lamanya `where a.outletId = :outletId`. Karena `NULL = ?` tidak pernah benar di SQL,
-> seluruh penjualan walk-in **mustahil terbaca lewat endpoint mana pun**, berapa pun
-> nilai yang dikirim. Dijaga `SalesRepositoryIT` ke Postgres asli, sebab itu perilaku SQL
-> yang tak bisa dibuktikan dengan mock.
-
-Efek sampingnya: temuan 8 dan 9 membuat pembatalan walk-in dan pencatatan outlet tutup
-tidak lagi butuh mekanisme sendiri-sendiri — keduanya jatuh ke aturan yang sudah ada.
-Satu outlet kini boleh punya beberapa activity per trip (tutup saat pergi, buka saat
-pulang), jadi **metrik "outlet dikunjungi" wajib `COUNT(DISTINCT outlet_id)`** yang punya
-≥1 activity `NORMAL` + `COMPLETED`.
-
-Katalog izin bertambah satu lagi menjadi **56** (`receipt:void`, OWNER saja — dikecualikan
-eksplisit dari sapuan SALES_STAFF di seed, sebab klausanya menyaring `action`, bukan
-`resource`).
-
-### 10.1 Akibat pada jumlah izin
-
-| Role | Sebelum | Sesudah |
-|---|---|---|
-| Katalog izin | 46 | **56** |
-| OWNER | 46 | **56** |
-| WAREHOUSE_STAFF | 12 | **16** |
-| SALES_STAFF | 16 | **24** |
-
-`receipt:void` menjadi satu-satunya izin baru yang **tidak** diberikan ke siapa pun selain
-owner — sales memegang `receipt:create`, dan yang mencatat bukan yang membatalkan.
-
-Diverifikasi dengan menjalankan V001–V003 pada database bersih:
-
-```sql
-SELECT r.name, count(*) FROM auth.roles r
-  JOIN auth.role_permissions rp ON rp.role_id = r.id
-GROUP BY r.name;
-```
-
-> **Seed V003 disunting langsung**, bukan ditambah lewat migrasi baru — sesuai
-> `db-migration/README.md`: selama belum ada rilis produksi, berkas boleh disunting dan
-> database dibuat ulang dari nol. **Database yang sudah jalan tidak ikut berubah**; ia
-> harus di-drop dan seluruh V001–V016 dijalankan ulang.
-
----
-
-## 11. Lampiran
+## 10. Lampiran
 
 ### A. Legenda status
 
