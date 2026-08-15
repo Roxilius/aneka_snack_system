@@ -30,14 +30,6 @@ export const mockNotificationFeed: NotificationFeed = {
       createdAt: "2026-07-25T04:15:00",
     },
     {
-      id: IDS.notifRefund,
-      type: "REFUND_PENDING",
-      title: "Refund menunggu persetujuan",
-      body: "RF-0726-000012 — Rp 180.000 dari Toko Maju Jaya.",
-      isRead: false,
-      createdAt: "2026-07-24T09:02:00",
-    },
-    {
       id: IDS.notifReceivable,
       type: "OVERDUE_RECEIVABLE",
       title: "Piutang jatuh tempo",

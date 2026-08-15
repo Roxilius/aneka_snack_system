@@ -1,6 +1,8 @@
 package com.anekasnack.stock.entity;
 
 import com.anekasnack.stock.client.StockCondition;
+import com.anekasnack.stock.client.StockMovementRef;
+import com.anekasnack.stock.client.StockMovementType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;

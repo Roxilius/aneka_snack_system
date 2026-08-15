@@ -398,9 +398,33 @@ export const mockRoutes: RouteSeed[] = [
   },
 ];
 
+/**
+ * Lokasi stok — sumber `GET /stock/locations` (§5.5), dan tanpanya form "Buat trip"
+ * tidak bisa mengisi dropdown van sama sekali.
+ *
+ * `CARGO_IN_TRANSIT` ikut di-seed meski tak pernah dipilih pengguna: `POST /cargo/shipments`
+ * memindahkan stok gudang KE lokasi itu, jadi tanpa barisnya kiriman cargo tidak punya
+ * tujuan. `CARGO_TITIP` sebaliknya normalnya LAHIR bersama dokumennya (server
+ * membuat-atau-menemukannya dari `titipPlace`); yang ada di sini hanya satu yang sudah
+ * terlanjur dipakai fixture titip.
+ */
 export const mockLocations: StockLocation[] = [
-  { id: IDS.locWarehouse, name: "Gudang Utama", type: "WAREHOUSE" },
-  { id: IDS.locVan, name: "Van Aceh", type: "VAN" },
+  { id: IDS.locWarehouse, name: "Gudang Utama", type: "WAREHOUSE", ownerUserId: null, isActive: true },
+  { id: IDS.locVan, name: "Van Aceh", type: "VAN", ownerUserId: IDS.userSales, isActive: true },
+  {
+    id: IDS.locCargoTransit,
+    name: "Cargo Dalam Perjalanan",
+    type: "CARGO_IN_TRANSIT",
+    ownerUserId: null,
+    isActive: true,
+  },
+  {
+    id: IDS.locTitipLoket,
+    name: "Loket Sentral Bireuen",
+    type: "CARGO_TITIP",
+    ownerUserId: null,
+    isActive: true,
+  },
 ];
 
 /**
@@ -449,15 +473,19 @@ const permissionsOf = (values: readonly string[]): Permission[] =>
  * V003:70-78 + :136-139 — resource `stock`, `product`, `outlet` KECUALI approve & delete,
  * plus `route:read`, dashboard gudang, dan notifikasi low-stock.
  * V003:187-193 menambah sisi PEMENUHAN logistik: menanggapi top-up & mengirim cargo.
+ * V003 §9.11 menambah enam izin hasil pemisahan per domain — lihat blok grant di sana.
  */
 const WAREHOUSE_PERMISSIONS = [
-  "outlet:create",
+  // BACA-SAJA atas master data sejak 13 Agu 2026 (V003, amandemen PRD FR-MD-02).
+  // `outlet:create/update`, `product:create/update`, dan `category:create/update`
+  // DICABUT — fixture ini sempat tertinggal memegang keenamnya, sehingga mode mock
+  // memajang tombol Tambah/Ubah yang mode nyata balas 403. Fixture izin yang lebih
+  // longgar daripada seed bukan sekadar tak akurat: ia menyembunyikan justru gating
+  // yang sedang diuji.
   "outlet:read",
-  "outlet:update",
   "route:read",
-  "product:create",
   "product:read",
-  "product:update",
+  "category:read",
   "stock:movement",
   "stock:opname",
   "stock:view",
@@ -467,14 +495,20 @@ const WAREHOUSE_PERMISSIONS = [
   "topup:read",
   "cargo:create",
   "cargo:read",
+  // §9.11 — memilih trip yang dimuat, memuat vannya, mencatat batch produksi.
+  "trip:read",
+  "van_loading:create",
+  // Gudang harus tahu van sudah berisi apa sebelum memuat susulan; tanpa ini layar
+  // muat van hanya bisa menampilkan kotak kosong.
+  "van_loading:read",
+  "production_batch:create",
 ] as const satisfies readonly PermissionString[];
 
 /**
  * V003:85-97 + :142-145 — alur penjualan lapangan. Yang khas dan sengaja:
  * `outlet:create` ADA (outlet buatan sales lahir `PENDING_APPROVAL` menunggu owner —
  * tanpa ini aturan status-menurut-role mustahil diuji di mode mock, sebab tak ada peran
- * non-owner yang bisa membuat outlet); `refund:approve` TIDAK ADA (wewenang owner);
- * `price_code:*` TIDAK ADA (sync/pull mengirim harga yang sudah diratakan server).
+ * non-owner yang bisa membuat outlet); `price_code:*` TIDAK ADA (sync/pull mengirim harga yang sudah diratakan server).
  * V003:196-203 + :210-213 menambah sisi LAPANGAN logistik dan `stock:view` untuk
  * membaca sisa muatan van.
  */
@@ -490,7 +524,6 @@ const SALES_PERMISSIONS = [
   "quotation:create",
   "balance_stock:create",
   "receipt:create",
-  "refund:create",
   "walk_in_sale:create",
   "expense:create",
   "dashboard:view_sales",
@@ -503,6 +536,14 @@ const SALES_PERMISSIONS = [
   "titip:create",
   "titip:pickup",
   "titip:read",
+  // §9.11 — membaca kategori (katalog produk di mobile) dan membaca biaya yang
+  // dicatatnya sendiri. Keduanya dulu ikut lewat `product:read` / `expense:create`.
+  "category:read",
+  "expense:read",
+  // §9.11 (13 Agu 2026) — `GET /trips/current`, pintu masuk aplikasi sales.
+  // Sengaja BUKAN `trip:read`: yang itu tak menyaring per-pemilik dan detailnya
+  // membawa kas & piutang seluruh trip.
+  "trip:read_own",
 ] as const satisfies readonly PermissionString[];
 
 /**

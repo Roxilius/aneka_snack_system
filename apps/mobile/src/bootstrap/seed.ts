@@ -1,6 +1,24 @@
 import { env } from "@/src/config/env";
-import { mockSyncPull } from "@anekasnack/mock";
-import { catalogDao, invoicesDao, outletsDao, receivablesDao, syncMetaDao, tripsDao } from "@/src/db/dao";
+import {
+  mockActiveTrip,
+  mockCargoShipments,
+  mockExpenses,
+  mockStockTitips,
+  mockSyncPull,
+  mockTopupRequests,
+} from "@anekasnack/mock";
+import {
+  cargoShipmentsDao,
+  catalogDao,
+  invoicesDao,
+  outletsDao,
+  receivablesDao,
+  stockTitipsDao,
+  syncMetaDao,
+  topupRequestsDao,
+  tripExpensesDao,
+  tripsDao,
+} from "@/src/db/dao";
 
 /**
  * Seed cache SQLite dari @anekasnack/mock — HANYA saat mode mock (env.useMock). Sengaja
@@ -18,6 +36,26 @@ export function seedMockData(): void {
   tripsDao.setActive(mockSyncPull.activeTrip);
   invoicesDao.upsertMany(mockSyncPull.outstandingInvoices);
   receivablesDao.upsertMany(mockSyncPull.receivables);
-  receivablesDao.upsertCreditBalances(mockSyncPull.customerCreditBalances);
   syncMetaDao.setSyncedAt(mockSyncPull.syncedAt);
+
+  /**
+   * Modul Trip (§6, §12) — dua langkah, dan urutannya WAJIB begini.
+   *
+   * `setActive` di atas hanya menulis working-set §15.1 (id, routeId, outletsInRoute), yang
+   * memang seluruh isi `mockSyncPull.activeTrip`. Baris hasilnya TIDAK punya `status`, dan
+   * `tripToDomain` menerjemahkan status kosong menjadi `PLANNED` — sehingga layar Trip akan
+   * menutup keempat pintu aksinya dan mode mock jadi tak bisa dipakai membuktikan apa pun.
+   *
+   * `saveCurrent` melengkapinya ke bentuk §6.1 (persis yang dibalas `GET /trips/current` di
+   * mode nyata) sambil MEMPERTAHANKAN `outletsInRoute` yang baru ditulis — itu perilaku
+   * bawaannya, dan justru alasan ia tak boleh dipanggil lebih dulu.
+   *
+   * KLASTER MOCK: seluruh blok di bawah dihapus saat BE rilis (docs/FE-MOCK-CHECKLIST.md);
+   * penggantinya `features/trip/api` yang membaca per-endpoint.
+   */
+  tripsDao.saveCurrent(mockActiveTrip);
+  tripExpensesDao.upsertMany(mockExpenses);
+  topupRequestsDao.upsertMany(mockTopupRequests);
+  cargoShipmentsDao.upsertMany(mockCargoShipments);
+  stockTitipsDao.upsertMany(mockStockTitips);
 }

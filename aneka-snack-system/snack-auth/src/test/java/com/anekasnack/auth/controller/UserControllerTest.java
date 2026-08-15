@@ -47,7 +47,7 @@ class UserControllerTest extends ControllerTestSupport {
 
     private UserResponse sample() {
         return new UserResponse(UUID.randomUUID(), "uda@anekasnack.com", "Uda Joni",
-                "+628111222333", new UserResponse.RoleSummary("SALES_STAFF", List.of("outlet:create")),
+                "+628111222333", new UserResponse.RoleSummary(UUID.randomUUID(), "SALES_STAFF", List.of("outlet:create")),
                 true, null, LocalDateTime.now());
     }
 

@@ -61,6 +61,15 @@ public class TopupRequest {
     @JoinColumn(name = "cargo_shipment_id")
     private CargoShipment cargoShipment;
 
+    /**
+     * Zona (id IANA) tempat permintaan ini DIAJUKAN — dikirim klien sales.
+     * {@code createdAt} tetap UTC. Permintaan top-up tidak menggerakkan stok, jadi tidak
+     * ada dokumen turunan yang mewarisinya; zonanya tetap dicatat supaya gudang membaca
+     * "diminta pukul berapa DI SANA", bukan pukul berapa di kantor.
+     */
+    @Column(name = "created_tz", nullable = false, length = 64)
+    private String createdTz;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

@@ -53,11 +53,21 @@ INSERT INTO auth.permissions (resource, action, description) VALUES
   -- Membatalkan penerimaan uang yang salah dicatat (12 Agu 2026). Keluarga yang sama
   -- dengan receipt:create tapi TIDAK ikut tersapu ke SALES_STAFF di aturan bawah:
   -- klausanya menyaring `p.action <> 'approve'`, bukan resource, jadi izin ini
-  -- dikecualikan eksplisit di sana. Pemisahannya meniru refund:create vs refund:approve —
-  -- yang mencatat dan yang membatalkan bukan orang yang sama.
+  -- dikecualikan eksplisit di sana. Yang mencatat dan yang membatalkan bukan orang
+  -- yang sama.
   ('receipt', 'void',   'Batalkan pembayaran yang salah dicatat'),
-  ('refund', 'create', 'Request refund'),
-  ('refund', 'approve', 'Approve / reject refund'),
+  -- Mencatat pembayaran yang masuk REKENING OWNER, bukan yang ditagih di lapangan
+  -- (15 Agu 2026, API_CONTRACT §8.5a). Izin TERSENDIRI dari `receipt:create`, dan
+  -- alasannya bukan simetri: uang ini tak pernah lewat tangan sales dan tak masuk
+  -- rekonsiliasi setorannya, jadi sales yang bisa mencatatnya bisa menyatakan sebuah
+  -- tagihan lunas tanpa satu pun jejak yang bisa membantahnya — tidak lewat opname van,
+  -- tidak lewat setoran trip. Dikecualikan eksplisit dari sapuan SALES_STAFF di bawah.
+  ('receipt', 'create_office', 'Catat pembayaran masuk rekening owner'),
+  -- `refund:create` & `refund:approve` DIHAPUS 14 Agu 2026, bersama tabelnya di V011
+  -- §3.9. Refund dikeluarkan dari cakupan 12 Agu 2026 — retur diselesaikan lewat SWAP
+  -- barang, yang tak menyentuh uang. Izin yang dibiarkan berdiri tanpa endpoint bukan
+  -- sisa yang tak berbahaya: ia tetap muncul di layar Hak Akses sebagai kemampuan yang
+  -- bisa dicentang, sehingga owner mengira ada fitur yang bisa dinyalakan.
   ('walk_in_sale', 'create', 'Walk-in sale'),
   ('expense', 'create', 'Catat expense trip'),
   ('dashboard', 'view_owner', 'Lihat owner dashboard'),
@@ -66,17 +76,35 @@ INSERT INTO auth.permissions (resource, action, description) VALUES
   ('forecast', 'view', 'Lihat forecasting'),
   ('user', 'manage', 'Manage user');
 
--- Map permissions ke role (owner = semua):
+-- Map permissions ke role (owner = semua).
+--
+-- **DIULANG di AKHIR berkas.** Yang di sini hanya menyapu katalog SAAT INI; §9.10 & §9.11
+-- di bawah masih menambah izin baru, dan izin yang lahir setelah baris ini tidak akan
+-- pernah sampai ke OWNER. Itu bukan kelalaian teoretis: `trip:read_own` sempat betul-betul
+-- luput, sehingga owner memegang 63 dari 64 izin sementara seluruh dokumen menyatakan
+-- "owner = semua".
 INSERT INTO auth.role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM auth.roles r CROSS JOIN auth.permissions p WHERE r.name = 'OWNER';
 
--- WAREHOUSE_STAFF: stock/product/outlet + dashboard gudang.
--- Koreksi PRD FR-MD-04: outlet:approve & product:delete TIDAK diberikan
--- ke warehouse (approve outlet & hapus produk = wewenang Owner).
+-- WAREHOUSE_STAFF: STOK + baca master data + dashboard gudang.
+--
+-- **Master data jadi BACA-SAJA, 13 Agu 2026** (amandemen PRD FR-MD-02). Sebelumnya
+-- klausanya `p.resource IN ('stock','product','outlet')`, yang memberi gudang
+-- product:create/update DAN outlet:create/update. Dua alasan mencabutnya:
+--
+-- 1. **Tidak ada layarnya, dan tidak akan ada.** Menu gudang tak memuat Produk,
+--    Kategori, maupun Outlet, sementara shell `(owner)` menuntut `dashboard:view_owner`
+--    yang gudang tak punya. Enam izin itu tak bisa dipakai dari mana pun — dan izin yang
+--    dipegang tanpa jalur pemakaian adalah permukaan serangan tanpa manfaat.
+-- 2. **`outlet:create/update` tak pernah diminta FR mana pun.** FR-MD-03 menyebut Owner
+--    dan sales saja; gudang ikut masuk semata karena `resource IN (…,'outlet')` menyapunya.
+--
+-- Yang TETAP: seluruh `*:read` (panel mutasi, opname, batch, dan trip mencari produk &
+-- menampilkan nama lokasi/outlet — tanpa baca, layar gudang yang sudah jadi akan mati).
 INSERT INTO auth.role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM auth.roles r CROSS JOIN auth.permissions p
 WHERE r.name = 'WAREHOUSE_STAFF'
-  AND (p.resource IN ('stock', 'product', 'outlet') OR p.action IN ('view_warehouse', 'read'))
+  AND (p.resource = 'stock' OR p.action IN ('view_warehouse', 'read'))
   AND p.action NOT IN ('approve', 'delete')
   -- DIKECUALIKAN eksplisit: klausa `p.action IN (…,'read')` di atas akan menyapu
   -- ketiganya ikut masuk. Penetapan harga jual & angka penjualan/piutang adalah
@@ -84,14 +112,12 @@ WHERE r.name = 'WAREHOUSE_STAFF'
   AND p.resource NOT IN ('price_code', 'invoice', 'activity');
 
 -- SALES_STAFF: alur penjualan lapangan + dashboard sales.
--- Koreksi PRD FR-REFUND-02: refund:approve TIDAK diberikan ke sales
--- (approve/reject refund = wewenang Owner); sales hanya refund:create.
 -- Koreksi API_CONTRACT §4.5 / FR-MD-04: sales BOLEH outlet:create —
 -- outlet buatannya lahir PENDING_APPROVAL menunggu approve Owner.
 INSERT INTO auth.role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM auth.roles r CROSS JOIN auth.permissions p
 WHERE r.name = 'SALES_STAFF'
-  AND (p.resource IN ('activity', 'quotation', 'balance_stock', 'receipt', 'refund', 'walk_in_sale', 'expense')
+  AND (p.resource IN ('activity', 'quotation', 'balance_stock', 'receipt', 'walk_in_sale', 'expense')
        OR p.action IN ('view_sales', 'read')
        OR (p.resource = 'outlet' AND p.action = 'create'))
   AND p.action <> 'approve'
@@ -101,6 +127,14 @@ WHERE r.name = 'SALES_STAFF'
   -- penyalahgunaannya tak tertangkap opname van, dan rekonsiliasi setoran pun buta —
   -- setoran-seharusnya ikut turun sebesar receipt yang di-void.
   AND NOT (p.resource = 'receipt' AND p.action = 'void')
+  -- DIKECUALIKAN dengan sebab yang sama, dan lewat klausa yang sama pula:
+  -- `receipt:create_office` tersapu `p.resource IN (…, 'receipt')` karena penyaringnya
+  -- `action <> 'approve'`. Sales tidak boleh mencatat uang yang masuk REKENING OWNER —
+  -- uang itu tak pernah lewat tangannya dan tak masuk rekonsiliasi setorannya, sehingga
+  -- pencatatan yang keliru (atau dikarang) tidak akan pernah muncul sebagai selisih di
+  -- penutupan tripnya. Yang menagih di lapangan dan yang mengakui uang sampai di
+  -- rekening bukan orang yang sama.
+  AND NOT (p.resource = 'receipt' AND p.action = 'create_office')
   -- price_code tersapu `p.action IN (…,'read')` kalau tidak dikecualikan. Sales tidak
   -- pernah membaca price code — /sync/pull mengirim harga yang SUDAH diratakan server
   -- per (outlet, produk), bukan daftar harga beserta aturannya.
@@ -119,9 +153,15 @@ WHERE r.name = 'SALES_STAFF'
 -- ---------------------------------------------------------------------
 INSERT INTO auth.users (email, password_hash, full_name, role_id)
 VALUES
-  ('owner@anekasnack.com',     crypt('password123', gen_salt('bf', 10)), 'Bapak Hasan', (SELECT id FROM auth.roles WHERE name='OWNER')),
-  ('warehouse@anekasnack.com', crypt('password123', gen_salt('bf', 10)), 'Mas Andi',    (SELECT id FROM auth.roles WHERE name='WAREHOUSE_STAFF')),
-  ('sales@anekasnack.com',     crypt('password123', gen_salt('bf', 10)), 'Uda Budi',    (SELECT id FROM auth.roles WHERE name='SALES_STAFF'));
+  ('owner@anekasnack.com',     crypt('password123', gen_salt('bf', 10)), 'Rosneti', (SELECT id FROM auth.roles WHERE name='OWNER')),
+  ('warehouse@anekasnack.com', crypt('password123', gen_salt('bf', 10)), 'Masyhur Tanjung',    (SELECT id FROM auth.roles WHERE name='WAREHOUSE_STAFF')),
+  ('sales@anekasnack.com',     crypt('password123', gen_salt('bf', 10)), 'Fajri Khairan Masti',    (SELECT id FROM auth.roles WHERE name='SALES_STAFF')),
+  -- Sales KEDUA (13 Agu 2026). Ditambahkan karena satu sales menyembunyikan seluruh
+  -- kelas cacat yang hanya muncul saat ada dua: van yang tertukar, saldo van yang
+  -- tercampur, filter "sales" di daftar trip yang tak pernah menyaring apa pun, dan
+  -- guard E1 "satu sales satu trip BERJALAN" yang tak pernah benar-benar diuji.
+  -- Tiap sales punya vannya sendiri — lihat V008.
+  ('sales2@anekasnack.com',    crypt('password123', gen_salt('bf', 10)), 'Najmi Aulia Masti',        (SELECT id FROM auth.roles WHERE name='SALES_STAFF'));
 
 -- ---------------------------------------------------------------------
 
@@ -168,8 +208,8 @@ WHERE r.name = 'SALES_STAFF'
 -- POST /stock/movements manual, yaitu kemampuan mengarang mutasi stok
 -- sesukanya, yang justru dijaga oleh pemisahan gudang vs lapangan.
 --
--- Polanya meniru `refund:create` (peminta) vs `refund:approve` (pemutus) yang
--- sudah ada di atas: yang mengajukan dan yang memenuhi dipisah.
+-- Polanya sama dengan `topup:create` (peminta) vs `topup:fulfill` (pemenuh) di
+-- bawah: yang mengajukan dan yang memenuhi dipisah.
 --
 -- SENGAJA blok terpisah, bukan disisipkan ke INSERT pertama: aturan
 -- WAREHOUSE_STAFF & SALES_STAFF di sana menyapu `p.action IN (…, 'read')`,
@@ -230,3 +270,151 @@ INSERT INTO auth.role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM auth.roles r CROSS JOIN auth.permissions p
 WHERE r.name = 'SALES_STAFF'
   AND p.resource = 'stock' AND p.action = 'view';
+
+-- ---------------------------------------------------------------------
+-- 9.11 Pembagian izin PER DOMAIN (12 Agu 2026)
+--
+-- Audit menyeluruh endpoint→izin menemukan lima tempat yang menyimpang dari
+-- pola `resource:action` yang sudah dipakai `outlet:*`, `route:*`,
+-- `price_code:*`, `topup:*`, `cargo:*`, `titip:*`. Semuanya diperbaiki di
+-- sini sekaligus, bukan satu per satu, supaya tidak ada dua gaya penamaan
+-- yang hidup berdampingan.
+--
+-- SENGAJA blok terpisah di akhir berkas, bukan disisipkan ke INSERT
+-- permission pertama: aturan WAREHOUSE_STAFF *dan* SALES_STAFF di bagian
+-- atas menyapu `p.action IN (…, 'read')`, jadi izin ber-action `read` yang
+-- ditaruh di sana akan ikut terbagi secara diam-diam. Untuk `trip:read` itu
+-- bukan sekadar izin berlebih — lihat alasannya di bawah. Blok §9.10 di
+-- atas sudah ditulis terpisah karena alasan yang sama.
+--
+-- Grant-nya dipilih supaya AKSES EFEKTIF tiap role tidak berubah dari
+-- sebelum pemisahan; yang berubah hanya nama izin yang menjaganya, kecuali
+-- `trip:read` yang memang izin baru.
+-- ---------------------------------------------------------------------
+INSERT INTO auth.permissions (resource, action, description) VALUES
+  -- (1) Sisi BACA trip. Dulu `GET /trips` & `GET /trips/{id}` ikut dijaga
+  -- `trip:create` dengan alasan "yang boleh membuat trip adalah yang boleh
+  -- melihat daftarnya". Alasan itu gugur begitu layar gudang digarap: MUAT
+  -- VAN adalah pekerjaan gudang dan gudang harus bisa MEMILIH trip mana yang
+  -- dimuat — sementara membuat trip tetap wewenang Owner. Tanpa izin ini staf
+  -- gudang tidak punya satu pun cara sah membaca daftar trip, sehingga layar
+  -- muat van tak punya pintu masuk sama sekali.
+  -- TIDAK diberikan ke SALES_STAFF: endpoint-nya tak menyaring per-pemilik,
+  -- dan detailnya membawa `summary` berisi kas & piutang SELURUH trip.
+  -- Sales membaca tripnya sendiri lewat `trip:read_own` di bawah.
+  ('trip', 'read', 'Lihat daftar & detail trip'),
+
+  -- (1b) Sisi baca trip SENDIRI — `GET /trips/current`, pintu masuk aplikasi
+  -- sales (13 Agu 2026). Dibuat sebagai endpoint & izin tersendiri, bukan
+  -- dengan memberi `trip:read` di atas kepada sales: kedua keberatan yang
+  -- ditulis di sana masih berlaku persis, dan keduanya ditutup oleh BENTUK
+  -- endpoint barunya — `salesUserId` diambil dari token (mustahil menanyakan
+  -- trip orang lain) dan yang dibalas `TripResponse`, yang memang tak punya
+  -- `summary`. Tanpa ini mobile tak punya satu pun cara sah mengetahui trip
+  -- mana yang sedang dijalaninya, padahal SELURUH mutasi lapangan membawa
+  -- `tripId`.
+  --
+  -- Action-nya `read_own`, BUKAN `read`: aturan seed WAREHOUSE_STAFF & SALES_STAFF
+  -- di bagian atas berkas menyapu `p.action IN (…, 'read')`, sehingga izin
+  -- ber-action `read` yang ditambahkan di sini akan ikut terbagi ke gudang
+  -- secara diam-diam — persis jebakan yang komentar blok ini peringatkan.
+  ('trip', 'read_own', 'Lihat trip yang sedang dijalani sendiri'),
+
+  -- (2) Muat van. Dulu `stock:movement`, izin yang JUGA membuka
+  -- `POST /stock/movements` — mutasi manual tanpa dokumen (`doc_no` &
+  -- `ref_id` null), yaitu kemampuan mengarang saldo stok tanpa jejak yang
+  -- bisa dilacak balik. "Boleh memuat van" karena itu diam-diam berarti
+  -- "boleh mengarang stok". Muat van menerbitkan DOKUMEN tersendiri
+  -- (`trip.trip_van_loadings`), jadi ia layak keluarga sendiri — sejajar
+  -- dengan `cargo:create` dan `titip:create` yang sudah ada di §9.10.
+  ('van_loading', 'create', 'Muat van dari gudang (packing list)'),
+
+  -- (2b) Sisi BACA dokumen yang sama (`GET /trips/{id}/van-loadings`).
+  -- Sengaja BUKAN menumpang `trip:read`: itu mengulang persis cacat yang
+  -- sedang diperbaiki blok ini — satu izin menjaga dua sumber daya, sehingga
+  -- hak membaca packing list mustahil dicabut tanpa sekaligus mencabut hak
+  -- membaca daftar trip. Dan BUKAN `stock:view`: saldo stok menjawab
+  -- pertanyaan yang berbeda, sebab movement diagregasi per (produk, kondisi)
+  -- sehingga "178 pcs sanjai" tak lagi menyebut Kardus A dan Kardus B —
+  -- padahal label kemasan itulah yang dicocokkan orang terhadap barang fisik.
+  ('van_loading', 'read',   'Lihat riwayat muat van (packing list per kemasan)'),
+
+  -- (3) Sisi BACA biaya trip. Dulu `GET /expenses` dijaga `expense:create`,
+  -- yaitu izin TULIS menjaga BACA — sehingga hak owner membaca rekap biaya
+  -- kebetulan berasal dari hak MENCATATNYA, dan keduanya mustahil dipisah.
+  ('expense', 'read', 'Lihat biaya trip & rekap per kategori'),
+
+  -- (4) Kategori produk. Dulu menumpang `product:*`, dan endpoint BACA-nya
+  -- (`GET /categories`, `GET /categories/{id}`) satu-satunya master data yang
+  -- tanpa @PreAuthorize sama sekali. Alasan pemisahannya sama persis dengan
+  -- yang sudah membuat `price_code:*` berdiri sendiri di §9.1.
+  ('category', 'create', 'Membuat kategori produk'),
+  ('category', 'read',   'Melihat kategori produk'),
+  ('category', 'update', 'Mengubah kategori produk'),
+  ('category', 'delete', 'Menghapus kategori produk'),
+
+  -- (5) Batch produksi. Pola yang sama dengan (2): dokumennya sendiri
+  -- (`stock.production_batches` ber-`doc_no`), izinnya menumpang stok.
+  ('production_batch', 'create', 'Catat batch produksi');
+
+-- OWNER: seluruh izin baru (owner memang memegang semua).
+INSERT INTO auth.role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM auth.roles r CROSS JOIN auth.permissions p
+WHERE r.name = 'OWNER'
+  AND (p.resource, p.action) IN (
+        ('trip', 'read'), ('van_loading', 'create'), ('van_loading', 'read'),
+        ('expense', 'read'),
+        ('category', 'create'), ('category', 'read'), ('category', 'update'),
+        ('category', 'delete'), ('production_batch', 'create')
+      );
+
+-- WAREHOUSE_STAFF: memilih trip yang dimuat, memuat vannya, MEMBACA riwayat
+-- muatnya, dan mencatat batch. `van_loading:read` ada karena gudang harus tahu van
+-- sudah berisi apa sebelum memuat susulan — tanpa itu staf menambah muatan di atas isi
+-- yang tidak terlihat.
+--
+-- **`category:create/update` DICABUT 13 Agu 2026**, satu paket dengan
+-- `product:create/update` & `outlet:create/update` di §9.2: gudang tidak punya layar
+-- master data dan tidak akan punya.
+--
+-- **`category:read` TETAP disebut di sini, dan itu WAJIB.** Klausa
+-- `p.action IN (…,'read')` di §9.2 TIDAK menyapunya: baris izin `category:*` baru lahir
+-- di blok §9.11 ini, yakni SETELAH grant §9.2 dijalankan, sehingga saat klausa itu
+-- dievaluasi resource `category` belum ada sama sekali. Menghapusnya dari daftar ini
+-- membuat gudang kehilangan hak baca kategori tanpa satu pun pesan — hanya terlihat
+-- sebagai baris yang hilang di database.
+INSERT INTO auth.role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM auth.roles r CROSS JOIN auth.permissions p
+WHERE r.name = 'WAREHOUSE_STAFF'
+  AND (p.resource, p.action) IN (
+        ('trip', 'read'), ('van_loading', 'create'), ('van_loading', 'read'),
+        ('production_batch', 'create'), ('category', 'read')
+      );
+
+-- SALES_STAFF: membaca kategori (dibutuhkan katalog produk di mobile), membaca
+-- biaya trip yang dicatatnya sendiri, dan membaca TRIPNYA SENDIRI. Tetap tidak
+-- dapat `trip:read`, `van_loading:create`, `van_loading:read`, maupun
+-- `production_batch:create` — semuanya pekerjaan gudang/owner. Untuk sisa
+-- muatan van, sales memakai `GET /stock/balances` (`stock:view`, sudah
+-- diberikan di §9.10): yang dibutuhkannya di lapangan adalah sisa barang,
+-- bukan berkas kemasan yang sudah dibongkar di hari pertama.
+INSERT INTO auth.role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM auth.roles r CROSS JOIN auth.permissions p
+WHERE r.name = 'SALES_STAFF'
+  AND (p.resource, p.action) IN (
+        ('category', 'read'), ('expense', 'read'), ('trip', 'read_own')
+      );
+
+-- ---------------------------------------------------------------------
+-- OWNER, sapuan PENUTUP (14 Agu 2026)
+-- ---------------------------------------------------------------------
+-- Menutup izin apa pun yang ditambahkan §9.10/§9.11 SETELAH sapuan pertama di atas.
+-- Ditulis sebagai blok terpisah di paling bawah, bukan dengan memindahkan sapuan
+-- pertama ke sini: yang di atas masih dibutuhkan pembaca untuk memahami urutannya,
+-- dan blok ini akan tetap benar berapa pun izin baru yang disisipkan di tengah.
+--
+-- `ON CONFLICT DO NOTHING` wajib — hampir seluruh katalog sudah terpasang di sapuan
+-- pertama, jadi tanpa itu berkas ini gagal pada baris pertamanya.
+INSERT INTO auth.role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM auth.roles r CROSS JOIN auth.permissions p WHERE r.name = 'OWNER'
+ON CONFLICT (role_id, permission_id) DO NOTHING;

@@ -84,10 +84,10 @@ describe("enqueueMutation + pushOutbox", () => {
     const transport = fakeTransport();
 
     const entry = enqueueMutation(deps, {
-      entity: "REFUND",
-      endpoint: "/api/refunds",
+      entity: "RECEIPT",
+      endpoint: "/api/receipts",
       method: "POST",
-      payload: { amount: 25_000 },
+      payload: { totalAmount: 25_000 },
     });
     await pushOutbox({ outbox, transport, clock: frozenClock(NOW) });
 

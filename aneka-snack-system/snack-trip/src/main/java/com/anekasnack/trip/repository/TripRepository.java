@@ -2,12 +2,17 @@ package com.anekasnack.trip.repository;
 
 import com.anekasnack.trip.entity.Trip;
 import com.anekasnack.trip.entity.TripStatus;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -55,4 +60,69 @@ public interface TripRepository extends JpaRepository<Trip, UUID> {
      * memilih ketika sebenarnya tidak.</p>
      */
     long countByStatus(TripStatus status);
+
+    /**
+     * Guard §6.1 E1 — <b>satu sales, satu trip berjalan</b>.
+     *
+     * <p>Yang menahan hanya {@code IN_PROGRESS}, bukan seluruh trip aktif: van dimuat dari
+     * nol setiap trip, dan dua van berjalan milik satu orang membuat isi van mustahil
+     * ditelusuri (UC-O-16 E1). Trip {@code PLANNED} belum punya muatan, jadi menjadwalkan
+     * perjalanan berikutnya selagi yang sekarang berjalan tetap boleh — justru itulah cara
+     * rute disusun di muka.</p>
+     */
+    boolean existsBySalesUserIdAndStatus(UUID salesUserId, TripStatus status);
+
+    /**
+     * Trip sales yang sedang BERJALAN — separuh pertama {@code GET /trips/current} (§6.1).
+     *
+     * <p>{@code findFirst}, bukan {@code findBy}, meski hasilnya dijamin tunggal oleh guard
+     * E1 di atas: data lama yang lahir sebelum guard itu ada tetap mungkin menyimpan dua
+     * baris, dan {@code findBy} akan menjawabnya dengan
+     * {@code IncorrectResultSizeDataAccessException} — yaitu 500 pada layar pertama yang
+     * dibuka sales tiap pagi. Membalas salah satunya jauh lebih baik daripada tidak
+     * membalas apa pun.</p>
+     */
+    Optional<Trip> findFirstBySalesUserIdAndStatus(UUID salesUserId, TripStatus status);
+
+    /**
+     * Trip sales yang paling dekat DIJADWALKAN — separuh kedua {@code GET /trips/current}:
+     * dipakai saat belum ada trip berjalan, supaya layar sales pagi hari menyebut
+     * "menunggu muat van" alih-alih tampil kosong.
+     *
+     * <p>Berbeda dari {@code IN_PROGRESS}, {@code PLANNED} memang boleh lebih dari satu —
+     * menjadwalkan perjalanan berikutnya selagi yang sekarang berjalan justru cara rute
+     * disusun di muka (lihat {@link #existsBySalesUserIdAndStatus}). Karena itu urutannya
+     * harus DETERMINISTIK: {@code plannedStartDate} saja tidak cukup, sebab dua trip yang
+     * dijadwalkan pada tanggal sama akan berganti-ganti jawaban antar permintaan dan
+     * membuat layar seolah berpindah trip sendiri. {@code id} menjadi tie-break-nya.</p>
+     */
+    Optional<Trip> findFirstBySalesUserIdAndStatusOrderByPlannedStartDateAscIdAsc(
+            UUID salesUserId, TripStatus status);
+
+    /**
+     * Daftar trip berfilter (API_CONTRACT §6.1) — {@code salesUserId} &amp; {@code status}
+     * keduanya opsional. Selaras {@code idx_trips_sales_status} (V009).
+     */
+    @Query("""
+            select t from Trip t
+            where (:salesUserId is null or t.salesUserId = :salesUserId)
+              and (:status is null or t.status = :status)
+            """)
+    Page<Trip> search(@Param("salesUserId") UUID salesUserId,
+                      @Param("status") TripStatus status,
+                      Pageable pageable);
+
+    /**
+     * Kunci baris trip sebelum mengubah statusnya — dipakai muat van (→ {@code IN_PROGRESS})
+     * dan tutup trip (→ {@code CLOSED}).
+     *
+     * <p>Tanpa kunci, dua permintaan tutup yang tiba bersamaan sama-sama membaca status
+     * {@code IN_PROGRESS} lalu sama-sama menerbitkan {@code trip_closures} — dan yang
+     * kedua baru gagal di constraint {@code UNIQUE(trip_id)}, sebagai 500, setelah stok
+     * dan nomor dokumen terlanjur bergerak. Kunci idempotency menutup pengiriman ULANG
+     * yang identik, bukan dua permintaan berbeda yang kebetulan bersamaan.</p>
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from Trip t where t.id = :id")
+    Optional<Trip> findForUpdate(@Param("id") UUID id);
 }

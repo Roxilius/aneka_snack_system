@@ -86,7 +86,7 @@ class UserServiceTest {
 
     private UserResponse sampleResponse() {
         return new UserResponse(existingUser.getId(), "baru@anekasnack.com", "Uni Sari",
-                "+628111222333", new UserResponse.RoleSummary("SALES_STAFF", List.of()),
+                "+628111222333", new UserResponse.RoleSummary(UUID.randomUUID(), "SALES_STAFF", List.of()),
                 true, null, LocalDateTime.now());
     }
 

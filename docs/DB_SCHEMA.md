@@ -57,7 +57,7 @@ yang salah.
   mencocokkan ke `ZoneId.getAvailableZoneIds()`.
 - **Dikirim KLIEN di body request**, bukan header dan bukan diturunkan dari provinsi
   outlet — walk-in tidak punya outlet sama sekali.
-- **13 tabel**: `sales.{quotations, invoices, receipts, foc_transactions, refunds,
+- **9 tabel** (empat tabel refund & saldo kredit dihapus 14 Agu 2026, §3.9): `sales.{quotations, invoices, receipts, foc_transactions,
   activities}`, `trip.{trips, trip_expenses, trip_closures, cargo_shipments}`,
   `stock.{production_batches, stock_opnames, stock_movements}`. Master data (produk,
   outlet, pengguna) TIDAK punya kolom ini: waktunya bukan kejadian lapangan.
@@ -144,10 +144,6 @@ erDiagram
     invoices ||--o{ receipt_invoice_allocations : paid_by
     receipts ||--o{ receipt_evidences : has
 
-    invoices ||--o{ refunds : refunded_in
-    refunds ||--o{ refund_items : has
-    refunds ||--|| refund_approvals : approved_in
-    outlets ||--o{ customer_credit_balances : credited
 
     activities ||--o{ foc_transactions : gives
     outlets ||--o{ foc_transactions : received_by
@@ -192,7 +188,7 @@ CREATE TABLE roles (
 
 CREATE TABLE permissions (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    resource        VARCHAR(50) NOT NULL,               -- outlet, refund, trip, dst.
+    resource        VARCHAR(50) NOT NULL,               -- outlet, receipt, trip, dst.
     action          VARCHAR(50) NOT NULL,               -- create, update, approve, dst.
     description     VARCHAR(200),
     created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
@@ -810,7 +806,18 @@ CREATE TABLE receipts (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- OR-MMyy-NNNNNN
     outlet_id       UUID REFERENCES outlets(id),                  -- nullable jika walk-in
-    trip_id         UUID NOT NULL REFERENCES trips(id),
+    -- NULLABLE sejak 15 Agu 2026: NULL berarti penerimaan ini TIDAK LAHIR DARI TRIP —
+    -- outlet mentransfer ke rekening owner dan owner mencatatnya di kantor
+    -- (`POST /receipts/office`, API_CONTRACT §8.5a). Kolomnya dulu NOT NULL karena satu-
+    -- satunya jalur uang masuk yang terbayang adalah sales menagih di lapangan; selama
+    -- ~2 bulan tanpa trip, pembayaran yang benar-benar terjadi tak punya baris yang sah
+    -- untuk ditempati, dan invoice-nya tak pernah berpindah ke PARTIAL/PAID.
+    --
+    -- Rekonsiliasi setoran trip tetap benar TANPA perubahan apa pun: penjumlahannya
+    -- menyaring `trip_id IN (…)`, dan baris ber-NULL tak pernah cocok dengan IN mana pun.
+    -- Yang justru perlu disesuaikan adalah KPI kas — `sumCashAmount` kini juga menyaring
+    -- `trip_id IS NOT NULL`, sebab uang yang diterima owner sendiri tak perlu disetor.
+    trip_id         UUID REFERENCES trips(id),
     is_walk_in      BOOLEAN NOT NULL DEFAULT FALSE,
     total_amount    BIGINT NOT NULL CHECK (total_amount > 0),
     cash_amount     BIGINT NOT NULL DEFAULT 0 CHECK (cash_amount >= 0),
@@ -822,7 +829,8 @@ CREATE TABLE receipts (
     -- Ditambahkan 12 Agu 2026. Sebelumnya receipt sama sekali tak punya status: sekali
     -- tertulis ia permanen, sehingga receipt yang SALAH INPUT tidak punya jalan koreksi
     -- mana pun. Memakai refund sebagai gantinya keliru — ia mengarang "pelanggan bayar
-    -- lalu kami kembalikan" yang tak pernah terjadi, dan mencemari laporan refund.
+    -- lalu kami kembalikan" yang tak pernah terjadi. (Refund sendiri dihapus 14 Agu 2026,
+    -- §3.9; VOID kini SATU-SATUNYA jalan koreksi uang masuk.)
     --
     -- VOID bersifat LUNAK: barisnya tidak pernah dihapus. Ini uang; jejak bahwa sebuah
     -- penerimaan pernah dicatat lalu dibatalkan justru bagian yang harus bertahan.
@@ -921,96 +929,57 @@ CREATE INDEX idx_foc_photos_foc ON foc_photos(foc_transaction_id);
 - FOC mengurangi stok van: setiap item generate `stock_movements` OUT dari van (movement_type = OUT, ref_type = baru `FOC`).
 - Karena ref_type `FOC` baru, perlu ditambah ke CHECK constraint `stock_movements.ref_type` (lihat §3.4) saat migration.
 
-### 3.9 Refund
+### 3.9 Refund & Saldo Kredit Outlet — **DIHAPUS (14 Agu 2026)**
 
-```sql
-CREATE TABLE refunds (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- RF-MMyy-NNNNNN
-    invoice_id      UUID NOT NULL REFERENCES invoices(id),
-    outlet_id       UUID NOT NULL REFERENCES outlets(id),
-    trip_id         UUID REFERENCES trips(id),                    -- nullable jika refund di luar trip
-    refund_method   VARCHAR(10) NOT NULL
-                    CHECK (refund_method IN ('CASH', 'CREDIT')),
-    total_amount    BIGINT NOT NULL CHECK (total_amount > 0),
-    status          VARCHAR(30) NOT NULL DEFAULT 'PENDING_APPROVAL'
-                    CHECK (status IN ('PENDING_APPROVAL', 'APPROVED', 'REJECTED')),
-    reason          TEXT NOT NULL,
-    requested_by_user_id UUID NOT NULL REFERENCES users(id),
-    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
-    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
-);
+Empat tabel dibuang di sini: `refunds`, `refund_items`, `refund_approvals`, dan
+`customer_credit_balances`. Alasannya satu rangkaian, bukan empat keputusan terpisah:
 
-CREATE INDEX idx_refunds_status ON refunds(status);
-CREATE INDEX idx_refunds_outlet ON refunds(outlet_id);
+1. Refund **dikeluarkan dari cakupan** 12 Agu 2026 — retur penjualan langsung
+   diselesaikan lewat **swap** (tukar barang), yang tidak menyentuh uang sama sekali.
+2. Sistem ini tidak mengenal deposit / penitipan uang dari outlet.
+3. Satu-satunya penulis `customer_credit_balances` adalah approve refund ber-metode
+   `CREDIT` (PRD FR-REFUND-02). Dengan (1) dan (2) benar, saldo kredit tak punya jalan
+   lahir — ia selamanya nol.
 
-CREATE TABLE refund_items (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    refund_id       UUID NOT NULL REFERENCES refunds(id) ON DELETE CASCADE,
-    product_id      UUID NOT NULL REFERENCES products(id),
-    qty             INTEGER NOT NULL CHECK (qty > 0),
-    unit_price      BIGINT NOT NULL CHECK (unit_price >= 0),
-    condition       VARCHAR(20) NOT NULL DEFAULT 'SPOILED'
-                    CHECK (condition IN ('GOOD', 'OBBF', 'SPOILED')),
-    subtotal        BIGINT GENERATED ALWAYS AS (qty * unit_price) STORED
-);
+Ketiganya sempat benar sementara tabelnya tetap berdiri sebagai kerangka. Yang membuat
+kerangka itu harus dibongkar bukan kebersihan melainkan **angka yang salah**:
+`ReceivableRepository` mengurangkan saldo kredit dari piutang, sehingga sebaris data yang
+mustahil ada tetap sanggup memperkecil piutang yang dipajang di layar detail outlet.
+Skema yang menyimpan keadaan tak tercapai bukan kerangka — ia undangan bagi data yang tak
+bisa dijelaskan.
 
-CREATE TABLE refund_approvals (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    refund_id       UUID NOT NULL UNIQUE REFERENCES refunds(id),
-    decision        VARCHAR(10) NOT NULL
-                    CHECK (decision IN ('APPROVED', 'REJECTED')),
-    decided_by_user_id UUID NOT NULL REFERENCES users(id),
-    decided_at      TIMESTAMP NOT NULL DEFAULT NOW(),
-    notes           TEXT,
-    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
-);
-```
+Ikut dicabut bersamaan: izin `refund:create` & `refund:approve` (§8.7),
+`NotificationType.REFUND_PENDING` (§3.11.C), `ErrorCode.REFUND_NOT_PENDING`, prefix
+dokumen `RF` (§8.4), dan enum `RefundMethod`/`RefundStatus` (§8.2).
 
-### 3.10 Receivable & Customer Credit
+**Bila refund kelak kembali:** hidupkan lagi keempat tabel beserta kedua izinnya,
+kembalikan kolom `credit_balance`/`net_receivable` pada `ReceivableResponse`, lalu
+kembalikan pengurangan kredit di `ReceivableRepository`. Ketiganya harus kembali
+bersama-sama — mengembalikan tabelnya saja akan mengulang persis bug di atas.
 
-```sql
-CREATE TABLE customer_credit_balances (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    outlet_id       UUID NOT NULL UNIQUE REFERENCES outlets(id),
-    balance         BIGINT NOT NULL DEFAULT 0,
-    last_updated_at TIMESTAMP NOT NULL DEFAULT NOW()
-);
+### 3.10 Receivable
 
--- Receivable & status overdue di-compute by view + background job (tidak perlu tabel agregat fisik).
--- Untuk performa, bisa juga materialized view.
-CREATE OR REPLACE VIEW receivables AS
-SELECT
-    o.id AS outlet_id,
-    o.name AS outlet_name,
-    COUNT(i.id) FILTER (WHERE i.status IN ('UNPAID', 'PARTIAL')) AS outstanding_invoice_count,
-    COALESCE(SUM(i.total_amount - i.paid_amount) FILTER (WHERE i.status IN ('UNPAID', 'PARTIAL')), 0) AS outstanding_amount,
-    COALESCE(ccb.balance, 0) AS credit_balance,
-    GREATEST(COALESCE(SUM(i.total_amount - i.paid_amount) FILTER (WHERE i.status IN ('UNPAID', 'PARTIAL')), 0) - COALESCE(ccb.balance, 0), 0) AS net_receivable,
-    MIN(i.due_date) FILTER (WHERE i.status IN ('UNPAID', 'PARTIAL')) AS oldest_due_date,
-    CASE
-        WHEN MIN(i.due_date) FILTER (WHERE i.status IN ('UNPAID', 'PARTIAL')) < CURRENT_DATE - INTERVAL '30 days' THEN 'OVERDUE'
-        WHEN COALESCE(SUM(i.total_amount - i.paid_amount) FILTER (WHERE i.status IN ('UNPAID', 'PARTIAL')), 0) = 0 THEN 'PAID'
-        WHEN BOOL_OR(i.status = 'PARTIAL') FILTER (WHERE i.status IN ('UNPAID', 'PARTIAL')) THEN 'PARTIAL'
-        ELSE 'PENDING'
-    END AS status
-FROM outlets o
-LEFT JOIN invoices i ON i.outlet_id = o.id
-LEFT JOIN customer_credit_balances ccb ON ccb.outlet_id = o.id
-WHERE o.deleted_at IS NULL
-GROUP BY o.id, o.name, ccb.balance;
-```
+Tidak ada tabel maupun view. Piutang **dihitung** di `ReceivableRepository` (native
+query), bukan dibaca dari view `receivables` — view itu dibuang 8 Agu 2026 bersama
+larangan view lintas modul, sebab dua tempat berbeda tempat aturan piutang bisa ditulis
+berarti yang berikutnya menulis pasti memilih salah satu tanpa tahu yang lain ada.
+
+Bentuk yang dibalas: `outstandingInvoiceCount`, `outstandingAmount`, `oldestDueDate`,
+`status` (`PENDING` / `PARTIAL` / `OVERDUE` / `PAID`; ambang overdue 30 hari). Kolom
+`creditBalance` & `netReceivable` **dicabut 14 Agu 2026** bersama §3.9 — tanpa saldo
+kredit, `netReceivable` selalu sama dengan `outstandingAmount`, dan dua angka yang wajib
+sama adalah dua tempat yang bisa berbeda.
 
 ### 3.11 Owner Tools (Audit Log, System Settings, Notifications, Bulk Imports)
 
 ```sql
 -- =================================================================
 -- 3.11.A audit_logs
--- Track perubahan entity sensitif (outlet, harga, user, refund, settings)
+-- Track perubahan entity sensitif (outlet, harga, user, receipt, settings)
 -- =================================================================
 CREATE TABLE audit_logs (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    entity_type     VARCHAR(50) NOT NULL,                   -- 'outlets', 'price_codes', 'users', 'refunds', 'system_settings', 'products'
+    entity_type     VARCHAR(50) NOT NULL,                   -- 'outlets', 'price_codes', 'users', 'receipts', 'system_settings', 'products'
     entity_id       UUID NOT NULL,
     action          VARCHAR(20) NOT NULL
                     CHECK (action IN ('CREATE', 'UPDATE', 'DELETE', 'APPROVE', 'REJECT')),
@@ -1060,7 +1029,8 @@ CREATE TABLE notifications (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     recipient_user_id UUID NOT NULL REFERENCES users(id),
     type            VARCHAR(50) NOT NULL
-                    CHECK (type IN ('OUTLET_PENDING', 'REFUND_PENDING', 'LOW_STOCK',
+                    -- 'REFUND_PENDING' dicabut 14 Agu 2026 bersama §3.9.
+                    CHECK (type IN ('OUTLET_PENDING', 'LOW_STOCK',
                                     'TRIP_SYNC_ERROR', 'OVERDUE_RECEIVABLE', 'GENERIC')),
     title           VARCHAR(200) NOT NULL,
     body            VARCHAR(500),
@@ -1276,8 +1246,8 @@ Menutup ambiguitas yang muncul saat menelusuri alur produksi→jual→tutup-trip
    mengosongkan van**, tidak menyentuh lokasi titip. **Rekonsiliasi total stok** = gudang + van + CARGO_IN_TRANSIT
    + **semua lokasi titip** (+ Quotation PENDING sebagai stok konsinyasi di outlet, di luar stock_balances).
 4. **Rekonsiliasi setoran (tutup-trip)**:
-   `seharusnya_setor = Σ(receipt.cash_amount, termasuk walk-in) − Σ trip_expenses.amount − Σ refund CASH (requested)`.
-   Refund CASH mengurangi kas **saat request** (kas diberikan di tempat, lihat §3.12.7.5), bukan saat approve.
+   `seharusnya_setor = Σ(receipt.cash_amount, termasuk walk-in) − Σ trip_expenses.amount`.
+   Komponen refund **dicabut 14 Agu 2026** (§3.9): tak ada lagi jalur uang keluar di lapangan.
    Transfer (non-tunai) **tidak** masuk setoran tunai. Owner mencocokkan dengan `trip_closures.cash_deposited` fisik.
 5. **Aktor tutup-trip** (dua langkah): **Warehouse** menangani sisi STOK — opname van (`stock:opname`) +
    transfer barang layak van→gudang + write-off rusak (van=0). **Owner** menangani sisi UANG & finalisasi —
@@ -1293,7 +1263,8 @@ Menutup ambiguitas yang muncul saat menelusuri alur produksi→jual→tutup-trip
 
    **Perlakuan receipt (direvisi 12 Agu 2026).** Aturan lama berbunyi "bila invoice sudah punya receipt →
    activity tak bisa di-cancel, selesaikan lewat swap/refund". Itu **buntu**: swap mengurus barang dan
-   refund mengurus pengembalian uang, sehingga receipt yang SALAH INPUT tidak punya jalan koreksi mana pun.
+   refund (yang kini pun sudah dihapus, §3.9) mengurus pengembalian uang, sehingga receipt yang SALAH
+   INPUT tidak punya jalan koreksi mana pun.
    Aturan penggantinya satu kalimat:
 
    > Cancel mem-void receipt yang alokasinya **HANYA** menyentuh invoice milik activity ini. Bila ada
@@ -1317,7 +1288,7 @@ Menutup ambiguitas yang muncul saat menelusuri alur produksi→jual→tutup-trip
    `0 < paid < total` → `PARTIAL`, `= total` → `PAID`. Karena yang dibalik seluruhnya, tidak ada uang
    mengambang; pembayaran multi-invoice justru rapi dibatalkan lewat jalur ini.
 
-   Owner-only mengikuti pemisahan yang sudah berlaku untuk refund (sales mengajukan, owner memutuskan):
+   Owner-only mengikuti pemisahan yang sama seperti `topup:create` vs `topup:fulfill` (yang mengajukan bukan yang memutuskan):
    membatalkan penerimaan uang sama sensitifnya dengan mengembalikan uang. Void receipt **tidak
    menggerakkan stok**, jadi penyalahgunaannya tak tertangkap opname van; dan rekonsiliasi setoran pun
    buta terhadapnya, sebab setoran-seharusnya ikut turun sebesar receipt yang di-void. Baris `receipts`
@@ -1369,10 +1340,10 @@ Menutup ambiguitas yang muncul saat menelusuri alur produksi→jual→tutup-trip
    tentang hari itu (FR-ACT-04). **Konsekuensi untuk metrik:** "berapa outlet dikunjungi" WAJIB dihitung
    `COUNT(DISTINCT outlet_id)` yang punya minimal satu activity `NORMAL` + `COMPLETED` — bukan
    `COUNT(*)` baris activity, yang akan menghitung outlet itu dua kali.
-5. **Refund CASH = tunai di tempat**: kas keluar **saat request** (sales beri tunai ke outlet) → langsung
-   kurangi kas trip; **setoran (§3.12.6.4) memperhitungkannya** (`− Σ refund CASH requested`). Approval owner =
-   **catatan/audit** (tak menggerakkan uang lagi). Refund **CREDIT** tetap efektif saat approve (menambah
-   `customer_credit_balances`). *(Efek: `refunds` CASH menggerakkan kas pada create, bukan approve.)*
+5. ~~**Refund CASH = tunai di tempat**~~ — **DICABUT 14 Agu 2026** (§3.9). Tak ada lagi jalur uang keluar
+   di lapangan sama sekali: retur diselesaikan lewat **swap** (barang ditukar barang), dan penerimaan uang
+   yang salah dicatat dibatalkan lewat **void receipt** (§3.12.7.1a). Rumus setoran karenanya menyusut
+   menjadi `Σ tunai − Σ expense`.
 
 ---
 
@@ -1412,15 +1383,13 @@ Kamus data lengkap per tabel sudah tertanam di DDL §3 (komentar inline & constr
 | `StockMovementRef` | PRODUCTION, VAN_LOADING, CARGO_SHIPMENT, CARGO_PICKUP, CARGO_TITIP, QUOTATION, RETURN, OPNAME_ADJUSTMENT, FOC, MANUAL |
 | `FocReason` | SAMPLE, PROMO, BONUS, COMPLAINT_COMPENSATION, OTHER |
 | `AuditAction` | CREATE, UPDATE, DELETE, APPROVE, REJECT |
-| `NotificationType` | OUTLET_PENDING, REFUND_PENDING, LOW_STOCK, TRIP_SYNC_ERROR, OVERDUE_RECEIVABLE, GENERIC |
+| `NotificationType` | OUTLET_PENDING, LOW_STOCK, TRIP_SYNC_ERROR, OVERDUE_RECEIVABLE, TOPUP_PENDING, GENERIC *(REFUND_PENDING dicabut 14 Agu 2026)* |
 | `SettingValueType` | STRING, INTEGER, BOOLEAN, ENUM, URL, JSON |
 | `SettingCategory` | UMKM_INFO, DEFAULT_VALUES, OPERATIONAL, GENERAL |
 | `BulkImportStatus` | DRAFT, CONFIRMED, FAILED, CANCELED |
 | `BulkImportEntity` | outlets, products, price_code_items |
 | `StockCondition` | GOOD, OBBF, SPOILED |
 | `StockLocationType` | WAREHOUSE, VAN, CARGO_IN_TRANSIT, CARGO_TITIP |
-| `RefundMethod` | CASH, CREDIT |
-| `RefundStatus` | PENDING_APPROVAL, APPROVED, REJECTED |
 | `ExpenseCategory` | FUEL, FOOD, TOLL, PARKING, LODGING, CIGARETTE, OTHER |
 | `ReceivableStatus` (computed) | PENDING, PARTIAL, PAID, OVERDUE |
 | `CargoShipmentStatus` | IN_TRANSIT, ARRIVED, PICKED_UP, CANCELED |
@@ -1473,7 +1442,7 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER set_updated_at BEFORE UPDATE ON users
 FOR EACH ROW EXECUTE FUNCTION trg_set_updated_at();
 -- (ulangi untuk: outlets, products, categories, routes, trips, activities,
---  quotations, invoices, refunds, stock_balances, cargo_shipments, dll.)
+--  quotations, invoices, receipts, stock_balances, cargo_shipments, dll.)
 ```
 
 ### 7.2 Constraint Domain Khusus (di-handle service layer)
@@ -1482,7 +1451,7 @@ FOR EACH ROW EXECUTE FUNCTION trg_set_updated_at();
 2. **Sum allocated per receipt = receipt.total_amount** — divalidasi di `ReceiptService`.
 3. **Stock balance non-negative** — sebelum movement OUT, service cek `stock_balances.qty >= movement.qty`; return error 422 kalau insufficient.
 4. **Walk-in sale full payment** — di `WalkInSaleService`: `cash_amount + transfer_amount = invoice_total`; bila `transfer_amount > 0` minimal 1 record `receipt_evidences`.
-5. **Refund hanya untuk invoice yang sudah pernah dibayar (PARTIAL/PAID)** — divalidasi di `RefundService`.
+5. ~~**Refund hanya untuk invoice yang sudah pernah dibayar (PARTIAL/PAID)**~~ — aturan ini **hilang** bersama penghapusan refund 14 Agu 2026 (§3.9).
 
 ### 7.3 Cleanup Schedule (cron)
 
@@ -1509,7 +1478,6 @@ Contoh: `SI-0526-000001` = Quotation pertama bulan Mei 2026.
 | `SI` | Quotation (Sales Invoice / Surat Jalan) | `quotations` |
 | `IN` | Invoice | `invoices` |
 | `OR` | Receipt (Official Receipt) | `receipts` |
-| `RF` | Refund Document | `refunds` |
 | `EX` | Trip Expense | `trip_expenses` |
 | `OP` | Stock Opname | `stock_opnames` |
 | `TR` | Trip Closure | `trip_closures` |
@@ -1607,8 +1575,7 @@ INSERT INTO permissions (resource, action, description) VALUES
   ('quotation', 'create', 'Membuat quotation'),
   ('balance_stock', 'create', 'Catat balance stock & generate invoice'),
   ('receipt', 'create', 'Catat pembayaran'),
-  ('refund', 'create', 'Request refund'),
-  ('refund', 'approve', 'Approve / reject refund'),
+  -- ('refund','create') & ('refund','approve') DICABUT 14 Agu 2026 (§3.9).
   ('walk_in_sale', 'create', 'Walk-in sale'),
   ('expense', 'create', 'Catat expense trip'),
   ('dashboard', 'view_owner', 'Lihat owner dashboard'),
@@ -1629,7 +1596,7 @@ WHERE r.name = 'WAREHOUSE_STAFF'
   AND (p.resource IN ('stock', 'product', 'outlet') OR p.action IN ('view_warehouse', 'read'))
   AND p.action NOT IN ('approve', 'delete');
 
--- SALES_STAFF: koreksi PRD FR-REFUND-02 — refund:approve hanya OWNER;
+-- SALES_STAFF: alur penjualan lapangan (izin refund sudah tidak ada, §3.9);
 -- koreksi API_CONTRACT §4.5 / FR-MD-04 — sales BOLEH outlet:create
 -- (outlet buatannya lahir PENDING_APPROVAL menunggu approve Owner).
 -- Efek klausa action IN ('read'): warehouse & sales otomatis punya
@@ -1637,7 +1604,7 @@ WHERE r.name = 'WAREHOUSE_STAFF'
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM roles r CROSS JOIN permissions p
 WHERE r.name = 'SALES_STAFF'
-  AND (p.resource IN ('activity', 'quotation', 'balance_stock', 'receipt', 'refund', 'walk_in_sale', 'expense')
+  AND (p.resource IN ('activity', 'quotation', 'balance_stock', 'receipt', 'walk_in_sale', 'expense')
        OR p.action IN ('view_sales', 'read')
        OR (p.resource = 'outlet' AND p.action = 'create'))
   AND p.action <> 'approve';

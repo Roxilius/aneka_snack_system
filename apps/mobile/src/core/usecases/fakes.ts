@@ -94,8 +94,13 @@ export function partialTransport(failFor: string[]) {
   return port;
 }
 
-export function frozenClock(iso = "2026-07-29T12:00:00.000Z"): ClockPort {
-  return { now: () => new Date(iso) };
+export function frozenClock(iso = "2026-07-29T12:00:00.000Z", tz = "Asia/Jakarta"): ClockPort {
+  return {
+    now: () => new Date(iso),
+    // Zona BEKU pula, bukan zona mesin: dokumen membawa `createdTz` dari klien, dan test
+    // yang membaca `Intl` akan lulus di laptop WIB lalu gagal di CI yang berjalan UTC.
+    timeZone: () => tz,
+  };
 }
 
 /** Id berurutan & deterministik: ID1, ID2, … */
@@ -121,7 +126,6 @@ export function makePullData(over: Partial<SyncPullData> = {}): SyncPullData {
     activeTrip: null,
     outstandingInvoices: [],
     receivables: [],
-    customerCreditBalances: [],
     ...over,
   } as SyncPullData;
 }
@@ -150,7 +154,6 @@ export function fakeSyncCache(syncedAt: string | null = null) {
     setActiveTrip: rec("setActiveTrip"),
     upsertInvoices: rec("upsertInvoices"),
     upsertReceivables: rec("upsertReceivables"),
-    upsertCreditBalances: rec("upsertCreditBalances"),
     setSyncedAt: rec("setSyncedAt"),
   };
   return port;

@@ -1,5 +1,6 @@
 package com.anekasnack.stock.entity;
 
+import com.anekasnack.stock.client.StockLocationType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;

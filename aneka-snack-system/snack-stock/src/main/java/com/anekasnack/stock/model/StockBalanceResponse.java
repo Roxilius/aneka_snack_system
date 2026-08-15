@@ -1,7 +1,7 @@
 package com.anekasnack.stock.model;
 
 import com.anekasnack.stock.client.StockCondition;
-import com.anekasnack.stock.entity.StockLocationType;
+import com.anekasnack.stock.client.StockLocationType;
 
 import java.time.LocalDateTime;
 import java.util.UUID;

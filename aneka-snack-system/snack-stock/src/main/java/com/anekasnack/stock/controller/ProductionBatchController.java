@@ -29,8 +29,14 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 /**
- * Batch produksi (API_CONTRACT §5.1). POST dijaga stock:movement + idempotent;
- * GET dijaga stock:view. Controller tipis: logic di service.
+ * Batch produksi (API_CONTRACT §5.1). POST dijaga {@code production_batch:create} +
+ * idempotent; GET dijaga {@code stock:view}. Controller tipis: logic di service.
+ *
+ * <p>POST-nya dulu {@code stock:movement} — izin yang juga membuka
+ * {@code POST /stock/movements}, yaitu mutasi manual tanpa dokumen. Batch produksi
+ * menerbitkan dokumennya sendiri ({@code stock.production_batches} ber-{@code doc_no}),
+ * jadi ia layak keluarga sendiri; menumpangkannya ke izin mutasi bebas berarti "boleh
+ * mencatat produksi" diam-diam berarti "boleh mengarang saldo stok" (V003 §9.11).</p>
  */
 @Slf4j
 @RestController
@@ -41,7 +47,7 @@ public class ProductionBatchController {
     private final ProductionBatchService productionBatchService;
 
     @PostMapping
-    @PreAuthorize("hasAuthority('stock:movement')")
+    @PreAuthorize("hasAuthority('production_batch:create')")
     @Idempotent
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<ProductionBatchResponse> create(@Valid @RequestBody CreateProductionBatchRequest request,

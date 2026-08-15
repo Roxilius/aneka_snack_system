@@ -1,6 +1,7 @@
 import {
   apiConflict,
   apiCreated,
+  apiForbidden,
   apiSuccess,
   apiUnauthorized,
   apiValidationFailed,
@@ -13,19 +14,27 @@ import {
   insertCategory,
   listCategories,
 } from "@/server/mock-store";
-import { readSessionId } from "@/app/api/_lib/cookies";
+import { can, currentUser } from "@/app/api/_lib/session";
+import { PERMISSIONS } from "@anekasnack/constants";
 import type { Category } from "@anekasnack/types";
 
 /**
- * KLASTER MOCK. Meniru §4.3: `GET /categories?search` (semua user login, paginated)
- * + `POST /categories` (product:create).
+ * KLASTER MOCK. Meniru §4.3: `GET /categories?search` (`category:read`, paginated)
+ * + `POST /categories` (`category:create`).
+ *
+ * Keduanya dijaga izin sejak V003 §9.11. GET-nya dulu hanya menuntut sesi — satu-satunya
+ * endpoint master data tanpa izin sama sekali — dan mutasinya menumpang `product:*`.
  */
 
 /** Batas panjang kolom DDL `categories`. */
 const MAX = { name: 100, skuPrefix: 5 } as const;
 
 export async function GET(req: Request) {
-  if (!readSessionId(req)) return apiUnauthorized("Sesi tidak valid", "AUTH_TOKEN_INVALID", req);
+  const user = currentUser(req);
+  if (!user) return apiUnauthorized("Sesi tidak valid", "AUTH_TOKEN_INVALID", req);
+  if (!can(user, PERMISSIONS.CATEGORY_READ)) {
+    return apiForbidden("Tidak punya izin melihat kategori", req);
+  }
   const url = new URL(req.url);
   const search = (url.searchParams.get("search") ?? "").trim().toLowerCase();
   const page = Math.max(0, Number(url.searchParams.get("page") ?? 0) || 0);
@@ -44,7 +53,11 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  if (!readSessionId(req)) return apiUnauthorized("Sesi tidak valid", "AUTH_TOKEN_INVALID", req);
+  const user = currentUser(req);
+  if (!user) return apiUnauthorized("Sesi tidak valid", "AUTH_TOKEN_INVALID", req);
+  if (!can(user, PERMISSIONS.CATEGORY_CREATE)) {
+    return apiForbidden("Tidak punya izin membuat kategori", req);
+  }
   const body = (await req.json().catch(() => ({}))) as Partial<Category>;
 
   const errors: Record<string, string> = {};

@@ -38,8 +38,18 @@ public class Receipt {
     @Column(name = "outlet_id")
     private UUID outletId;
 
-    /** FK lintas modul ke trips(id) — UUID polos. */
-    @Column(name = "trip_id", nullable = false)
+    /**
+     * FK lintas modul ke trips(id) — UUID polos. <b>NULL berarti "tidak lahir dari
+     * trip"</b>: pembayaran yang ditransfer outlet ke rekening owner lalu dicatat owner di
+     * kantor ({@code POST /receipts/office}, API_CONTRACT §8.5a). Bukan data yang kurang
+     * lengkap — penerimaan itu memang tak pernah menyentuh satu pun trip.
+     *
+     * <p>Rekonsiliasi setoran trip tidak perlu penjaga tambahan untuk baris ini:
+     * {@code ReceiptRepository.sumByTrips} menyaring {@code r.tripId in :tripIds}, dan
+     * NULL tak pernah cocok dengan {@code IN} apa pun. Yang harus ingat sendiri adalah
+     * KPI kas — lihat {@code sumCashAmount}.</p>
+     */
+    @Column(name = "trip_id")
     private UUID tripId;
 
     @Column(name = "is_walk_in", nullable = false)

@@ -45,6 +45,59 @@ describe("pushOutbox — urutan", () => {
     expect(transport.sent.map((e) => e.clientId)).toEqual(["a", "b"]);
   });
 
+  /**
+   * Dokumen turunan tak boleh mendahului induknya. `TITIP_PICKUP` menunjuk `titipId`, jadi
+   * mengirimnya sebelum `TITIP` berarti mengambil dari titipan yang belum tercipta — 404
+   * PERMANEN, bukan gangguan sesaat yang membaik bila diulang.
+   *
+   * Diuji dengan `createdAt` yang justru TERBALIK: pengambilan dicatat lebih dulu di
+   * perangkat (sales membuka layar titipan sebelum menitip lagi), dan urutan entity harus
+   * tetap menang atas urutan waktu.
+   */
+  it("TITIP_PICKUP dikirim SESUDAH TITIP meski dicatat lebih dulu", async () => {
+    const { deps, transport } = setup([
+      makeEntry({
+        clientId: "ambil",
+        entity: "TITIP_PICKUP",
+        createdAt: "2026-07-29T01:00:00.000Z",
+      }),
+      makeEntry({ clientId: "titip", entity: "TITIP", createdAt: "2026-07-29T05:00:00.000Z" }),
+    ]);
+
+    await pushOutbox(deps);
+
+    expect(transport.sent.map((e) => e.clientId)).toEqual(["titip", "ambil"]);
+  });
+
+  it("CARGO_PICKUP dikirim SESUDAH TOPUP_REQUEST", async () => {
+    const { deps, transport } = setup([
+      makeEntry({ clientId: "ambil-cargo", entity: "CARGO_PICKUP" }),
+      makeEntry({ clientId: "minta", entity: "TOPUP_REQUEST" }),
+    ]);
+
+    await pushOutbox(deps);
+
+    expect(transport.sent.map((e) => e.clientId)).toEqual(["minta", "ambil-cargo"]);
+  });
+
+  /**
+   * Aturan STOK, dan inilah yang paling mudah rusak saat entity berikutnya ditambahkan:
+   * barang harus tercatat MASUK van sebelum dokumen penjualan mengurangi van yang sama,
+   * dan titip (keluar van) menyusul sesudahnya. Terbalik, penjualan yang sah di lapangan
+   * ditolak 422 STOCK_INSUFFICIENT hanya karena urutan pengirimannya.
+   */
+  it("stok masuk van mendahului penjualan; titip menyusul sesudahnya", async () => {
+    const { deps, transport } = setup([
+      makeEntry({ clientId: "titip", entity: "TITIP" }),
+      makeEntry({ clientId: "jual", entity: "RECEIPT" }),
+      makeEntry({ clientId: "ambil-cargo", entity: "CARGO_PICKUP" }),
+    ]);
+
+    await pushOutbox(deps);
+
+    expect(transport.sent.map((e) => e.clientId)).toEqual(["ambil-cargo", "jual", "titip"]);
+  });
+
   it("entity tak dikenal ditaruh paling belakang — tidak dibuang diam-diam", async () => {
     const { deps, transport } = setup([
       makeEntry({ clientId: "aneh", entity: "ENTITY_BARU" }),

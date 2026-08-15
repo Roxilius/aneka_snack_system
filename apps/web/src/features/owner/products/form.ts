@@ -3,7 +3,7 @@
  * bisa diuji: inilah satu-satunya titik tempat string dari DOM menjadi angka, dan
  * kesalahannya senyap — harga yang salah baru terlihat setelah tercetak di invoice.
  */
-import { parseCurrency } from "@anekasnack/format";
+import { groupDigits, parseCurrency } from "@anekasnack/format";
 import type { Product } from "@anekasnack/types";
 import type { ProductFormValues, ProductSubmitValues } from "./types";
 
@@ -42,9 +42,13 @@ export function productToForm(product: Product): ProductFormValues {
     sku: product.sku,
     name: product.name,
     categoryId: product.categoryId,
-    basePrice: String(product.basePrice),
+    // `groupDigits`, bukan `String`: isiannya bertopeng titik-ribuan saat DIKETIK, jadi
+    // membukanya dengan "12000" polos membuat produk lama tampil berbeda dari produk
+    // yang baru diketik — dan topengnya baru menyala setelah pengguna menyentuh isian.
+    // `owner/pricing/selectors.ts` sudah benar sejak awal; berkas ini yang tertinggal.
+    basePrice: groupDigits(product.basePrice),
     unit: product.unit,
-    lowStockThreshold: String(product.lowStockThreshold),
+    lowStockThreshold: groupDigits(product.lowStockThreshold),
     description: product.description ?? "",
   };
 }

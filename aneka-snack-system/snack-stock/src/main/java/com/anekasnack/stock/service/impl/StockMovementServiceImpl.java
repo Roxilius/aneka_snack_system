@@ -7,7 +7,8 @@ import com.anekasnack.platform.client.ErrorCode;
 import com.anekasnack.stock.entity.StockBalance;
 import com.anekasnack.stock.entity.StockLocation;
 import com.anekasnack.stock.entity.StockMovement;
-import com.anekasnack.stock.entity.StockMovementRef;
+import com.anekasnack.stock.client.StockMovementRef;
+import com.anekasnack.stock.client.StockMovementType;
 import com.anekasnack.stock.model.CreateStockMovementRequest;
 import com.anekasnack.stock.model.StockMovementResponse;
 import com.anekasnack.stock.repository.StockBalanceRepository;
@@ -96,6 +97,7 @@ public class StockMovementServiceImpl implements StockMovementService {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED,
                     "fromLocationId atau toLocationId minimal salah satu wajib diisi");
         }
+        requireLocationsMatchType(req.movementType(), from, to);
         // Movement manual memang tanpa dokumen — docNo null, dan layar riwayat
         // menampilkan label jenisnya sebagai gantinya.
         StockMovement movement = move(new MovementCommand(req.productId(), from, to, req.qty(),
@@ -116,6 +118,43 @@ public class StockMovementServiceImpl implements StockMovementService {
         return cache.list(RES_MOVEMENTS, params, PAGE_TYPE, () -> PageResponses.from(
                 movementRepository.search(productId, locationId, refType,
                         startOfDay(dateFrom), endOfDay(dateTo), pageable).map(this::toResponse)));
+    }
+
+    /**
+     * Menolak {@code movementType} yang bertentangan dengan pasangan lokasinya.
+     *
+     * <p>Tanpa ini, {@code IN} yang hanya membawa {@code fromLocationId} akan diterima:
+     * stoknya BERKURANG sementara riwayatnya berbunyi "Masuk". Kesalahan itu tidak
+     * memunculkan error apa pun dan tidak bisa dikoreksi belakangan — baris riwayat
+     * sudah terbit dengan label yang salah, dan satu-satunya jejak arah sebenarnya
+     * justru pasangan lokasi yang bertentangan itu.</p>
+     *
+     * <p>Hanya dipasang di {@code createManual} — jalur inilah satu-satunya yang
+     * menerima ketiganya dari klien. Dokumen lain ({@code VanLoadingService},
+     * {@code CargoService}, opname) memanggil {@code move()} langsung dengan pasangan
+     * yang sudah ditentukan kodenya sendiri.</p>
+     *
+     * <p>{@code ADJUSTMENT} sengaja menerima TEPAT SATU lokasi, bukan dua: penyesuaian
+     * mengoreksi saldo di satu tempat (lokasi tujuan = menambah, lokasi asal =
+     * mengurangi). Penyesuaian yang membawa dua lokasi sebenarnya perpindahan, dan
+     * menamainya penyesuaian menyembunyikan bahwa barangnya berpindah.</p>
+     */
+    private static void requireLocationsMatchType(StockMovementType type,
+                                                  StockLocation from, StockLocation to) {
+        String expectation = switch (type) {
+            case IN -> from == null && to != null
+                    ? null : "IN wajib membawa toLocationId saja (tanpa fromLocationId)";
+            case OUT -> from != null && to == null
+                    ? null : "OUT wajib membawa fromLocationId saja (tanpa toLocationId)";
+            case TRANSFER -> from != null && to != null
+                    ? null : "TRANSFER wajib membawa fromLocationId DAN toLocationId";
+            case ADJUSTMENT -> (from == null) != (to == null)
+                    ? null : "ADJUSTMENT wajib membawa tepat satu lokasi "
+                            + "(toLocationId untuk menambah, fromLocationId untuk mengurangi)";
+        };
+        if (expectation != null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, expectation);
+        }
     }
 
     private BusinessException insufficient(int available, MovementCommand cmd) {

@@ -1,4 +1,4 @@
-# API Contract
+ # API Contract
 ## Sistem Inventory & Penjualan Aneka Snack Minang
 
 | Atribut | Nilai |
@@ -55,7 +55,7 @@ POST /api/production-batches
 9. [Balance Stock](#9-balance-stock)
 10. [Walk-in Sale](#10-walk-in-sale)
 10.A. [Checkout + FOC](#10a-checkout--foc)
-11. [Refund](#11-refund)
+11. [Retur Barang (Swap)](#11-retur-barang-swap)
 12. [Trip Expense](#12-trip-expense)
 13. [Receivable](#13-receivable)
 14. [Dashboard & Forecast](#14-dashboard--forecast)
@@ -250,7 +250,7 @@ yang membocorkan role sebuah email.
       "phone": "+628123456789",
       "role": {
         "name": "OWNER",
-        "permissions": ["outlet:approve", "refund:approve", "dashboard:view_owner", "..."]
+        "permissions": ["outlet:approve", "receipt:void", "dashboard:view_owner", "..."]
       }
     }
   },
@@ -273,7 +273,7 @@ Body TANPA field token (di-strip, `@JsonInclude(NON_NULL)`):
       "phone": "+628123456789",
       "role": {
         "name": "OWNER",
-        "permissions": ["outlet:approve", "refund:approve", "dashboard:view_owner", "..."]
+        "permissions": ["outlet:approve", "receipt:void", "dashboard:view_owner", "..."]
       }
     }
   },
@@ -547,10 +547,18 @@ barunya). `permissionIds` tak dikenal → 404, tidak ada yang diubah.
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| GET | `/categories` | Any logged-in | Paginated |
-| POST | `/categories` | `product:create` | |
-| PUT | `/categories/{id}` | `product:update` | |
-| DELETE | `/categories/{id}` | `product:delete` | Soft delete |
+| GET | `/categories` | `category:read` | Paginated |
+| GET | `/categories/{id}` | `category:read` | |
+| POST | `/categories` | `category:create` | |
+| PUT | `/categories/{id}` | `category:update` | |
+| DELETE | `/categories/{id}` | `category:delete` | Soft delete |
+
+> **Izin dikoreksi 12 Agu 2026.** Mutasinya dulu menumpang `product:*` sementara kedua
+> endpoint BACA-nya tidak dijaga sama sekali — satu-satunya master data dalam keadaan itu.
+> Alasan pemisahannya sama persis dengan yang sudah membuat `price_code:*` berdiri
+> sendiri: kategori memasok awalan kode SKU dan menentukan pengelompokan katalog, jadi
+> siapa yang boleh mengubahnya adalah pertanyaan tersendiri — bukan akibat sampingan izin
+> produk. Akses efektif tiap peran TIDAK berubah (V003 §9.11).
 
 **Body Create:** `{ "name": "Keripik", "skuPrefix": "KRP", "description": "..." }`
 
@@ -719,6 +727,55 @@ satu elemen daftar (termasuk `provinceName`, `priceCodeId`, `priceCodeName`).
 #### PUT `/outlets/{id}` (`outlet:update`)
 #### DELETE `/outlets/{id}` (`outlet:delete`, Owner only) → soft delete
 
+Ditolak **422 `OUTLET_HAS_OUTSTANDING_RECEIVABLE`** bila outlet masih punya invoice
+`UNPAID`/`PARTIAL`. Piutangnya harus dilunasi lebih dulu.
+
+Ditolak **422 `OUTLET_HAS_ACTIVE_TRIP`** bila outlet masih jadi perhentian trip
+`PLANNED`/`IN_PROGRESS`. Tripnya harus ditutup lebih dulu. Piutang diperiksa **lebih
+dulu** — uang mendahului jadwal.
+
+> **Ditambahkan 14 Agu 2026, dan yang membuatnya perlu adalah layar piutang (UC-O-20).**
+> Hapus outlet adalah SOFT delete: barisnya cuma ditandai `deleted_at` lalu disembunyikan
+> `@SQLRestriction` dari setiap query berikutnya — sedangkan `sales.invoices` tidak ikut
+> tersentuh. Akibatnya tagihannya tetap muncul di `/owner/receivables` sebagai baris yang
+> `OutletClient` tak bisa lagi menerjemahkan namanya: pekerjaan penagihan yang tak bisa
+> dikenali dari layar mana pun, dan uangnya nyata.
+>
+> Bentuknya mengikuti guard yang SUDAH ada, bukan mekanisme baru: `RouteServiceImpl.delete`
+> menolak lewat `TripClient.existsActiveByRouteId` (`snack-master` → `snack-trip-client`).
+> Guard ini pola yang sama dengan modul tujuan berbeda — `snack-master` →
+> `snack-sales-client`. FK lintas modul memang sengaja dilepas (PDD §2.4.2), jadi kontrak
+> client adalah satu-satunya jalur sah master mengetahui keadaan di schema `sales`.
+>
+> Hanya `UNPAID`/`PARTIAL` yang menahan. Invoice `PAID`/`VOID` adalah riwayat, dan menahan
+> penghapusan selamanya hanya karena outlet pernah bertransaksi membuat outlet lama
+> menumpuk tanpa cara membersihkannya — argumen yang sama persis dipakai `TripClient`
+> untuk mengecualikan trip `CLOSED`.
+>
+> **Trip aktif kini IKUT menahan** (guard kedua, 15 Agu 2026). Blok ini sebelumnya
+> menutup dengan "trip aktif sengaja TIDAK ikut menahan"; itu meninggalkan lubang yang
+> nyata: outlet yang selalu bayar tunai punya piutang nol, jadi guard pertama
+> meloloskannya — termasuk di tengah trip yang sedang berjalan. Karena hapusnya SOFT,
+> perhentian di rute yang sedang disusuri sales lalu kehilangan namanya di tengah jalan
+> (`OutletClient` tak bisa lagi menerjemahkan `outlet_id`-nya). Sisi RUTE sudah ditutup
+> sejak `RouteServiceImpl.delete`; ini menutup sisi OUTLET, pintu kedua ke kerusakan yang
+> sama.
+>
+> **Guard-nya dirakit di `snack-master`, bukan ditanyakan sebagai satu pertanyaan ke modul
+> trip.** `trip.trips` menunjuk RUTE, bukan outlet — modul trip tidak menyimpan satu pun
+> `outlet_id` — sehingga arah "trip, apakah outlet ini perhentianmu?" buntu tanpa trip
+> lebih dulu bertanya balik ke master. Hubungan outlet→rute justru dimiliki master
+> (`master.route_outlets`), jadi urutannya: master menerjemahkan outlet jadi daftar
+> `route_id`, lalu bertanya SEKALI ke `TripClient.countActiveByRouteIds` — method yang
+> sudah ada, dipakai ulang apa adanya supaya permukaan kontrak lintas modul tidak
+> bertambah dan arti "aktif" (`PLANNED` + `IN_PROGRESS`) tetap satu dengan guard hapus
+> rute. Daftar rute kosong berhenti di master, tanpa menyentuh modul trip sama sekali.
+>
+> **Rute ter-soft-delete disaring EKSPLISIT** (`ro.route.deletedAt is null`). `@SQLRestriction`
+> terpasang di entity `Route`, bukan di `RouteOutlet`, jadi menyeberang lewat `ro.route`
+> tetap mengembalikan rute yang sudah dihapus — dan sebuah outlet bisa tertahan oleh rute
+> yang tak tampil di layar mana pun, yakni penolakan yang mustahil diselesaikan pengguna.
+
 ### 4.6 Price Codes (Harga Outlet)
 
 Harga ditetapkan per **golongan pelanggan**, bukan per toko. Sebuah *price code*
@@ -739,10 +796,18 @@ berubah):
 3. outlet **tanpa** price code → `base_price` untuk seluruh produk.
 
 Otorisasi memakai keluarga permission **`price_code:*`** (ter-seed §9.1),
-SENGAJA bukan `product:*`: WAREHOUSE_STAFF memegang `product:create/read/update`,
-sehingga price code yang menumpang keluarga produk berarti staf gudang bisa
-menaikkan harga jual. V002 mengecualikan `price_code` dari aturan grant warehouse
-maupun sales — praktisnya OWNER-only, termasuk GET.
+SENGAJA bukan `product:*`. Pemicu aslinya: WAREHOUSE_STAFF dulu memegang
+`product:create/update`, sehingga price code yang menumpang keluarga produk berarti staf
+gudang bisa menaikkan harga jual.
+
+> **Pemicu itu hilang 13 Agu 2026** — `product:create/update` dicabut dari warehouse
+> (amandemen PRD FR-MD-02). Pemisahannya **tetap dipertahankan**: penetapan harga jual
+> adalah wewenang yang berbeda jenis dari pengelolaan katalog, dan menggabungkannya
+> kembali berarti setiap peran yang kelak diberi hak menyunting produk otomatis ikut bisa
+> mengubah harga — persis kelas kesalahan yang baru saja dibersihkan.
+
+V003 mengecualikan `price_code` dari aturan grant warehouse maupun sales — praktisnya
+OWNER-only, termasuk GET.
 
 #### GET `/price-codes` (`price_code:read`) — paginated
 Query: `?search=` (cocok **kode ATAU nama**), `page`, `size`, `sort`.
@@ -913,7 +978,11 @@ Opname van di akhir trip dikerjakan gudang saat van kembali (lewat `POST /stock/
 
 ### 5.1 Production Batches
 
-#### POST `/production-batches` (`stock:movement`)
+#### POST `/production-batches` (`production_batch:create`)
+
+> **Izin dikoreksi 12 Agu 2026.** Dulu `stock:movement`, yang juga membuka mutasi manual
+> tanpa dokumen. Batch produksi menerbitkan dokumennya sendiri
+> (`stock.production_batches` ber-`doc_no`), jadi ia layak keluarga sendiri (V003 §9.11).
 **Headers:** `X-Idempotency-Key: <uuid>`
 
 **Request:**
@@ -1016,6 +1085,31 @@ mudah menyimpang begitu satu layar lupa mengecualikan `SPOILED`, dan conventions
 memang menuntut angka agregat datang dari backend. Produk tanpa satu pun baris saldo
 mengembalikan nol di semua kolom, bukan 404.
 
+### 5.5 GET `/stock/locations` (`stock:view`) — **TERSEDIA** (12 Agu 2026)
+
+Query: `?type=WAREHOUSE|VAN|CARGO_IN_TRANSIT|CARGO_TITIP&isActive=true` — keduanya opsional.
+
+**Daftar polos, bukan `PageResponse`** (pola `/stock/balances/low-stock`): instalasi ini punya
+satu gudang dan beberapa van, dan memaksakan paginasi untuk dua baris hanya memaksa setiap
+pemanggil membongkar amplop demi mengisi satu dropdown. Terurut nama supaya susunannya tidak
+berubah tiap kali dimuat.
+
+```json
+[ { "id":"...", "type":"VAN", "name":"Van Sales A", "ownerUserId":"...", "isActive":true } ]
+```
+
+`ownerUserId` hanya terisi bila `type=VAN`. `metadata` sengaja TIDAK ikut — isinya JSON bebas
+milik modul stok (keterangan tempat titip), dan layar yang menampilkannya akan mulai
+bergantung pada bentuk yang sengaja dibiarkan bebas.
+
+> **Kenapa ada.** `POST /trips` mewajibkan `vanLocationId`, sementara sebelum ini tidak satu
+> pun endpoint pernah memajang daftar lokasi — form "Buat trip" secara harfiah tidak bisa
+> diselesaikan. `stock:view`, bukan `stock:movement`: membaca daftar van bukan kemampuan
+> mengubah stok, dan sales memang memilikinya.
+
+**Seed** menyediakan tiga lokasi: satu `WAREHOUSE`, satu `VAN`, dan satu `CARGO_IN_TRANSIT`
+(V008). Lokasi `CARGO_TITIP` TIDAK di-seed — ia lahir on-demand dari `POST /stock/titips`.
+
 ### 5.4 Stock Opname
 
 #### POST `/stock/opnames` (`stock:opname`)
@@ -1055,6 +1149,30 @@ Paginated. Tiap opname menyertakan `items` (systemQty, actualQty, discrepancy).
 
 ## 6. Trip & Cargo
 
+> **Seluruh bagian ini TERSEDIA sejak 12 Agu 2026.** Enam koreksi yang ikut dilakukan saat
+> mengimplementasikannya, supaya dokumen dan kode tidak berselisih:
+>
+> 1. **`sourceLocationId` WAJIB** di `POST /trips/{id}/van-loadings` dan `POST /cargo/shipments`.
+>    Dulu tidak disebutkan sama sekali, seolah gudang asalnya bisa ditebak. Instalasi ini
+>    kebetulan punya satu gudang — menebak dari fakta itu berarti dokumennya diam-diam salah
+>    lokasi begitu gudang kedua dibuka.
+> 2. **`createdTz` WAJIB** di van-loading, cargo pickup, top-up, titip, dan titip-pickup —
+>    keempat tabelnya kini punya kolom `created_tz` (V009). Movement yang lahir dari dokumen
+>    ini MEWARISI zonanya; pengambilan cargo mewarisi zona LOKET, bukan zona pengiriman.
+> 3. **`POST /cargo/shipments/{id}/pickup` tidak lagi menerima `titipItems`.** Bila van penuh,
+>    sisanya dititipkan lewat `POST /stock/titips` yang berdiri sendiri. Satu endpoint yang
+>    menerbitkan dua dokumen berbeda jenis membuat titip yang lahir di sana tak bisa dibatalkan
+>    tanpa membatalkan pengambilannya.
+> 4. **`POST /stock/titip-pickups` berbentuk `{titipId, items:[{titipItemId, qty}]}`** — per
+>    BARIS, bukan per produk: satu produk bisa dititipkan dalam beberapa kemasan.
+> 5. **Guard tutup trip menghitung SEMUA kondisi** (GOOD+OBBF+SPOILED), bukan hanya yang layak
+>    jual. Van bersisa barang rusak tidak boleh lolos ditutup — saldonya akan menggantung di
+>    lokasi milik trip yang sudah selesai.
+> 6. **Komponen refund dibuang dari rekonsiliasi setoran.** Rumusnya kini
+>    `seharusnya_setor = Σ tunai − Σ expense`; refund dikeluarkan dari cakupan MVP
+>    (keputusan 12 Agu 2026, retur diselesaikan lewat swap). §11 dibiarkan apa adanya —
+>    tidak ada kode yang membacanya.
+
 Bagian trip dan cargo menampung sejumlah perubahan dari pendalaman alur bisnis (Juli 2026). Endpoint barunya ada di beberapa tempat: permintaan top-up (§6.3), titip barang (§6.4), swap (§11.5), penolakan outlet (§4.5), serta bentuk packing list pada van loading dan cargo.
 
 Stok van dikosongkan setiap trip. Van loading mengisi dari nol, dan saat trip ditutup gudang menghitung opname van, mengembalikan barang yang masih layak ke gudang, lalu mencatat barang rusak sebagai kerugian sampai van kosong. Opname van dilakukan gudang lewat `POST /stock/opnames` (dengan lokasi van dan trip terkait), bukan sales. Penutupan trip lewat `POST /trips/{id}/close` mencatat pencocokan setoran: sistem menghitung angka yang seharusnya disetor (tunai penjualan dikurangi biaya), lalu owner mencocokkannya.
@@ -1067,7 +1185,7 @@ Permintaan top-up lewat `POST /topup-requests`: sales mengajukan, gudang mendapa
 
 Swap (tukar barang atas penjualan langsung) lewat `POST /swaps` dengan foto wajib. Tiap item menghasilkan sepasang pergerakan stok: barang rusak masuk van, barang bagus keluar. Uang tidak berubah dan invoice asalnya tetap.
 
-Beberapa hal lain. Konsinyasi dihitung pada trip berikutnya, jadi quotation yang masih menunggu bisa melintasi batas trip. Pembayaran (`POST /receipts`) berdiri sendiri tanpa perlu terikat kunjungan, sehingga boleh dilakukan sebelum atau sesudah checkout. Urutan kegiatan di outlet: check-in, balance stock, stock in slip, cetak dokumen, lalu checkout (FOC dan catatan). Untuk kasus khusus: invoice hanya bisa dibatalkan lewat pembatalan kunjungan; penolakan outlet lewat `POST /outlets/{id}/reject`; cargo tidak lagi punya status "tiba" tersendiri; kunjungan tidak lagi punya status "sedang berjalan"; refund tunai mengurangi kas saat diminta, sedangkan refund kredit berlaku saat disetujui.
+Beberapa hal lain. Konsinyasi dihitung pada trip berikutnya, jadi quotation yang masih menunggu bisa melintasi batas trip. Pembayaran (`POST /receipts`) berdiri sendiri tanpa perlu terikat kunjungan, sehingga boleh dilakukan sebelum atau sesudah checkout. Urutan kegiatan di outlet: check-in, balance stock, stock in slip, cetak dokumen, lalu checkout (FOC dan catatan). Untuk kasus khusus: invoice hanya bisa dibatalkan lewat pembatalan kunjungan; penolakan outlet lewat `POST /outlets/{id}/reject`; cargo tidak lagi punya status "tiba" tersendiri; kunjungan tidak lagi punya status "sedang berjalan"; dan refund **dicabut seluruhnya** 14 Agu 2026 (§11) sehingga tak ada jalur uang keluar di lapangan sama sekali.
 
 ### 6.1 Trips
 
@@ -1095,13 +1213,57 @@ Beberapa hal lain. Konsinyasi dihitung pada trip berikutnya, jadi quotation yang
 }
 ```
 
-#### GET `/trips`
+#### GET `/trips` (`trip:read`)
 Query: `?salesUserId=...&status=IN_PROGRESS&page=0`
 
-#### GET `/trips/{id}`
+> **Izin dikoreksi 12 Agu 2026.** Dulu `trip:create`, dengan alasan "yang boleh membuat
+> trip adalah yang boleh melihat daftarnya". Alasan itu gugur begitu layar gudang digarap:
+> **muat van adalah pekerjaan gudang** dan gudang harus bisa MEMILIH trip mana yang
+> dimuat — sementara membuat trip tetap wewenang Owner. Selama keduanya satu izin, staf
+> gudang tidak punya satu pun cara sah membaca daftar trip. `trip:read` diberikan ke
+> OWNER + WAREHOUSE_STAFF saja (V003 §9.11), TIDAK ke sales: endpoint ini tak menyaring
+> per-pemilik.
+
+#### GET `/trips/{id}` (`trip:read`)
 Detail trip + ringkasan (total sales, total expense, dst.).
 
-#### POST `/trips/{id}/van-loadings` (Warehouse, `stock:movement`)
+#### GET `/trips/current` (`trip:read_own`) — pintu masuk aplikasi sales
+Trip yang sedang dijalani **pemanggil**. Tanpa parameter apa pun.
+
+Membalas trip `IN_PROGRESS` milik pemanggil; bila tak ada, trip `PLANNED` dengan
+`plannedStartDate` TERDEKAT (tie-break `id`, supaya jawabannya tidak berganti-ganti antar
+permintaan). Bila tak ada keduanya → **`200` dengan `data: null`**, bukan 404: antar-trip
+adalah keadaan normal setiap pergantian trip, dan menjadikannya kesalahan memaksa klien
+memperlakukan hari biasa sebagai kegagalan.
+
+Bentuk `data` = `TripResponse` yang sama dengan `GET /trips` — **tanpa `summary`**.
+
+> **Kenapa endpoint & izin TERSENDIRI (13 Agu 2026).** V003 §9.11 menolak memberikan
+> `trip:read` kepada sales dengan dua alasan yang masih berlaku persis: `GET /trips` tidak
+> menyaring per-pemilik, dan `GET /trips/{id}` membawa `summary` berisi kas & piutang
+> SELURUH trip. Endpoint ini menutup keduanya lewat BENTUK, bukan tambalan — `salesUserId`
+> diambil dari token dan tidak pernah dari parameter, sehingga sales secara konstruksi
+> mustahil menanyakan trip orang lain; dan `TripResponse` memang tak punya `summary`.
+> Tanpa endpoint ini mobile tidak punya satu pun cara sah mengetahui trip mana yang sedang
+> dijalaninya, padahal SELURUH mutasi lapangan membawa `tripId`.
+>
+> Action izinnya `read_own`, BUKAN `read`: aturan seed V003 menyapu
+> `p.action IN (…, 'read')` untuk gudang & sales, jadi izin ber-action `read` yang
+> ditambahkan di sana akan ikut terbagi ke gudang secara diam-diam.
+>
+> Namanya `current`, bukan `active`: `TripClient` sudah memakai kata "aktif" untuk dua arti
+> berbeda di modul ini (`PLANNED`+`IN_PROGRESS` pada guard hapus rute, `IN_PROGRESS` saja
+> pada KPI dashboard), dan menumpang kata yang sama untuk arti ketiga adalah jebakan bagi
+> pembaca berikutnya.
+
+#### POST `/trips/{id}/van-loadings` (Warehouse, `van_loading:create`)
+
+> **Izin dikoreksi 12 Agu 2026.** Dulu `stock:movement` — izin yang JUGA membuka
+> `POST /stock/movements`, yaitu mutasi manual tanpa dokumen (`docNo` & `refId` null).
+> Selama keduanya satu izin, "boleh memuat van" diam-diam berarti "boleh mengarang saldo
+> stok tanpa jejak yang bisa dilacak balik". Muat van menerbitkan dokumennya sendiri
+> (`trip.trip_van_loadings`), jadi ia layak keluarga sendiri — sejajar `cargo:create` dan
+> `titip:create` (V003 §9.11).
 **Request** — `items[]` berupa packing list per kardus/plastik; qty dalam pcs, hanya barang GOOD,
 boleh beberapa baris untuk produk yang sama (isi kardus bisa berbeda-beda):
 ```json
@@ -1120,6 +1282,28 @@ boleh beberapa baris untuk produk yang sama (isi kardus bisa berbeda-beda):
 **Response 201:** loading + stock movement `TRANSFER` **diagregasi per (produk, kondisi)** (mis. 178 pcs sanjai
 dari 2 kardus) OUT warehouse, IN van. Trip status → `IN_PROGRESS`. Stok kurang di gudang → 422 STOCK_INSUFFICIENT.
 
+#### GET `/trips/{id}/van-loadings` (`van_loading:read`)
+
+> **Ditambahkan 13 Agu 2026.** Sebelumnya isi van tidak bisa dibaca dari mana pun: yang ada
+> hanya `GET /stock/balances?locationId=`, dan saldo stok menjawab pertanyaan yang BERBEDA —
+> movement diagregasi per (produk, kondisi), sehingga "178 pcs sanjai" tak lagi menyebutkan
+> Kardus A dan Kardus B. Label kemasan itulah yang dicocokkan orang terhadap barang fisik.
+>
+> **Izinnya keluarga sendiri, bukan `trip:read`** (V003 §9.11): satu izin menjaga dua sumber
+> daya membuat hak membaca packing list mustahil dicabut tanpa mencabut hak membaca daftar
+> trip. Diberikan ke OWNER + WAREHOUSE_STAFF; sales cukup `stock:view` untuk sisa muatan.
+
+Riwayat muat sebuah trip, **terbaru dulu**, tanpa halaman — satu trip hanya punya
+segelintir dokumen (muat awal + susulan).
+
+**Response 200:** array `VanLoadingResponse` (bentuk sama dengan response POST).
+
+> **`sourceLocationId` selalu `null` di sini.** Gudang asal tidak disimpan di
+> `trip.trip_van_loadings`; ia hanya hidup di movement yang lahir dari dokumen ini.
+> Menebaknya dari "gudang satu-satunya" akan membuat riwayat diam-diam salah lokasi begitu
+> gudang kedua dibuka — mengaku tidak tahu lebih jujur. Klien karena itu tidak boleh
+> memajangnya.
+
 #### POST `/trips/{id}/close` (`trip:close`, Owner)
 **Headers:** `X-Idempotency-Key`
 
@@ -1135,7 +1319,7 @@ dari 2 kardus) OUT warehouse, IN van. Trip status → `IN_PROGRESS`. Stok kurang
   "notes": "Setoran terverifikasi"
 }
 ```
-Sistem menghitung `seharusnya_setor = Σ tunai penjualan − Σ expense − Σ refund CASH`; owner mencocokkan dengan
+Sistem menghitung `seharusnya_setor = Σ tunai penjualan − Σ expense` (komponen refund dicabut 14 Agu 2026, §11); owner mencocokkan dengan
 `cashDeposited` fisik.
 
 **Response 200:**
@@ -1211,7 +1395,7 @@ Query: `?tripId=...&status=IN_TRANSIT`
 > domain (`topup:*`, `cargo:*`, `titip:*`, seed V003 §9.10), bukan dengan memberi sales
 > `stock:movement`: izin itu juga membuka `POST /stock/movements` manual, yaitu
 > kemampuan mengarang mutasi stok sesukanya. Pembagiannya meniru
-> `refund:create` vs `refund:approve` — yang mengajukan dan yang memenuhi dipisah.
+> `topup:create` vs `topup:fulfill` — yang mengajukan dan yang memenuhi dipisah.
 
 #### POST `/topup-requests` (Sales, `topup:create`) — *idempotent*
 Sales minta tambahan stok dari lapangan saat van menipis → notifikasi `TOPUP_PENDING` ke warehouse.
@@ -1370,7 +1554,7 @@ diberikan dalam rangka transaksi yang ternyata tidak jadi.
 
 **Perlakuan receipt (direvisi 12 Agu 2026).** Aturan lama berbunyi "bila invoice sudah punya
 receipt → activity tak bisa di-cancel, selesaikan lewat swap/refund". Itu buntu: swap mengurus
-barang dan refund mengurus pengembalian uang, sehingga receipt yang **salah input** tidak punya
+barang dan refund (yang kini pun sudah dicabut, §11) mengurus pengembalian uang, sehingga receipt yang **salah input** tidak punya
 jalan koreksi mana pun. Penggantinya:
 
 > Cancel mem-void receipt yang alokasinya **HANYA** menyentuh invoice milik activity ini.
@@ -1498,6 +1682,15 @@ Query: `?outletId=...&status=PENDING&tripId=...&page=0`
 Detail dengan items.
 
 ### 8.4 GET `/invoices` (`invoice:read`) — **TERSEDIA**
+
+> **Filter `activityId` ditambahkan 14 Agu 2026.** Ia menyaring MENEMBUS quotation
+> (`invoice → quotation → activity`), sebab `sales.invoices` tidak punya `activity_id`
+> sendiri — dan sengaja tidak diberi: rantai itu sudah ada, dan menduplikasinya berarti
+> dua sumber kebenaran yang bisa menyimpang. `activityId` ikut memenuhi syarat lingkup.
+>
+> Yang membuatnya perlu: halaman detail kunjungan butuh invoice **penuh beserta
+> `items`**, sedangkan ringkasan `QuotationResponse.invoice` hanya membawa empat field
+> tanpa satu pun baris produk.
 Query: `?outletId=...` **atau** `?tripId=...` (salah satu **wajib**), `page`, `size`.
 Berhalaman; terbaru dulu.
 
@@ -1514,9 +1707,23 @@ sendiri dua angka uang (conventions.md §1).
 Tanpa `outletId` MAUPUN `tripId` → **400 `VALIDATION_FAILED`**, pesan
 `"Sebutkan outletId atau tripId"`.
 
-Belum tersedia: filter `?status=`, `?dueBefore=`, dan daftar benar-benar TANPA lingkup
-(membuka daftar tanpa lingkup berarti memutuskan bentuk paginasi & filternya sekarang,
-tanpa layar yang mengujinya — TECH_DEBT T-4).
+> **Filter `?status=` ditambahkan 14 Agu 2026** untuk halaman
+> `/owner/receivables/[outletId]`, yang menanyakan "invoice mana yang masih beredar di
+> outlet ini": `?outletId=…&status=UNPAID&status=PARTIAL` (boleh berulang maupun
+> dipisah koma). Ia BUKAN lingkup — `outletId`/`tripId`/`activityId` tetap wajib salah
+> satu.
+>
+> Saat parameternya tidak dikirim, service mengisi SELURUH nilai `InvoiceStatus`, bukan
+> melewati predikatnya. Sebabnya teknis dan mudah terlewat: `in :statuses` dengan
+> koleksi kosong bukan SQL yang sah, dan `:statuses is null` tidak bisa diandalkan pada
+> parameter koleksi.
+>
+> Endpoint ini ada karena §13.2 sengaja TIDAK dibuat — satu jalur baca invoice, bukan
+> dua yang aturannya bisa menyimpang.
+
+Belum tersedia: filter `?dueBefore=` dan daftar benar-benar TANPA lingkup (membuka
+daftar tanpa lingkup berarti memutuskan bentuk paginasi & filternya sekarang, tanpa
+layar yang mengujinya — TECH_DEBT T-4).
 
 **Response 200:**
 ```json
@@ -1552,7 +1759,13 @@ dikembalikan supaya layar menuliskan periode yang BENAR-BENAR dihitung server.
 
 Dipetakan sebagai path statis, bukan `/invoices/{id}` yang kebetulan bernama "summary".
 
-### 8.5 POST `/receipts` (Payment, `receipt:create`)
+### 8.5 POST `/receipts` (Payment, `receipt:create`) — **BELUM ADA**
+
+Jalur SALES LAPANGAN: sales menagih di outlet, di dalam sebuah trip. Menunggu alur
+kunjungan → quotation → invoice yang belum digarap (TECH_DEBT T-2). **`tripId` tetap
+WAJIB bila kelak dibuat** — pembayaran tanpa trip punya endpointnya sendiri (§8.5a), dan
+melonggarkan yang ini membuat permintaan sales yang kehilangan `tripId` (bug klien, entri
+outbox rusak) diam-diam melahirkan kuitansi kantor alih-alih ditolak.
 
 Multi-invoice allocation, sistem auto-alokasi FIFO oldest-first.
 
@@ -1599,23 +1812,175 @@ Multi-invoice allocation, sistem auto-alokasi FIFO oldest-first.
 - Loop: alokasi `min(remainingAmount, invoice.outstanding)` ke invoice. Update invoice.paid_amount. Update invoice.status.
 - Stop saat `remainingAmount == 0`.
 
-### 8.6 GET `/receipts`
-Query: `?outletId=...&tripId=...&status=ACTIVE|VOID&dateFrom=...&dateTo=...&page=0`
+### 8.5a POST `/receipts/office` (`receipt:create_office`, **Owner**) — **TERSEDIA (15 Agu 2026)**
 
-Tanpa `status`, **keduanya dikembalikan**. Receipt `VOID` sengaja tidak disembunyikan:
-ia bagian dari jejak audit, dan menyembunyikannya membuat pembatalan tak bisa ditelusuri.
-Yang wajib mengabaikannya adalah perhitungan uang (§8.4b, §13, setoran trip §6.1).
+Mencatat pembayaran yang masuk **rekening / tangan owner di kantor** — tanpa trip.
 
-### 8.7 GET `/receipts/{id}`
-Detail receipt + allocations + evidences, termasuk `status`, `voidedAt`, `voidedByUserName`,
-dan `voidReason` bila sudah di-void.
+> **Kenapa endpoint ini ada.** Selama ~2 bulan tidak ada satu pun trip, sementara outlet
+> tetap melunasi tagihannya lewat transfer. Pembayaran yang benar-benar terjadi itu tidak
+> punya baris yang sah untuk ditempati — `receipts.trip_id` dulu NOT NULL — sehingga
+> invoice-nya tak pernah berpindah ke `PARTIAL`/`PAID` dan `/owner/receivables` memajang
+> tunggakan yang **sudah dibayar**, selamanya.
 
-### 8.8 POST `/receipts/{id}/void` (`receipt:void`, **Owner only**) — **BELUM ADA**
+> **Kenapa endpoint TERPISAH, bukan `tripId` opsional di §8.5.** Dua alasan, dan keduanya
+> berdiri sendiri. (1) Melonggarkan §8.5 membuat permintaan sales yang KEHILANGAN `tripId`
+> — bug klien, entri outbox yang rusak — diam-diam melahirkan kuitansi kantor alih-alih
+> ditolak. (2) Izinnya beda peruntukan: `receipt:create_office` milik owner (dikecualikan
+> dari sapuan SALES_STAFF di V003), `receipt:create` milik sales. Satu endpoint tidak bisa
+> menyandang keduanya tanpa membiarkan yang satu menyamar jadi yang lain.
+
+**Headers:** tidak ada yang khusus. **`X-Idempotency-Key` sengaja TIDAK diwajibkan** —
+header itu melayani outbox mobile yang mengantre mutasi lalu mengirim ulang saat sinyal
+kembali; owner di web menekan tombol satu kali dan langsung melihat hasilnya.
+
+**Request:**
+```json
+{
+  "outletId": "...",
+  "selectedInvoiceIds": ["...invoice-A", "...invoice-B"],
+  "cashAmount": 0,
+  "transferAmount": 250000,
+  "transferRef": "BCA-20260815-00912",
+  "notes": "Transfer pelunasan dua tagihan tertunggak",
+  "createdTz": "Asia/Jakarta"
+}
+```
+
+**Tiga field yang SENGAJA tidak ada**, dan ketiadaannya yang menjelaskan endpoint ini:
+
+1. **`tripId`** — pembayaran ini tidak lahir dari trip mana pun. Kolomnya di DB jadi
+   **nullable sejak 15 Agu 2026**, dan NULL di situ berarti *"tidak lahir dari trip"*,
+   bukan data yang kurang lengkap. Rekonsiliasi setoran trip tetap benar tanpa penjaga
+   tambahan: `sumByTrips` menyaring `tripId in :tripIds`, dan NULL tak pernah cocok dengan
+   `IN` apa pun.
+2. **`evidenceUrls`** — backend belum punya penyimpanan berkas sama sekali (TECH_DEBT
+   T-13). Meminta bukti unggahan berarti menjanjikan sesuatu yang **pasti hilang**;
+   `transferRef` adalah bukti yang benar-benar bisa disimpan dan benar-benar bisa
+   dicocokkan ke mutasi rekening.
+3. **`isWalkIn`** — walk-in selalu terjadi di dalam trip, jadi ia mustahil lahir dari sini.
+
+**Validation** (semuanya di service, supaya galatnya 400/422 bermakna dan bukan 500 dari
+CHECK di DDL):
+- `cashAmount + transferAmount > 0` dan **≤ Σ sisa tagihan invoice terpilih**. Kelebihan
+  bayar **ditolak**, tidak disimpan sebagai saldo — tempat menampungnya memang tidak ada
+  lagi (`customer_credit_balances` dicabut 14 Agu 2026, §13.3).
+- `transferRef` **wajib** bila `transferAmount > 0`. String kosong ikut ditolak: ia lolos
+  CHECK (bukan NULL) sementara maknanya sama saja.
+- **Tunai DAN transfer boleh sama-sama terisi** — owner kadang menerima sebagian tunai
+  langsung di kantor.
+- Semua `selectedInvoiceIds` harus **milik `outletId`** dan berstatus `UNPAID`/`PARTIAL`.
+  Invoice milik outlet lain ditolak, bukan disaring diam-diam: dibuang tanpa suara, ia akan
+  terbayar oleh uang outlet ini dan pembayarannya lalu tampak lebih kecil dari yang disetor.
+
+**Alokasi:** FIFO oldest-first di antara invoice terpilih, **aturan yang sama persis dengan
+§8.5** — bukan aturan kedua. `doc_no` berprefiks **`OR`**, sama pula: ini memang kuitansi,
+dan tabelnya pun tabel yang sama.
+
+**Response 201** — `ReceiptResponse` yang SAMA dengan §8.6 (tidak ada bentuk kedua), dengan
+`tripId: null` dan `evidenceUrls: []`.
+
+**Error:**
+- **400 `VALIDATION_FAILED`** — nominal nol/negatif, melebihi sisa tagihan, `transferRef`
+  kosong padahal ada transfer, invoice bukan milik outlet itu, atau invoice ber-status
+  selain `UNPAID`/`PARTIAL` (hari ini: `VOID`).
+- **422 `INVOICE_ALREADY_PAID`** — ada invoice terpilih yang sudah lunas.
+- **404 `RESOURCE_NOT_FOUND`** — ada id invoice yang tidak ada.
+
+> **Tunai kantor TIDAK masuk KPI "Kas Belum Disetor" (§14.1).** `sumCashAmount` menyaring
+> `tripId IS NOT NULL`: uang yang diterima owner sendiri tidak pernah singgah di tangan
+> sales, jadi menghitungnya sebagai "belum disetor" membuat owner menagih setoran kepada
+> **dirinya sendiri** — dan angkanya takkan pernah bisa dinolkan oleh penutupan trip mana
+> pun. Saringan `status = ACTIVE` ditambahkan bersamaan: sampai 15 Agu 2026 KPI itu masih
+> menjumlahkan seluruh baris termasuk yang di-void, sementara `sumByTrips` sudah
+> menyaringnya — dua angka dari satu kejadian yang sama yang bisa saling bertentangan.
+
+### 8.6 GET `/receipts` (`invoice:read`) — **TERSEDIA (14 Agu 2026)**
+
+Query: `?invoiceId=&tripId=&outletId=&status=ACTIVE|VOID&dateFrom=&dateTo=&page=0&size=20`
+
+> **LINGKUP WAJIB — salah satu dari `invoiceId` / `tripId` / `outletId`.** Tanpa ketiganya
+> **400 `VALIDATION_FAILED`**. Ini BERBEDA dari `GET /foc-transactions` (§10.A.2) yang
+> sengaja boleh dipanggil polos, dan bedanya disengaja: FOC itu **laporan** se-perusahaan
+> (UC-O-22), sedangkan kuitansi adalah **lensa** per-invoice/outlet/trip. Menyamakan
+> keduanya membuka "seluruh penerimaan uang perusahaan" lewat satu URL tanpa parameter.
+
+> **`invoiceId` menyaring lewat ALOKASI, bukan kolom.** `sales.receipts` tidak punya
+> `invoice_id` — satu kuitansi boleh melunasi beberapa invoice, jadi hubungannya hidup di
+> `receipt_invoice_allocations`. **Konsekuensi yang wajib diingat implementornya:** join ke
+> tabel alokasi tanpa `distinct`/`exists` mengembalikan kuitansi yang sama sebanyak jumlah
+> alokasinya, dan itu merusak `totalElements` paginasi — bukan cuma menduplikasi baris.
+
+Tanpa `status`, **keduanya dikembalikan**. Receipt `VOID` sengaja tidak disembunyikan: ia
+bagian dari jejak audit, dan menyembunyikannya membuat pembatalan tak bisa ditelusuri.
+Yang wajib mengabaikannya adalah **perhitungan uang** (§8.4b, §13, setoran trip §6.1) —
+bukan daftarnya.
+
+**Response 200** — `PageResponse<ReceiptResponse>` POLOS, tanpa `summary` (berbeda dari
+`/expenses` dan `/foc-transactions`: tak ada satu pun layar yang menanyakan rekap kuitansi
+terpisah dari rekap piutang §13.1, dan rekap yang tak dibaca siapa pun tetap harus
+dihitung setiap permintaan).
+
+```json
+{
+  "content": [{
+    "id": "...", "docNo": "OR-0726-900002",
+    "outletId": "...", "outletName": "Toko Sumber Rejeki",
+    "tripId": "...", "isWalkIn": false,
+    "totalAmount": 410000, "cashAmount": 310000, "transferAmount": 100000,
+    "transferRef": "TRF/BSI/240612/00871",
+    "notes": "Penagihan dua tagihan berjalan: pelunasan + cicilan",
+    "receivedAt": "2026-07-05T04:00:00",
+    "receivedByUserId": "...", "receivedByUserName": "Fajri Khairan Masti",
+    "status": "ACTIVE", "voidedAt": null, "voidedByUserName": null, "voidReason": null,
+    "allocations": [
+      { "invoiceId":"...", "invoiceDocNo":"IN-0626-900001", "allocatedAmount":310000, "invoiceStatus":"PAID" },
+      { "invoiceId":"...", "invoiceDocNo":"IN-0626-900002", "allocatedAmount":100000, "invoiceStatus":"PARTIAL" }
+    ],
+    "evidenceUrls": ["https://.../bukti-transfer.jpg"],
+    "createdTz": "Asia/Jakarta"
+  }],
+  "metadata": { "page":0, "size":20, "totalElements":3, "totalPages":1, "first":true, "last":true, "empty":false }
+}
+```
+
+**Tiga hal yang mudah salah di sisi layar:**
+
+1. **`allocations` dirender sebagai DAFTAR, bukan baris pertama saja.** Kuitansi
+   multi-invoice adalah bentuk yang lazim, bukan kelainan — sales menagih sekali di outlet
+   yang punya beberapa tagihan berjalan. Menampilkan alokasi pertama saja menyembunyikan
+   ke mana sisa uangnya pergi.
+2. **`outletId`/`outletName` null pada walk-in.** Yang menandainya `isWalkIn`, dan
+   `recipientName` pembelinya ada di dokumen penjualannya, bukan di kuitansi.
+3. **`status = VOID` tetap dipajang**, ditandai jelas beserta `voidReason` &
+   `voidedByUserName`. Ini uang: jejak penerimaan yang pernah dicatat lalu dibatalkan
+   justru bagian yang harus terlihat.
+
+**Filter tanggal `dateFrom` / `dateTo`** menyaring `receivedAt`. `dateTo` **INKLUSIF** —
+batas atasnya awal hari BERIKUTNYA (eksklusif); membandingkan `receivedAt <=
+dateTo.atStartOfDay()` akan membuang seluruh kuitansi yang diterima hari itu setelah pukul
+00:00, yakni semuanya.
+
+**Rentang tanggal TIDAK memenuhi syarat lingkup.** `invoiceId`/`tripId`/`outletId` tetap
+wajib salah satu: periode saja masih membuka seluruh penerimaan uang perusahaan, hanya
+dipersempit waktunya. Keduanya penyaring yang berbeda jenis, dan yang satu tidak
+menggantikan yang lain.
+
+### 8.7 GET `/receipts/{id}` — **TIDAK DIBUAT**
+
+Sengaja tidak ada, bukan tertunda — alasannya sama persis dengan §10.A.3.
+`GET /receipts?invoiceId=` sudah membalas kuitansi **lengkap dengan alokasi dan bukti
+transfernya** dalam satu permintaan, jadi endpoint detail hanya akan jadi jalan kedua
+menuju bentuk yang identik. Bandingkan `GET /activities/{id}` yang memang perlu ada:
+halaman detail kunjungan harus bisa membedakan "tidak ada" dari "tidak ada di halaman
+ini", dan itu mustahil dijawab daftar.
+
+### 8.8 POST `/receipts/{id}/void` (`receipt:void`, **Owner only**) — **TERSEDIA (15 Agu 2026)**
 
 Membatalkan sebuah penerimaan uang yang **salah dicatat**. Sebelum endpoint ini ada, tabel
 `receipts` tidak punya status sama sekali: sekali tertulis ia permanen, dan satu-satunya
 "koreksi" adalah membuat refund — yang mengarang kejadian *"pelanggan bayar lalu kami
-kembalikan"* yang tak pernah terjadi, sekaligus mencemari laporan refund.
+kembalikan"* yang tak pernah terjadi. (Refund sendiri dicabut 14 Agu 2026, §11; void
+receipt kini SATU-SATUNYA jalan koreksi uang masuk.)
 
 **Request:** `{ "reason": "Salah ketik nominal, seharusnya 50.000" }` — **wajib**.
 
@@ -1635,15 +2000,33 @@ membuat `totalAmount` terurai penuh sehingga tidak ada uang mengambang; membalik
 menyisakan selisih antara uang yang fisiknya diterima dan yang tercatat teralokasi.
 Karena itu pembatalan pembayaran multi-invoice justru rapi lewat jalur ini.
 
-**Kenapa Owner-only.** Mengikuti pemisahan yang sudah berlaku untuk refund — sales
+**Kenapa Owner-only.** Mengikuti pemisahan yang sama seperti top-up (§6.3) — sales
 mengajukan, owner memutuskan. Membatalkan penerimaan uang sama sensitifnya dengan
 mengembalikan uang. Void receipt **tidak menggerakkan stok**, jadi penyalahgunaannya tak
 tertangkap opname van; rekonsiliasi setoran pun buta terhadapnya, sebab setoran-seharusnya
 ikut turun sebesar receipt yang di-void.
 
+**Berlaku untuk SEMUA kuitansi** — lapangan (§8.5) maupun kantor (§8.5a), ber-`tripId`
+maupun tidak. Kekeliruan pencatatan tidak mengenal asal dokumennya.
+
+**Response 200** — `ReceiptResponse` yang sudah berstatus `VOID`, lengkap dengan
+`voidReason` dan **status invoice yang BARU** di tiap `allocations[]`. Bukan `204`: layar
+perlu memajang ulang barisnya, dan memaksanya memanggil `GET /receipts` lagi hanya untuk
+itu membuat keadaan di layar sempat berbeda dari keadaan di server.
+
 **Error:**
-- **422 `RECEIPT_ALREADY_VOID`** — sudah pernah di-void.
+- **422 `RECEIPT_ALREADY_VOID`** — sudah pernah di-void. Ditolak, bukan diabaikan sebagai
+  "sudah sesuai keinginan": membalik alokasi yang SUDAH dibalik memotong `paid_amount`
+  untuk kedua kalinya, dan invoice yang benar-benar lunas akan terbaca menunggak lagi.
 - **400 `VALIDATION_FAILED`** — `reason` kosong.
+- **404 `RESOURCE_NOT_FOUND`** — kuitansinya tidak ada.
+
+> **Invoice ber-status `VOID` tidak ikut dihitung ulang** saat alokasinya dibalik.
+> Menghitung ulang statusnya dari `paidAmount` akan menghidupkannya kembali jadi `UNPAID` —
+> invoice yang sudah dibatalkan muncul lagi sebagai tagihan yang harus ditagih. Aturan
+> status invoice (`0` → `UNPAID`, `0 < paid < total` → `PARTIAL`, `= total` → `PAID`) hidup
+> di **satu** method yang dipakai jalur catat maupun jalur void; dua salinan akan menyimpang
+> pada kasus yang paling jarang diuji — pembayaran yang PERSIS melunasi, lalu dibatalkan.
 
 ---
 
@@ -1695,8 +2078,9 @@ ikut turun sebesar receipt yang di-void.
 
 #### 9.1.2 Quotation status = SUCCESS
 - Hanya stock return (movement IN ke van).
-- Tidak ada perubahan invoice. Tidak ada refund otomatis.
-- Untuk pengembalian uang, sales bisa request refund via `/refunds`.
+- Tidak ada perubahan invoice, dan **tidak ada jalur uang sama sekali**: refund dicabut
+  14 Agu 2026 (§11), jadi barang yang sudah dibayar dan diretur diselesaikan lewat
+  **swap** (§11.5) — ditukar barang, bukan dikembalikan uangnya.
 
 **Response 201:**
 ```json
@@ -1918,85 +2302,100 @@ atau body tanpa field `foc` sama sekali.
 }
 ```
 
-### 10.A.2 GET `/foc-transactions` (Laporan FOC, untuk Owner)
-Query: `?tripId=...&outletId=...&salesUserId=...&dateFrom=...&dateTo=...&page=0`
+### 10.A.2 GET `/foc-transactions` (`activity:read`) — **TERSEDIA (14 Agu 2026)**
 
-**Response 200:** `PageResponse<FocTransactionDto>` + summary:
+Query — **SELURUHNYA opsional**: `?activityId=&tripId=&outletId=&reason=&dateFrom=&dateTo=&page=0&size=20`
+
+> **Izinnya `activity:read`, bukan `dashboard:view_owner`** seperti tertulis di draf
+> sebelumnya. FOC selalu lahir dari sebuah kunjungan (`foc_transactions.activity_id`),
+> jadi hak membacanya adalah hak membaca kunjungannya. Mengunci ke `dashboard:view_owner`
+> membuat kartu FOC di halaman detail kunjungan (UC-O-18a) hanya terlihat owner —
+> pemegang `activity:read` lain membuka halaman yang sama tanpa kartu itu, dan tak ada
+> yang menjelaskan kenapa.
+>
+> **Boleh dipanggil TANPA lingkup**, berbeda dari `/invoices`, `/activities`, dan
+> `/quotations` yang mewajibkan `outletId` ATAU `tripId`. Bedanya disengaja: ketiganya
+> adalah lensa per-outlet/per-trip, sedangkan ini **laporan** — "berapa banyak barang
+> gratis keluar bulan ini" memang pertanyaan se-perusahaan, dan mewajibkan lingkup
+> membuat laporannya mustahil tanpa menyebut trip satu per satu.
+>
+> `dateTo` **inklusif**: batas atasnya `dateTo + 1 hari` (eksklusif). Membandingkan
+> `givenAt <= dateTo.atStartOfDay()` akan membuang seluruh FOC yang diberikan pada hari
+> itu setelah pukul 00:00 — yakni semuanya.
+
+**Response 200** — amplop `content` + `summary`, pola yang sama dengan `GET /expenses` (§12.2):
+
 ```json
 {
-  "content": [{ "id":"...", "docNo":"FC-0526-000001", "...":"..." }],
+  "content": {
+    "content": [{
+      "id": "...", "docNo": "FC-0826-900001",
+      "activityId": "...", "outletId": "...", "outletName": "Toko Sumber Rejeki",
+      "tripId": "...", "isWalkIn": false, "recipientName": null,
+      "reason": "SAMPLE", "totalValue": 22000, "notes": "Contoh produk baru",
+      "items": [{ "productId":"...", "productName":"Karak Kaliang 100g", "qty":2, "unitPrice":11000, "subtotal":22000 }],
+      "photos": [{ "id":"...", "photoUrl":"https://.../foc-1.jpg" }],
+      "givenAt": "2026-08-06T03:10:00",
+      "givenByUserId": "...", "givenByUserName": "Fajri Khairan Masti",
+      "createdTz": "Asia/Jakarta"
+    }],
+    "metadata": { "page":0, "size":20, "totalElements":4, "totalPages":1, "first":true, "last":true, "empty":false }
+  },
   "summary": {
     "totalValue": 350000,
     "totalTransactions": 12,
-    "byReason": {
-      "SAMPLE": 200000, "PROMO": 100000, "BONUS": 50000
-    }
+    "byReason": { "SAMPLE": 200000, "PROMO": 100000, "BONUS": 50000 }
   }
 }
 ```
 
+**Tiga hal yang mudah salah dibaca:**
+
+1. **`totalValue` adalah nilai INFORMASI, bukan pendapatan.** FOC tak pernah masuk
+   hitungan penjualan mana pun (§8.4b, §14.1). Layar WAJIB mengatakannya — angka rupiah
+   telanjang di halaman kunjungan terbaca sebagai penjualan tambahan.
+2. **`summary` dihitung atas SELURUH hasil filter, bukan atas halaman yang tampil.**
+   Menjumlahkannya di klien dari `content` akan melaporkan 20 baris pertama sebagai total
+   periode, dan tak ada yang terlihat salah di layar.
+3. **`byReason` PARSIAL** — hanya alasan yang benar-benar terpakai yang hadir. Periode
+   tanpa satu pun `COMPLAINT_COMPENSATION` tidak membawa kuncinya. Alasan yang absen
+   jangan dirender sebagai "Rp 0"; itu memberi kesan pernah ada padahal tidak.
+
+`outletId`/`outletName` **null pada FOC walk-in** — DDL memaksanya lewat CHECK
+`foc_walk_in_or_outlet`. Walk-in TETAP punya `activityId`: sejak `kind = WALK_IN` menjadi
+sebuah activity, yang hilang cuma outletnya, bukan kunjungannya.
+
 > **Catatan**: tidak ada endpoint POST untuk `/foc-transactions` standalone — semua pembuatan FOC harus melalui `POST /checkout`.
 
-### 10.A.3 GET `/foc-transactions/{id}`
-Detail FOC + items + photos (read-only).
+### 10.A.3 GET `/foc-transactions/{id}` — **TIDAK DIBUAT**
 
-## 11. Refund
+Sengaja tidak ada, bukan tertunda. `GET /foc-transactions?activityId=` sudah membalas
+FOC **lengkap dengan items & photos** dalam satu permintaan, jadi endpoint detail hanya
+akan menjadi jalan kedua menuju bentuk yang sama. Berbeda dengan
+`GET /activities/{id}` — yang memang perlu ada karena halaman detail kunjungan tak boleh
+menebak 404-nya dari "tidak ada di halaman ini".
 
-### 11.1 POST `/refunds` (`refund:create`)
-Sales request refund.
+## 11. Retur Barang (Swap)
 
-**Headers:** `X-Idempotency-Key`
-
-**Request:**
-```json
-{
-  "invoiceId": "...",
-  "refundMethod": "CASH",
-  "tripId": "...",
-  "reason": "Outlet retur 20 bungkus karena basah saat pengiriman",
-  "items": [
-    { "productId":"...", "qty":20, "unitPrice":12000, "condition":"SPOILED" }
-  ]
-}
-```
-
-**Response 201:**
-```json
-{
-  "id": "...",
-  "docNo": "RF-0526-000001",
-  "status": "PENDING_APPROVAL",
-  "totalAmount": 240000,
-  "refundMethod": "CASH"
-}
-```
-
-**Catatan:** Sebelum APPROVED, refund tidak efektif (no cash outflow, no credit balance update).
-
-### 11.2 POST `/refunds/{id}/approve` (`refund:approve`, Owner only)
-**Request:** `{ "notes": "Disetujui setelah verifikasi foto" }`
-
-**Response 200:**
-```json
-{
-  "id":"...",
-  "status":"APPROVED",
-  "approvedAt":"2026-05-31T14:00:00"
-}
-```
-
-**Side effect berdasarkan `refundMethod`:**
-- `CASH`: catat sebagai cash outflow trip (di summary trip closure, total_cash_collected berkurang).
-- `CREDIT`: tambah `customer_credit_balances.balance` outlet itu sebesar `totalAmount`.
-
-### 11.3 POST `/refunds/{id}/reject` (`refund:approve`, Owner)
-**Request:** `{ "notes": "Bukti tidak cukup" }`
-**Response 200:** status `REJECTED`. Tidak ada efek.
-
-### 11.4 GET `/refunds`
-Query: `?status=PENDING_APPROVAL&outletId=...&page=0`
-
-Untuk refund tunai, uangnya keluar saat sales memberikannya di tempat, dan persetujuan owner sifatnya sebagai catatan. Refund kredit baru berlaku setelah disetujui (menambah saldo kredit outlet). Refund sendiri jarang dipakai — retur penjualan langsung yang sudah dibayar biasanya diselesaikan lewat swap (§11.5).
+> **§11.1–11.4 Refund DICABUT (14 Agu 2026).** Endpoint `POST /refunds`,
+> `POST /refunds/{id}/approve`, `POST /refunds/{id}/reject`, `GET /refunds`, dan
+> `GET /customer-credit-balances/{outletId}` **tidak ada** — bukan "belum dibuat".
+> Tabelnya dibuang dari skema (DB_SCHEMA §3.9), izin `refund:create`/`refund:approve`
+> dicabut dari katalog, prefix dokumen `RF` dihapus, dan `REFUND_NOT_PENDING` keluar dari
+> katalog error (§16.2).
+>
+> **Sebabnya.** Refund sudah dikeluarkan dari cakupan 12 Agu 2026 karena retur
+> penjualan langsung diselesaikan lewat **swap** (§11.5) — tukar barang, nol uang.
+> Yang menuntaskan pencabutannya adalah `customer_credit_balances`: satu-satunya
+> penulisnya adalah approve refund ber-metode `CREDIT`, sehingga tanpa refund ia
+> selamanya nol — tetapi §13.1 tetap **mengurangkannya dari piutang**. Sebaris data yang
+> mustahil ada karenanya tetap sanggup memperkecil piutang yang dipajang di layar.
+>
+> **Yang menggantikannya, per kebutuhan:**
+> - barang diretur → **swap** (§11.5), atau **balance stock** untuk konsinyasi (§9);
+> - penerimaan uang salah dicatat → **void receipt** (§8.6), wewenang Owner;
+> - sistem ini **tidak punya** jalan mengembalikan uang ke outlet, dan tidak mengenal
+>   deposit/penitipan uang dari outlet.
 
 ### 11.5 Swap — Tukar Barang (`swaps`)
 
@@ -2043,7 +2442,14 @@ Bisa di-call kapan saja selama trip status `IN_PROGRESS` (real-time, tidak harus
 }
 ```
 
-**Atau multipart kalau ada foto struk:**
+**Multipart untuk foto struk BELUM DILAYANI** (12 Agu 2026). Backend belum punya satu pun
+jalur unggah/simpan berkas — tidak ada `MultipartFile`, tidak ada storage service, tidak ada
+konfigurasinya. `photoUrl` di response karena itu selalu `null`. Utang yang SAMA memblokir
+`POST /activities/{id}/photos` (§7.2), foto wajib di `/checkout` (§10.A.1), dan `/swaps`
+(§11.5) — satu keputusan untuk empat fitur, dan yang harus diputuskan lebih dulu adalah
+TEMPAT simpannya (disk lokal vs object storage), yaitu keputusan deployment. Lihat
+TECH_DEBT T-13. Bentuk yang direncanakan bila kelak digarap:
+
 ```
 POST /api/expenses
 Content-Type: multipart/form-data
@@ -2064,8 +2470,14 @@ Content-Type: multipart/form-data
 }
 ```
 
-### 12.2 GET `/expenses`
+### 12.2 GET `/expenses` (`expense:read`)
 Query: `?tripId=...&category=FUEL&dateFrom=...&dateTo=...`
+
+> **Izin dikoreksi 12 Agu 2026.** Dulu `expense:create` — izin TULIS menjaga BACA,
+> sehingga hak owner membaca rekap biaya kebetulan berasal dari hak MENCATATNYA dan
+> keduanya mustahil dipisah. Padahal yang mencatat adalah sales di lapangan, sedangkan
+> yang membaca rekapnya adalah owner di layar detail trip. `expense:read` diberikan ke
+> OWNER + SALES_STAFF (V003 §9.11).
 
 **Response 200:** list + aggregate per kategori:
 ```json
@@ -2100,8 +2512,7 @@ Query: `?outletId=...` (**wajib**).
 > ikut dihapus.
 
 Aturannya, tidak berubah dari definisi lama: hanya invoice `UNPAID`/`PARTIAL` yang
-dihitung berjalan; `netReceivable` = sisa tagihan − saldo kredit, tidak pernah negatif;
-`status` = `OVERDUE` bila tagihan tertua lewat **30 hari**, `PAID` bila sisa nol,
+dihitung berjalan; `status` = `OVERDUE` bila tagihan tertua lewat **30 hari**, `PAID` bila sisa nol,
 `PARTIAL` bila ada yang dibayar sebagian, selain itu `PENDING`.
 
 `outletName` diisi lewat `OutletClient` — perhitungannya sendiri tidak menyentuh schema
@@ -2114,19 +2525,100 @@ dihitung berjalan; `netReceivable` = sisa tagihan − saldo kredit, tidak pernah
   "outletName": "Toko Sumber Rejeki",
   "outstandingInvoiceCount": 3,
   "outstandingAmount": 540000,
-  "creditBalance": 0,
-  "netReceivable": 540000,
   "oldestDueDate": "2026-04-15",
   "status": "OVERDUE"
 }
 ```
 
-### 13.2 GET `/receivables/{outletId}/invoices` — belum dibuat
-Detail invoice outstanding per outlet (untuk payment menu). Sementara ini
-`GET /invoices?outletId=` (§8.4) sudah menjawab kebutuhan back-office.
+### 13.1a GET `/receivables/aging` (`invoice:read`) — **TERSEDIA (14 Agu 2026)**
 
-### 13.3 GET `/customer-credit-balances/{outletId}`
-**Response 200:** `{ "outletId":"...", "balance":150000, "lastUpdatedAt":"..." }`
+Daftar piutang SE-PERUSAHAAN beserta sebaran umurnya — layar `/owner/receivables`
+(UC-O-20). Melunasi bagian `/receivables` dari TECH_DEBT T-4.
+
+> **Endpoint TERPISAH, bukan §13.1 yang dilonggarkan.** `GET /receivables` tetap apa
+> adanya: `outletId` wajib, balasannya satu objek, dan `PAID` termasuk jawaban yang sah.
+> Menjadikan `outletId` opsional di path yang sama berarti satu URL dengan DUA bentuk
+> respons — dan yang lebih tajam: daftar ini membuang outlet yang lunas (lihat di bawah),
+> sehingga kartu piutang di `/owner/outlets/[id]` justru kehilangan datanya persis pada
+> outlet yang sehat.
+
+Query (**semuanya opsional**): `?outletId=` · `?status=PENDING|PARTIAL|OVERDUE` ·
+`?dueBefore=YYYY-MM-DD` (jatuh tempo terlama **strictly before** tanggal itu) ·
+`?bucket=DAYS_0_30|DAYS_31_60|DAYS_61_90|OVER_90` (outlet yang punya sisa > 0 di bucket
+itu) · `?page=&size=` (baku 20).
+
+**Aturan yang membentuk daftarnya:**
+
+- **Daftar PEKERJAAN, bukan daftar outlet.** Outlet tanpa piutang tidak muncul sebagai
+  baris bernilai nol (UC-O-20 Exception E1). Konsekuensinya `status` di sini hanya
+  `PENDING`/`PARTIAL`/`OVERDUE` — **`PAID` mustahil**, berbeda dari §13.1 yang justru
+  wajib bisa membalasnya.
+- **Walk-in tidak pernah jadi baris** (`outlet_id IS NOT NULL` disaring eksplisit).
+  Penjualan ke konsumen akhir berjalan quotation → invoice → receipt sekali jalan, jadi ia
+  tak punya utang; baris ber-`outletId` null adalah baris yang tak bisa ditagih siapa pun.
+  KPI "Total Piutang" §14.1 karena itu **tidak diubah**.
+- **Status & ambang OVERDUE 30 hari IDENTIK dengan §13.1** — aturannya tetap satu, di
+  `ReceivableRepository`.
+- **Aging bucket mengikuti PRD FR-AR-04: umur sejak `invoices.issued_at`**, BUKAN sejak
+  jatuh tempo. `age = CURRENT_DATE − issued_at::date`; `≤30` / `31–60` / `61–90` / `>90`.
+  Invarian: Σ keempat bucket = `outstandingAmount`.
+- **`daysOverdue` dihitung server** (`CURRENT_DATE − MIN(due_date)`, `null` bila belum
+  jatuh tempo). Layar tidak menghitungnya sendiri: jam browser bisa berbeda dari jam
+  server, dan yang memutuskan sebuah baris `OVERDUE` adalah server.
+- **Urutan: jatuh tempo terlama dulu** (`ORDER BY MIN(due_date) ASC`) — definisi
+  "paling mendesak" yang sama dengan ambang OVERDUE. Ditetapkan di query, bukan lewat
+  `Pageable`; sort dari klien dibuang service supaya `ORDER BY` kedua tidak merusak
+  native query.
+- **`summary` dihitung DATABASE atas SELURUH hasil filter**, bukan atas halaman yang
+  tampil, dan mengikuti saringan yang aktif. Layar DILARANG menjumlahkannya ulang dari
+  `content`. Amplop `{ content, summary }` mengikuti pola §12.2 / §10.A.2.
+- `outletName` lewat `OutletClient` BATCH per halaman; outlet yang sudah dihapus tetap
+  punya baris, yang hilang hanya namanya.
+
+**Response 200:**
+```json
+{
+  "content": {
+    "content": [{
+      "outletId": "...",
+      "outletName": "Toko Sumber Rejeki",
+      "outstandingInvoiceCount": 3,
+      "outstandingAmount": 540000,
+      "oldestDueDate": "2026-04-15",
+      "daysOverdue": 121,
+      "status": "OVERDUE",
+      "aging": { "days0To30": 200000, "days31To60": 240000, "days61To90": 100000, "over90": 0 }
+    }],
+    "metadata": { "page": 0, "size": 20, "totalElements": 12, "totalPages": 1 }
+  },
+  "summary": {
+    "outletCount": 12,
+    "totalOutstanding": 9800000,
+    "days0To30": 5200000,
+    "days31To60": 2100000,
+    "days61To90": 800000,
+    "over90": 1400000
+  }
+}
+```
+
+### 13.2 GET `/receivables/{outletId}/invoices` — **TIDAK AKAN DIBUAT (14 Agu 2026)**
+
+Kebutuhannya (invoice apa saja yang masih beredar di satu outlet) dijawab
+**`GET /invoices?outletId=…&status=UNPAID&status=PARTIAL`** — §8.4 menerima `?status=`
+sejak 14 Agu 2026, dan halaman `/owner/receivables/[outletId]` memakainya.
+
+Endpoint tersendiri ditolak karena ia jalur baca invoice KEDUA: aturan "mana yang
+dianggap beredar" akan hidup di dua tempat, dan yang berikutnya mengubahnya pasti
+memilih salah satu tanpa tahu yang lain ada.
+
+### 13.3 GET `/customer-credit-balances/{outletId}` — **DICABUT (14 Agu 2026)**
+
+Endpoint ini **tidak ada**. Saldo kredit outlet dihapus seluruhnya bersama refund (§11):
+tanpa approve refund ber-metode `CREDIT` ia tak punya penulis, sehingga selamanya nol.
+Kolom `creditBalance` & `netReceivable` ikut hilang dari §13.1 — tanpa kredit,
+`netReceivable` selalu sama dengan `outstandingAmount`, dan dua angka yang wajib sama
+adalah dua tempat yang bisa berbeda.
 
 ---
 
@@ -2203,6 +2695,13 @@ memiliki satu pun tabel yang dijumlahkan di sini.
 }
 ```
 
+> **`role.id` ikut di `RoleSummary` sejak 13 Agu 2026** (§2.3 `/auth/me`, §2.1 login, §4.1
+> `GET /users`). Sebelumnya hanya `name` + `permissions`, dan akibatnya panel "Ubah
+> pengguna" terbuka dengan isian Peran KOSONG: pemilihnya mencocokkan berdasarkan id, dan
+> id itu tidak pernah datang. Nama tidak bisa dipakai sebagai gantinya — ia bukan kunci,
+> dan mencocokkan lewat nama melahirkan pemetaan kedua yang menyimpang saat peran
+> di-rename. Perubahannya ADITIF: `roleSchema.id` di frontend memang sudah `.optional()`.
+
 ### 14.2 GET `/dashboard/warehouse` (`dashboard:view_warehouse`) — **TERSEDIA**
 Tanpa query: gudang selalu bercerita tentang keadaan SEKARANG.
 
@@ -2224,6 +2723,18 @@ omzet maupun piutang, dan `dashboard:view_owner` sendirian tidak membuka layar i
 > mendelegasikan ke jalur yang sama, bukan mengulang perbandingan qty &lt; ambang, supaya
 > dua layar tidak pernah menampilkan daftar yang berbeda. Dipotong 5 baris seperti §14.1.
 > `recentMovements` 10 baris terbaru, `productName` dilabeli lewat `ProductClient`.
+
+> **Tidak ada `lowStockCount` di sini**, berbeda dari §14.1 — dan itu bukan kelalaian yang
+> perlu ditambal. Konsekuensinya bagi klien: `lowStockItems` sudah terpotong 5, jadi layar
+> **tidak boleh menyebut totalnya** dari panjang array itu (`/warehouse/dashboard`
+> menautkan ke `/warehouse/stock/balances` alih-alih mengarang angka).
+
+> **`recentMovements` sengaja bentuk RAMPING** — tanpa `docNo`, lokasi asal/tujuan,
+> kondisi, maupun catatan. Dua akibat yang harus diketahui klien: dokumen penyebabnya
+> hanya bisa disebut lewat label `refType` (tak bisa ditelusuri ke nomornya), dan **arah
+> `ADJUSTMENT` tidak dapat ditentukan** — `qty` selalu positif, sedangkan yang membedakan
+> selisih-lebih dari selisih-kurang hanyalah pasangan lokasi yang tidak dikirim di sini.
+> Klien yang butuh keduanya memakai `GET /stock/movements` (§9).
 
 **Response 200:**
 ```json
@@ -2281,9 +2792,17 @@ angka di URL lebih merugikan daripada memakai jendela baku.
 > view lintas modul: view mengunci reporting dan stock ke satu database, sedangkan client
 > tetap benar bila salah satu modul kelak dipindah ke schema/database/service tersendiri.
 
+`movingAverage30` dan `estimatedDaysCover` keduanya **INTEGER** — backend sudah membulatkan
+di sumbernya (`Math.ceil` untuk rata-rata supaya 0,4/hari tidak jatuh ke 0 lalu terbaca
+"aman selamanya"; pembagian integer untuk daysCover). Kontrak zod-nya `.int()` sejak
+12 Agu 2026; sebelumnya longgar, dan kelonggaran itu tidak melindungi backend melainkan
+membiarkan fixture mock berdesimal memajang "0,34 hari" yang mustahil muncul di sini.
+
 `estimatedDaysCover` = `sellableQty / movingAverage30`, dibatasi **999** untuk produk yang
-praktis tak pernah terjual. Angka itu penanda "tak terhitung" — layar menampilkannya sebagai
-"—", bukan sebagai ramalan bahwa stok cukup tiga tahun.
+praktis tak pernah terjual. Angka itu **SENTINEL**, bukan hari. Layar `/owner/forecast`
+menerjemahkannya jadi **"belum ada penjualan"** (bukan "—", dan bukan "999 hari" yang akan
+berbunyi "stok aman 2,7 tahun" pada produk berstok NOL). Dengan seed apa adanya SELURUH
+produk berada di keadaan ini, jadi ia bukan kasus pinggiran.
 
 `reorderSuggestion` hanya muncul saat stok sudah **di bawah** `low_stock_threshold`; jumlahnya
 = kekurangan sampai ambang + kebutuhan satu periode ke depan.
@@ -2323,7 +2842,8 @@ praktis tak pernah terjual. Angka itu penanda "tak terhitung" — layar menampil
 >
 > Untuk kasus sales Aneka, **agregat dipilih** karena:
 > - **Working-set per-trip terbatas & bisa dirakit server** — satu sales pada satu trip hanya butuh
->   produk, outlet di route-nya, harga, trip aktif, invoice outstanding, receivable, dan credit balance.
+>   produk, outlet di route-nya, harga, trip aktif, invoice outstanding, dan receivable.
+>   (`customerCreditBalances` dicabut 14 Agu 2026 bersama §11.)
 >   Kecil dan bounded, jadi server dapat menyusunnya menjadi satu bundle "kebutuhan trip ini".
 > - **Konektivitas lapangan buruk** (persona Sales, pelosok, sinyal 1 bar/hilang) — **satu round-trip
 >   atomik** jauh lebih andal daripada 7+ request berurutan yang tiap-tiapnya titik gagal; hasilnya juga
@@ -2354,8 +2874,7 @@ Endpoint untuk mobile pull semua data yang dibutuhkan offline.
   "outletProductPrices": [{ "outletId":"...", "productId":"...", "price":12000 }],
   "activeTrip": { "id":"...", "routeId":"...", "outletsInRoute":["...","..."] },
   "outstandingInvoices": [{ "...":"..." }],
-  "receivables": [{ "...":"..." }],
-  "customerCreditBalances": [{ "outletId":"...", "balance":100000 }]
+  "receivables": [{ "...":"..." }]
 }
 ```
 
@@ -2365,16 +2884,38 @@ Mobile pakai endpoint POST/PUT/PATCH/DELETE normal dengan header `X-Idempotency-
 
 ### 15.3 Sync Order
 Push items dari pending queue dalam **urutan dependency**:
-1. Master data baru (mis. outlet baru) dulu — `POST /outlets`
-2. Trip activities — `POST /activities`
-3. Quotations — `POST /quotations`
-4. Receipts — `POST /receipts`
-5. Refunds — `POST /refunds`
-6. Expenses — `POST /expenses`
-7. Photos upload — `POST /activities/{id}/photos`
-8. Checkout (+ FOC bila ada) — `POST /checkout` — harus paling akhir karena complete activity
 
-Mobile assemble urutan ini berdasarkan `created_at` lokal + tipe entity.
+| # | Entity outbox | Endpoint |
+|---|---|---|
+| 1 | `OUTLET` | `POST /outlets` |
+| 2 | `TOPUP_REQUEST` | `POST /topup-requests` |
+| 3 | `CARGO_PICKUP` | `POST /cargo/shipments/{id}/pickup` |
+| 4 | `ACTIVITY` | `POST /activities` |
+| 5 | `QUOTATION` | `POST /quotations` |
+| 6 | `RECEIPT` | `POST /receipts` |
+| 7 | `EXPENSE` | `POST /expenses` |
+| 8 | `ACTIVITY_PHOTO` | `POST /activities/{id}/photos` |
+| 9 | `TITIP` | `POST /stock/titips` |
+| 10 | `TITIP_PICKUP` | `POST /stock/titip-pickups` |
+| 11 | `CHECKOUT` | `POST /checkout` |
+
+Mobile assemble urutan ini berdasarkan tipe entity, lalu `created_at` lokal untuk entity
+yang sama. Sumber kebenarannya `OUTBOX_PUSH_ORDER` di `packages/contracts/src/outbox.ts`,
+dan enum-nya TERTUTUP — entity yang absen di sana secara harfiah tidak bisa diantrekan.
+
+**Tiga aturan yang menentukan urutan itu** (empat entity §6 ditambahkan 13 Agu 2026):
+
+1. **Stok MASUK van mendahului yang memakainya.** `CARGO_PICKUP` memindahkan barang dari
+   `CARGO_IN_TRANSIT` ke van; dokumen penjualan di bawahnya mengurangi van yang sama.
+   Dikirim terbalik, penjualan yang sah di lapangan ditolak 422 `STOCK_INSUFFICIENT` hanya
+   karena urutan pengirimannya.
+2. **Stok KELUAR van menyusul sesudahnya.** `TITIP` memarkir sisa muatan; menitipkan lebih
+   dulu berarti barang yang baru saja terjual sudah tak ada di van.
+3. **Dokumen turunan menyusul induknya.** `TITIP_PICKUP` menunjuk `titipId`, jadi ia harus
+   SESUDAH `TITIP` — mengambil dari titipan yang belum tercipta adalah **404 permanen**,
+   bukan gangguan sementara yang membaik bila diulang. Alasan yang sama menaruh
+   `CARGO_PICKUP` sesudah `TOPUP_REQUEST`.
+4. `CHECKOUT` tetap paling akhir karena ia menyelesaikan activity.
 
 ---
 
@@ -2415,12 +2956,13 @@ Mobile assemble urutan ini berdasarkan `created_at` lokal + tipe entity.
 | `STOCK_INSUFFICIENT` | 422 | Stok tidak cukup untuk operasi ini |
 | `OUTLET_PENDING_APPROVAL` | 422 | Outlet belum disetujui owner, tidak bisa transaksi |
 | `OUTLET_NOT_PENDING` | 422 | Outlet tidak dalam status PENDING_APPROVAL, tidak bisa di-approve |
+| `OUTLET_HAS_OUTSTANDING_RECEIVABLE` | 422 | Outlet masih punya piutang berjalan. Lunasi seluruh tagihannya sebelum menghapus outlet ini (§4.5) |
+| `OUTLET_HAS_ACTIVE_TRIP` | 422 | Outlet sedang jadi perhentian trip yang berjalan. Tunggu tripnya ditutup sebelum menghapus outlet ini (§4.5) |
 | `TRIP_NOT_ACTIVE` | 422 | Trip tidak dalam status IN_PROGRESS |
 | `QUOTATION_ALREADY_RETURNED` | 422 | Quotation sudah pernah di-balance |
 | `INVOICE_ALREADY_PAID` | 422 | Invoice sudah lunas, tidak bisa terima pembayaran lagi |
 | `WALK_IN_PAYMENT_MISMATCH` | 400 | Walk-in sale wajib full payment |
 | `RECEIPT_EVIDENCE_REQUIRED` | 400 | Bukti transfer wajib di-upload untuk transferAmount > 0 |
-| `REFUND_NOT_PENDING` | 422 | Refund sudah diproses, tidak bisa approve/reject lagi |
 | `FOC_PHOTO_REQUIRED` | 400 | FOC dengan items wajib upload minimal 1 foto bukti |
 | `CHECKOUT_INVALID_CONTEXT` | 400 | Context checkout harus ACTIVITY atau WALK_IN dengan ID yang valid |
 | `ACTIVITY_ALREADY_COMPLETED` | 422 | Activity sudah di-checkout sebelumnya, tidak bisa di-checkout lagi |

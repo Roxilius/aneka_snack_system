@@ -8,6 +8,7 @@ import com.anekasnack.sales.entity.Activity;
 import com.anekasnack.sales.entity.ActivityKind;
 import com.anekasnack.sales.entity.ActivityStatus;
 import com.anekasnack.sales.entity.Invoice;
+import com.anekasnack.sales.entity.InvoiceStatus;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import org.junit.jupiter.api.Test;
@@ -19,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.UUID;
 
@@ -55,7 +57,7 @@ class SalesRepositoryIT extends PostgresIT {
      * Bean `-Client` hidup di modul LAIN (master & auth), jadi konteks modul ini tidak
      * bisa merakitnya. IT ini hanya menguji query, tapi `@ComponentScan` tetap membuat
      * service yang membutuhkannya — di-mock supaya konteks bisa dimuat. Perilakunya
-     * sendiri sudah diuji `OutletSalesServiceTest`.
+     * sendiri sudah diuji `SalesQueryServiceTest`.
      */
     @MockitoBean
     private OutletClient outletClient;
@@ -93,10 +95,10 @@ class SalesRepositoryIT extends PostgresIT {
     void summarizeOutletMenunggakMemberiStatusOverdue() {
         ReceivableSummary summary = receivableRepository.summarize(outletId("Toko Sumber Rejeki"));
 
-        // 3 invoice berjalan: PARTIAL sisa 200.000 + dua UNPAID (66.000 & 135.000).
-        assertThat(summary.getOutstandingInvoiceCount()).isEqualTo(3);
-        assertThat(summary.getOutstandingAmount()).isEqualTo(401_000L);
-        assertThat(summary.getNetReceivable()).isEqualTo(401_000L);
+        // 1 invoice berjalan: PARTIAL sisa 200.000. Dua lainnya sudah dilunasi kuitansi
+        // seed (OR-…-900001 & OR-…-900002), jadi keduanya keluar dari hitungan berjalan.
+        assertThat(summary.getOutstandingInvoiceCount()).isEqualTo(1);
+        assertThat(summary.getOutstandingAmount()).isEqualTo(200_000L);
         assertThat(summary.getOldestDueDate()).isBefore(LocalDate.now().minusDays(30));
         assertThat(summary.getStatus()).isEqualTo("OVERDUE");
     }
@@ -106,8 +108,9 @@ class SalesRepositoryIT extends PostgresIT {
     void summarizeOutletBelumJatuhTempoMemberiStatusPending() {
         ReceivableSummary summary = receivableRepository.summarize(outletId("Toko Berkah Jaya"));
 
-        assertThat(summary.getOutstandingInvoiceCount()).isEqualTo(1);
-        assertThat(summary.getOutstandingAmount()).isEqualTo(92_000L);
+        // Dua UNPAID (135.000 & 92.000), keduanya belum jatuh tempo.
+        assertThat(summary.getOutstandingInvoiceCount()).isEqualTo(2);
+        assertThat(summary.getOutstandingAmount()).isEqualTo(227_000L);
         assertThat(summary.getStatus()).isEqualTo("PENDING");
     }
 
@@ -123,18 +126,18 @@ class SalesRepositoryIT extends PostgresIT {
     }
 
     /**
-     * Outlet yang HANYA punya saldo kredit — tanpa satu pun invoice — tetap harus
-     * terbaca. Dengan INNER JOIN ia hilang, dan saldo kredit yang lenyap dari laporan
-     * adalah uang pelanggan yang tak terlacak.
+     * Outlet tanpa satu pun invoice tetap terbaca sebagai baris ber-nol, bukan hilang.
+     * Dulu kasus ini diuji lewat outlet yang HANYA punya saldo kredit; saldo kredit
+     * dicabut 14 Agu 2026 (V011 §3.9), tetapi yang dijaganya tetap berlaku — query
+     * agregat tanpa GROUP BY harus membalas satu baris untuk outlet mana pun.
      */
     @Test
-    void summarizeOutletHanyaSaldoKreditTetapTerbaca() {
+    void summarizeOutletTanpaInvoiceTetapTerbaca() {
         ReceivableSummary summary = receivableRepository.summarize(outletId("Toko Harapan Baru"));
 
-        assertThat(summary.getCreditBalance()).isEqualTo(50_000L);
+        assertThat(summary).isNotNull();
         assertThat(summary.getOutstandingInvoiceCount()).isZero();
-        // GREATEST menjaga net tidak pernah negatif meski kredit melebihi tagihan.
-        assertThat(summary.getNetReceivable()).isZero();
+        assertThat(summary.getOutstandingAmount()).isZero();
         assertThat(summary.getStatus()).isEqualTo("PAID");
     }
 
@@ -149,7 +152,6 @@ class SalesRepositoryIT extends PostgresIT {
 
         assertThat(summary).isNotNull();
         assertThat(summary.getOutstandingAmount()).isZero();
-        assertThat(summary.getCreditBalance()).isZero();
         assertThat(summary.getStatus()).isEqualTo("PAID");
     }
 
@@ -161,34 +163,46 @@ class SalesRepositoryIT extends PostgresIT {
         SalesTotal tigaPuluhHari = invoiceRepository.sumSince(outletId, LocalDateTime.now().minusDays(30));
         SalesTotal seratusHari = invoiceRepository.sumSince(outletId, LocalDateTime.now().minusDays(100));
 
-        // Dalam 30 hari: invoice 20 & 5 hari lalu (66.000 + 135.000).
-        assertThat(tigaPuluhHari.invoiceCount()).isEqualTo(2);
-        assertThat(tigaPuluhHari.totalAmount()).isEqualTo(201_000L);
-        // Dalam 100 hari: keempat invoice outlet ini.
-        assertThat(seratusHari.invoiceCount()).isEqualTo(4);
-        assertThat(seratusHari.totalAmount()).isEqualTo(811_000L);
+        // Dalam 30 hari: satu invoice, terbit 20 hari lalu (66.000).
+        assertThat(tigaPuluhHari.invoiceCount()).isEqualTo(1);
+        assertThat(tigaPuluhHari.totalAmount()).isEqualTo(66_000L);
+        // Dalam 100 hari: ketiga invoice outlet ini (310.000 + 300.000 + 66.000).
+        assertThat(seratusHari.invoiceCount()).isEqualTo(3);
+        assertThat(seratusHari.totalAmount()).isEqualTo(676_000L);
     }
 
     @Test
     void findByOutletIdMengurutkanInvoiceTerbaruDulu() {
+        // Seluruh status: `search` menuntut koleksi terisi — `in ()` kosong bukan SQL
+        // yang sah, jadi "tanpa saringan" dinyatakan sebagai daftar penuh (§8.4).
         List<Invoice> invoices = invoiceRepository
-                .search(outletId("Toko Sumber Rejeki"), null, PAGE).getContent();
+                .search(outletId("Toko Sumber Rejeki"), null, null,
+                        EnumSet.allOf(InvoiceStatus.class), PAGE)
+                .getContent();
 
-        assertThat(invoices).hasSize(4);
+        assertThat(invoices).hasSize(3);
         assertThat(invoices).isSortedAccordingTo(
                 (a, b) -> b.getIssuedAt().compareTo(a.getIssuedAt()));
     }
 
-    /** Kunjungan DIBATALKAN ikut terbaca — itu kejadian lapangan, bukan baris rusak. */
+    /**
+     * Kunjungan DIBATALKAN ikut terbaca — itu kejadian lapangan, bukan baris rusak.
+     *
+     * Outletnya Toko Berkah Jaya sejak seed diperbaiki 14 Agu 2026: ia punya SEPASANG
+     * kunjungan di hari yang sama — satu dibatalkan karena sales salah pilih outlet saat
+     * check-in, lalu diulang dengan benar. Kedua-duanya harus terbaca; menyaring yang
+     * dibatalkan akan menyembunyikan alasan kunjungan itu tampak ganda.
+     */
     @Test
     void findActivitiesTermasukYangDibatalkan() {
         List<Activity> activities = activityRepository
-                .search(outletId("Kedai Uni Ros"), null, null, null, PAGE).getContent();
+                .search(outletId("Toko Berkah Jaya"), null, null, null, PAGE).getContent();
 
-        assertThat(activities).singleElement().satisfies(a -> {
-            assertThat(a.getStatus().name()).isEqualTo("CANCELED");
-            assertThat(a.getCancelReason()).isEqualTo("Toko tutup");
-        });
+        assertThat(activities).hasSize(3);
+        assertThat(activities).filteredOn(a -> a.getStatus().name().equals("CANCELED"))
+                .singleElement()
+                .satisfies(a -> assertThat(a.getCancelReason())
+                        .isEqualTo("Salah pilih outlet saat check-in"));
     }
 
     @Test
@@ -197,7 +211,7 @@ class SalesRepositoryIT extends PostgresIT {
                 .search(outletId("Toko Sumber Rejeki"), null, null, null, PAGE).getContent()
                 .stream().map(Activity::getId).toList();
 
-        assertThat(photoRepository.findByActivityIdIn(activityIds)).hasSize(3);
+        assertThat(photoRepository.findByActivityIdIn(activityIds)).hasSize(2);
     }
 
     /**

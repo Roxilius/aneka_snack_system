@@ -5,7 +5,7 @@ import com.anekasnack.stock.client.MovementCounts;
 import com.anekasnack.stock.client.RecentMovementSlice;
 import com.anekasnack.stock.client.StockDashboardClient;
 import com.anekasnack.stock.entity.StockMovement;
-import com.anekasnack.stock.entity.StockMovementType;
+import com.anekasnack.stock.client.StockMovementType;
 import com.anekasnack.stock.repository.StockBalanceRepository;
 import com.anekasnack.stock.repository.StockMovementRepository;
 import com.anekasnack.stock.repository.projection.MovementTypeCount;

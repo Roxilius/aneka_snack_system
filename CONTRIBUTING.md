@@ -116,6 +116,11 @@ cp apps/mobile/.env.example apps/mobile/.env
 Tidak ada kode layar yang perlu diubah — itu inti desain mock-first
 ([docs/FE-MOCK-CHECKLIST.md](docs/FE-MOCK-CHECKLIST.md)).
 
+> **Sejak 13 Agu 2026 langkah ini WAJIB, bukan opsional, untuk fitur baru.** Layar dan
+> endpoint yang dibangun setelah tanggal itu tidak punya sisi mock: dengan env kosong ia
+> merender keadaan gagal-muat. Mau mencoba `/warehouse/dashboard` dan seterusnya — isi env
+> dulu dan nyalakan backend.
+
 ---
 
 ## 4. Inisialisasi git
@@ -259,6 +264,12 @@ Efek tiap tag: [docs/CICD.md §5](docs/CICD.md).
 
 ## 6. Gate kualitas sebelum PR
 
+> **Tidak menulis test baru sejak 13 Agu 2026** (deadline) — web, mobile, maupun backend.
+> Pengecualian yang bertahan: `packages/calc` dan `packages/contracts`. Perintah di bawah
+> **tetap dijalankan**: berhenti menulis test baru bukan izin membiarkan test lama merah.
+> Verifikasi fitur baru pindah ke pemakaian langsung — jalankan layar/endpoint-nya terhadap
+> backend yang menyala. Rinciannya di `CLAUDE.md` dan [docs/conventions.md §7](docs/conventions.md).
+
 Semuanya harus hijau:
 
 ```bash
@@ -317,16 +328,26 @@ dulu. Modul `-client` dibuat **saat dibutuhkan**, bukan di muka.
 ### 7.2 Frontend
 
 1. **`packages/types`** — tipe BASE mengikuti DTO backend. Jangan deklarasi ulang entity di app.
-2. **`packages/contracts`** — skema zod untuk validasi boundary. **TDD wajib** di sini.
-3. **Mock**:
-   - Web: route handler di `apps/web/src/app/api/**` + state di `src/server/mock-store.ts`.
-   - Mobile: seed di `src/bootstrap/seed.ts`.
+2. **`packages/contracts`** — skema zod untuk validasi boundary. **TDD wajib** di sini, dan
+   ini salah satu dari dua paket yang pengecualiannya bertahan (lihat §6). Skema untuk
+   setiap respons baru tetap ditulis: ia memvalidasi backend NYATA, jadi tanpa mock ia
+   justru makin dibutuhkan.
+3. ~~**Mock**~~ — **DIHENTIKAN untuk fitur baru sejak 13 Agu 2026.** Jangan menambah route
+   handler di `apps/web/src/app/api/**`, state di `src/server/mock-store.ts`, fixture di
+   `packages/mock`, seed `src/bootstrap/seed.ts`, blok `if (env.useMock)`, atau `*.mock.ts`.
+   Fitur baru memakai endpoint Spring Boot langsung.
 4. **Feature slice**:
    - Web: `src/features/<area>/<fitur>/` — `views.ts` (baca), `actions.ts` (Server Action),
-     `types.ts` (hanya `*FormValues`/`*Stats`/`*View`).
+     `types.ts` (hanya `*FormValues`/`*Stats`/`*View`). Daftarkan nama slice-nya di
+     `FEATURES` pada `apps/web/eslint.config.mjs`, atau larangan impor antar-fitur tidak
+     berlaku untuknya.
    - Mobile: `src/features/<fitur>/` + dao di `src/db/dao/` bila butuh tabel lokal.
 5. **Screen / halaman** — untuk mobile, tambahkan route tipis di `app/` yang me-re-export screen.
-6. **Perbarui [docs/FE-MOCK-CHECKLIST.md](docs/FE-MOCK-CHECKLIST.md)** bila menambah file mock baru.
+6. **Yang dipakai DUA fitur turun ke `shared/`**, bukan disalin — `features/*` dilarang saling
+   impor, dan komposisi lintas-fitur dirakit di lapisan `app` (contoh: banner antrean
+   `/warehouse/dashboard` yang memanggil fitur top-up dan trip).
+7. **[docs/FE-MOCK-CHECKLIST.md](docs/FE-MOCK-CHECKLIST.md) sudah BEKU** — daftarnya hanya
+   menyusut saat mock lama dihapus, tidak bertambah.
 
 Ikuti slice referensi yang sudah ada: web → produk (`/owner/products`), mobile → katalog.
 

@@ -2,11 +2,24 @@ import { describe, expect, it } from "vitest";
 import { loginRequestSchema, loginResultSchema, roleDetailSchema, userSchema } from "./auth";
 import {
   activitySchema,
+  cargoPickupPayloadSchema,
+  cargoPickupSchema,
+  cargoShipmentSchema,
   categorySchema,
+  createExpensePayloadSchema,
+  createTitipPayloadSchema,
+  createTopupPayloadSchema,
+  expenseListSchema,
+  expenseSchema,
+  focListSchema,
+  focTransactionSchema,
   invoiceSchema,
   notificationFeedSchema,
   outletSchema,
+  receivableAgingPageSchema,
+  receivableAgingSchema,
   receivableSchema,
+  receiptSchema,
   routeSchema,
   salesSummarySchema,
   priceCodeItemSchema,
@@ -16,11 +29,24 @@ import {
   productForecastSchema,
   productionBatchSchema,
   receiptCreateSchema,
+  officeReceiptCreateSchema,
   stockBalanceSchema,
+  stockLocationListSchema,
+  stockLocationSchema,
   stockMovementSchema,
+  stockTitipSchema,
+  titipPickupPayloadSchema,
+  titipPickupSchema,
+  topupRequestSchema,
+  tripClosureSchema,
+  tripDetailSchema,
+  tripSchema,
+  stockOpnameSchema,
+  vanLoadingSchema,
   walkInSaleCreateSchema,
+  warehouseDashboardSchema,
 } from "./domain";
-import { outboxItemSchema } from "./outbox";
+import { OUTBOX_PUSH_ORDER, outboxEntitySchema, outboxItemSchema } from "./outbox";
 
 describe("auth contracts", () => {
   it("platform default MOBILE", () => {
@@ -141,6 +167,130 @@ describe("receiptCreate — validasi transfer (§8.5)", () => {
   });
 });
 
+/**
+ * `POST /receipts/office` (§8.5a, 15 Agu 2026) — skema BERDIRI SENDIRI, bukan
+ * `receiptCreateSchema` yang dilonggarkan. Bedanya bukan kosmetik: jalur sales lahir dari
+ * trip dan WAJIB berbukti, jalur kantor tak punya trip dan sengaja TANPA bukti unggahan.
+ * Satu skema untuk keduanya berarti salah satu penjaga itu harus dicabut.
+ */
+describe("officeReceiptCreate — pembayaran ke rekening owner (§8.5a)", () => {
+  const base = {
+    outletId: "550e8400-e29b-41d4-a716-446655440000",
+    selectedInvoiceIds: ["550e8400-e29b-41d4-a716-446655440001"],
+    createdTz: "Asia/Jakarta",
+  };
+
+  it("transfer penuh dengan transferRef diterima", () => {
+    const r = officeReceiptCreateSchema.safeParse({
+      ...base,
+      cashAmount: 0,
+      transferAmount: 350000,
+      transferRef: "TRF/BSI/260815/00871",
+      notes: "Transfer ke rekening owner",
+    });
+    expect(r.success).toBe(true);
+  });
+
+  /** Owner kadang menerima sebagian tunai di kantor — campuran BUKAN kelainan. */
+  it("campuran tunai + transfer diterima", () => {
+    const r = officeReceiptCreateSchema.safeParse({
+      ...base,
+      cashAmount: 50000,
+      transferAmount: 300000,
+      transferRef: "TRF/BSI/260815/00872",
+    });
+    expect(r.success).toBe(true);
+  });
+
+  it("tunai murni tanpa transferRef diterima — tak ada yang bisa dirujuk", () => {
+    const r = officeReceiptCreateSchema.safeParse({
+      ...base,
+      cashAmount: 120000,
+      transferAmount: 0,
+    });
+    expect(r.success).toBe(true);
+  });
+
+  /** Aturan lintas-field #1: kuitansi bernilai nol tidak berarti apa-apa. */
+  it("total bayar nol ditolak", () => {
+    const r = officeReceiptCreateSchema.safeParse({ ...base, cashAmount: 0, transferAmount: 0 });
+    expect(r.success).toBe(false);
+  });
+
+  /**
+   * Aturan lintas-field #2. Ia SATU-SATUNYA jejak yang bisa dijanjikan jalur ini sampai
+   * T-13 ada — transfer tanpa ref adalah uang masuk yang tak bisa dicocokkan ke mutasi
+   * rekening mana pun, dan ketiadaannya baru terasa saat rekonsiliasi, bukan saat dicatat.
+   */
+  it("transfer tanpa transferRef ditolak", () => {
+    const r = officeReceiptCreateSchema.safeParse({
+      ...base,
+      cashAmount: 0,
+      transferAmount: 350000,
+    });
+    expect(r.success).toBe(false);
+  });
+
+  it("transferRef berisi spasi saja ditolak — kolom terisi yang tak merujuk apa pun", () => {
+    const r = officeReceiptCreateSchema.safeParse({
+      ...base,
+      cashAmount: 0,
+      transferAmount: 350000,
+      transferRef: "   ",
+    });
+    expect(r.success).toBe(false);
+  });
+
+  it("createdTz wajib — tanpanya kuitansi mengaku dibuat di UTC (server berjalan UTC)", () => {
+    const { createdTz: _abaikan, ...tanpaTz } = base;
+    const r = officeReceiptCreateSchema.safeParse({
+      ...tanpaTz,
+      cashAmount: 120000,
+      transferAmount: 0,
+    });
+    expect(r.success).toBe(false);
+  });
+
+  it("selectedInvoiceIds kosong ditolak — pelunasan tanpa yang dilunasi", () => {
+    const r = officeReceiptCreateSchema.safeParse({
+      ...base,
+      selectedInvoiceIds: [],
+      cashAmount: 120000,
+      transferAmount: 0,
+    });
+    expect(r.success).toBe(false);
+  });
+
+  it("nominal negatif ditolak", () => {
+    const r = officeReceiptCreateSchema.safeParse({
+      ...base,
+      cashAmount: -1,
+      transferAmount: 120001,
+      transferRef: "TRF/BSI/260815/00873",
+    });
+    expect(r.success).toBe(false);
+  });
+
+  /**
+   * `tripId` sengaja TIDAK ADA di skema ini, bukan opsional — dan itu yang membuat jalur
+   * ini terpisah. Backend (`CreateOfficeReceiptRequest`) menolaknya dengan alasan yang
+   * sama: `tripId` opsional pada jalur sales akan membuat permintaan yang KEHILANGAN
+   * `tripId` (bug klien, entri outbox rusak) diam-diam melahirkan kuitansi kantor alih-alih
+   * ditolak. Zod membuang key tak dikenal secara diam-diam, jadi yang dijaga di sini adalah
+   * `tripId` tidak ikut TERBAWA ke hasil parse — bukan bahwa payload-nya gagal.
+   */
+  it("tripId yang terlanjur dikirim TIDAK ikut terbawa ke hasil parse", () => {
+    const r = officeReceiptCreateSchema.safeParse({
+      ...base,
+      cashAmount: 120000,
+      transferAmount: 0,
+      tripId: "550e8400-e29b-41d4-a716-446655440009",
+    });
+    expect(r.success).toBe(true);
+    expect(r.success && "tripId" in r.data).toBe(false);
+  });
+});
+
 describe("walkInSale — full payment (§10.1)", () => {
   const items = [{ productId: "550e8400-e29b-41d4-a716-446655440002", qty: 2, unitPrice: 12000 }];
   it("partial ditolak", () => {
@@ -229,6 +379,173 @@ describe("ownerDashboard — boundary §14.1", () => {
 
   it("uang negatif pada total (bukan delta) tetap ditolak", () => {
     expect(ownerDashboardSchema.safeParse({ ...base, totalReceivables: -1 }).success).toBe(false);
+  });
+});
+
+describe("stockOpname", () => {
+  const base = {
+    id: "550e8400-e29b-41d4-a716-446655440041",
+    docNo: "OP-0826-000004",
+    locationId: "550e8400-e29b-41d4-a716-446655440042",
+    opnameDate: "2026-08-13",
+    tripId: null,
+    status: "COMPLETED",
+    notes: null,
+    items: [
+      { productId: UUID_A, condition: "GOOD", systemQty: 12, actualQty: 10, discrepancy: -2 },
+    ],
+    createdTz: "Asia/Jakarta",
+  };
+
+  it("payload lengkap diterima", () => {
+    const parsed = stockOpnameSchema.safeParse(base);
+    expect(parsed.success ? [] : parsed.error.issues).toEqual([]);
+  });
+
+  /**
+   * Selisih KURANG adalah temuan yang paling penting dari sebuah opname — barang hilang.
+   * Kontrak yang menolaknya akan menggagalkan seluruh layar tepat pada baris yang paling
+   * perlu dilihat.
+   */
+  it("discrepancy negatif diterima", () => {
+    const r = stockOpnameSchema.safeParse({
+      ...base,
+      items: [{ ...base.items[0], actualQty: 0, discrepancy: -12 }],
+    });
+    expect(r.success).toBe(true);
+  });
+
+  it("systemQty negatif diterima — saldo bisa minus sebelum dikoreksi", () => {
+    const r = stockOpnameSchema.safeParse({
+      ...base,
+      items: [{ ...base.items[0], systemQty: -3, discrepancy: 13 }],
+    });
+    expect(r.success).toBe(true);
+  });
+
+  /** Hitungan FISIK tidak mungkin negatif — yang minus hanya catatan sistem. */
+  it("actualQty negatif ditolak", () => {
+    const r = stockOpnameSchema.safeParse({
+      ...base,
+      items: [{ ...base.items[0], actualQty: -1 }],
+    });
+    expect(r.success).toBe(false);
+  });
+
+  it("opname tanpa item tetap valid — lokasi kosong yang terbukti kosong", () => {
+    expect(stockOpnameSchema.safeParse({ ...base, items: [] }).success).toBe(true);
+  });
+
+  /**
+   * `StockOpnameResponse` backend belum mengembalikan keduanya. Kontrak longgar supaya
+   * layar tidak menjanjikan data yang tak pernah datang, dan tidak pecah bila kelak ada.
+   */
+  it("tripId & notes boleh absen sama sekali", () => {
+    const { tripId: _t, notes: _n, ...tanpaKeduanya } = base;
+    expect(stockOpnameSchema.safeParse(tanpaKeduanya).success).toBe(true);
+  });
+
+  it("status di luar enum ditolak", () => {
+    expect(stockOpnameSchema.safeParse({ ...base, status: "SELESAI" }).success).toBe(false);
+  });
+
+  it("kondisi di luar enum ditolak", () => {
+    const r = stockOpnameSchema.safeParse({
+      ...base,
+      items: [{ ...base.items[0], condition: "BAGUS" }],
+    });
+    expect(r.success).toBe(false);
+  });
+});
+
+describe("warehouseDashboard", () => {
+  const movement = {
+    id: "550e8400-e29b-41d4-a716-446655440031",
+    productId: UUID_A,
+    productName: "Karak Kaliang 200g",
+    qty: 24,
+    movementType: "OUT",
+    refType: "QUOTATION",
+    createdAt: "2026-08-13T02:10:00",
+    createdTz: "Asia/Jakarta",
+  };
+
+  const base = {
+    totalProducts: 18,
+    totalStockValue: 245000000,
+    todayMovements: { in: 8, out: 15, adjustment: 1 },
+    lowStockItems: [{ productId: UUID_A, name: "Karak Kaliang 200g", qty: 12, threshold: 30 }],
+    recentMovements: [movement],
+  };
+
+  it("payload lengkap diterima", () => {
+    expect(warehouseDashboardSchema.safeParse(base).success).toBe(true);
+  });
+
+  it("gudang kosong tetap valid — nol bukan kegagalan", () => {
+    const kosong = {
+      ...base,
+      totalProducts: 0,
+      totalStockValue: 0,
+      todayMovements: { in: 0, out: 0, adjustment: 0 },
+      lowStockItems: [],
+      recentMovements: [],
+    };
+    expect(warehouseDashboardSchema.safeParse(kosong).success).toBe(true);
+  });
+
+  it("cacah mutasi negatif ditolak — ia banyaknya kejadian, bukan selisih", () => {
+    const r = warehouseDashboardSchema.safeParse({
+      ...base,
+      todayMovements: { in: -1, out: 15, adjustment: 1 },
+    });
+    expect(r.success).toBe(false);
+  });
+
+  it("todayMovements yang tidak lengkap ditolak, bukan diisi nol diam-diam", () => {
+    const r = warehouseDashboardSchema.safeParse({
+      ...base,
+      todayMovements: { in: 8, out: 15 },
+    });
+    expect(r.success).toBe(false);
+  });
+
+  it("nilai stok negatif ditolak", () => {
+    expect(warehouseDashboardSchema.safeParse({ ...base, totalStockValue: -1 }).success).toBe(
+      false,
+    );
+  });
+
+  /**
+   * `recentMovements` sengaja BUKAN `stockMovementSchema`: §14.2 mengirim bentuk yang
+   * lebih ramping (tanpa lokasi, kondisi, catatan, docNo). Memakai skema penuh di sini
+   * membuat kontrak menuntut field yang backend memang tidak pernah kirim.
+   */
+  it("bentuk ramping §14.2 diterima tanpa field milik stockMovement penuh", () => {
+    const r = warehouseDashboardSchema.safeParse(base);
+    expect(r.success).toBe(true);
+    expect(stockMovementSchema.safeParse(movement).success).toBe(false);
+  });
+
+  it("qty mutasi boleh negatif — penyesuaian opname memang bisa mengurangi", () => {
+    const r = warehouseDashboardSchema.safeParse({
+      ...base,
+      recentMovements: [
+        {
+          ...movement,
+          qty: -6,
+          movementType: "ADJUSTMENT",
+          refType: "OPNAME_ADJUSTMENT",
+        },
+      ],
+    });
+    expect(r.success).toBe(true);
+  });
+
+  it("createdTz wajib — kartunya memajang JAM, dan jam tanpa zona tidak punya arti", () => {
+    const { createdTz: _omitted, ...tanpaZona } = movement;
+    const r = warehouseDashboardSchema.safeParse({ ...base, recentMovements: [tanpaZona] });
+    expect(r.success).toBe(false);
   });
 });
 
@@ -417,9 +734,9 @@ describe("kontrak layar Produk", () => {
     const base = {
       productId: UUID_A,
       productName: "Karak Kaliang 200g",
-      movingAverage30: 35.4,
+      movingAverage30: 35,
       currentStock: 12,
-      estimatedDaysCover: 0.3,
+      estimatedDaysCover: 0,
     };
     expect(productForecastSchema.safeParse({ ...base, reorderSuggestion: null }).success).toBe(true);
     expect(
@@ -433,19 +750,50 @@ describe("kontrak layar Produk", () => {
   });
 
   /**
-   * `movingAverage30` dan `estimatedDaysCover` SENGAJA bukan integer: keduanya rata-rata,
-   * bukan uang. Aturan "uang = integer" tidak berlaku di sini, dan memaksakannya akan
-   * membulatkan "habis dalam 0,3 hari" menjadi "0 hari".
+   * Test ini DIBALIK 12 Agu 2026. Sebelumnya ia menuntut pecahan DITERIMA, dengan alasan
+   * "keduanya rata-rata, bukan uang — memaksakan integer akan membulatkan 0,3 hari jadi
+   * 0 hari". Alasan itu gugur begitu `ForecastServiceImpl` dibaca: backend sudah
+   * membulatkan di sumbernya (`Math.ceil` untuk rata-rata, pembagian integer untuk
+   * daysCover), jadi "0,3 hari" tidak pernah bisa dikirimnya — yang dikirim memang 0.
+   *
+   * Yang dilindungi kontrak longgar itu, akhirnya, bukan backend melainkan fixture mock
+   * berdesimal: layar mode mock memajang "0,34 hari" yang mustahil muncul di mode
+   * backend nyata, dan beda perilaku itu baru ketahuan saat env diisi.
    */
-  it("productForecast — angka pecahan diterima apa adanya", () => {
-    const r = productForecastSchema.safeParse({
+  it("productForecast — angka pecahan DITOLAK (BE sudah membulatkan di sumbernya)", () => {
+    const base = {
       productId: UUID_A,
       productName: "X",
-      movingAverage30: 35.4,
+      movingAverage30: 35,
       currentStock: 12,
-      estimatedDaysCover: 0.34,
+      estimatedDaysCover: 6,
+    };
+    expect(productForecastSchema.safeParse(base).success).toBe(true);
+    expect(productForecastSchema.safeParse({ ...base, movingAverage30: 35.4 }).success).toBe(false);
+    expect(productForecastSchema.safeParse({ ...base, estimatedDaysCover: 0.34 }).success).toBe(
+      false,
+    );
+  });
+
+  /**
+   * Golden fixture keadaan BAKU instalasi baru — bukan kasus pinggiran.
+   *
+   * Tanpa satu pun penjualan tercatat, SELURUH produk membalas bentuk ini: rata-rata 0,
+   * stok 0, dan `estimatedDaysCover` = `DAYS_COVER_CAP` (999). Angka 999 itu SENTINEL,
+   * bukan "aman untuk 2,7 tahun" — dikunci di sini supaya layar yang memajangnya apa
+   * adanya gagal di test, bukan di depan owner.
+   */
+  it("productForecast — sentinel instalasi baru (rata-rata 0, cover 999) sah", () => {
+    const r = productForecastSchema.safeParse({
+      productId: UUID_A,
+      productName: "Keripik Sanjai Balado 100g",
+      movingAverage30: 0,
+      currentStock: 0,
+      estimatedDaysCover: 999,
+      reorderSuggestion: { qty: 50, urgency: "HIGH" },
     });
     expect(r.success).toBe(true);
+    expect(r.success && r.data.estimatedDaysCover).toBe(999);
   });
 });
 
@@ -727,8 +1075,6 @@ describe("kontrak halaman detail outlet", () => {
       outletName: "Kedai Uni Ros",
       outstandingInvoiceCount: 0,
       outstandingAmount: 0,
-      creditBalance: 0,
-      netReceivable: 0,
       oldestDueDate: null,
       status: "PAID",
     });
@@ -761,6 +1107,122 @@ describe("kontrak halaman detail outlet", () => {
         outlets: [{ outletId: UUID_B, sequenceOrder: 0 }],
       }).success,
     ).toBe(false);
+  });
+});
+
+/**
+ * Golden fixture umur piutang (FR-AR-04, UC-O-20). Bentuknya disalin apa adanya dari
+ * `ReceivableAgingResponse` + `ReceivableAgingSummaryResponse`.
+ *
+ * Yang dijaga di sini bukan sekadar bentuk, melainkan PERBEDAANNYA dari `receivableSchema`
+ * di atas: daftar ini daftar PEKERJAAN — outlet tanpa piutang tidak menjadi baris, jadi
+ * `PAID` mustahil muncul, dan `outletId` tak pernah kosong. Keduanya mudah "diperbaiki"
+ * belakangan oleh kontributor yang mengira kedua skema seharusnya seragam.
+ */
+describe("kontrak umur piutang (FR-AR-04)", () => {
+  const aging = {
+    outletId: UUID_A,
+    outletName: "Toko Sumber Rejeki",
+    outstandingInvoiceCount: 3,
+    outstandingAmount: 4_750_000,
+    oldestDueDate: "2026-06-02",
+    daysOverdue: 73,
+    status: "OVERDUE" as const,
+    // Σ ember = outstandingAmount (invarian backend): 900k + 1.35jt + 2.5jt = 4.75jt.
+    aging: { days0To30: 900_000, days31To60: 1_350_000, days61To90: 2_500_000, over90: 0 },
+  };
+
+  const metadataSatu = {
+    page: 0,
+    size: 20,
+    totalElements: 1,
+    totalPages: 1,
+    first: true,
+    last: true,
+    empty: false,
+  };
+
+  it("aging — golden dari ReceivableAgingResponse", () => {
+    const r = receivableAgingSchema.safeParse(aging);
+    expect(r.success && r.data.aging.days61To90).toBe(2_500_000);
+  });
+
+  /**
+   * Tiga hal yang boleh hilang tanpa membuat barisnya hilang: nama outlet (outletnya sudah
+   * dihapus, piutangnya tidak), tanggal tempo terlama, dan `daysOverdue` (belum ada yang
+   * jatuh tempo). Menolak salah satunya berarti daftar tagihan gagal muat justru pada baris
+   * yang paling perlu ditagih.
+   */
+  it("aging — outletName/oldestDueDate/daysOverdue boleh null", () => {
+    const r = receivableAgingSchema.safeParse({
+      ...aging,
+      outletName: null,
+      oldestDueDate: null,
+      daysOverdue: null,
+      status: "PENDING" as const,
+    });
+    expect(r.success).toBe(true);
+  });
+
+  /**
+   * INTI perbedaan dari `receivableSchema`, dan satu-satunya penjaga bahwa daftar-pekerjaan
+   * tak diam-diam berubah menjadi daftar-semua-outlet: outlet yang lunas TIDAK menjadi baris
+   * di sini, jadi `PAID` mustahil terbit dari endpoint ini.
+   */
+  it("aging — status PAID DITOLAK, berbeda dari receivableSchema", () => {
+    expect(receivableAgingSchema.safeParse({ ...aging, status: "PAID" }).success).toBe(false);
+    // Pembanding: skema per-outlet §13.1 justru WAJIB menerimanya.
+    expect(
+      receivableSchema.safeParse({
+        outletId: UUID_A,
+        outstandingInvoiceCount: 0,
+        outstandingAmount: 0,
+        status: "PAID",
+      }).success,
+    ).toBe(true);
+  });
+
+  /**
+   * `outletId` WAJIB — walk-in tak pernah berutang (quotation → invoice → receipt sekali
+   * jalan), jadi baris tanpa outlet menandakan backend menggabungkan dua hal yang berbeda.
+   */
+  it("aging — baris tanpa outletId ditolak", () => {
+    const { outletId: _dibuang, ...tanpaOutlet } = aging;
+    expect(receivableAgingSchema.safeParse(tanpaOutlet).success).toBe(false);
+    expect(receivableAgingSchema.safeParse({ ...aging, outletId: null }).success).toBe(false);
+  });
+
+  /**
+   * `total_amount - paid_amount` pada invoice UNPAID/PARTIAL tak pernah negatif, jadi ember
+   * bernilai minus berarti hitungan backend rusak — dan itu harus gagal validasi alih-alih
+   * tampil sebagai "piutang negatif" yang mustahil ditindaklanjuti siapa pun.
+   */
+  it("aging — nilai ember negatif ditolak", () => {
+    expect(
+      receivableAgingSchema.safeParse({ ...aging, aging: { ...aging.aging, over90: -1 } }).success,
+    ).toBe(false);
+    expect(receivableAgingSchema.safeParse({ ...aging, outstandingAmount: -1 }).success).toBe(false);
+  });
+
+  /**
+   * Amplopnya BUKAN `PageResponse` polos: rekapnya dihitung atas SELURUH hasil filter, dan
+   * mengambilnya lewat permintaan terpisah membuat layar bisa memajang halaman dan total
+   * dari dua keadaan yang berbeda.
+   */
+  it("agingPage — content & summary berdampingan dalam satu amplop", () => {
+    const parsed = receivableAgingPageSchema.parse({
+      content: { content: [aging], metadata: metadataSatu },
+      summary: {
+        outletCount: 1,
+        totalOutstanding: 4_750_000,
+        days0To30: 900_000,
+        days31To60: 1_350_000,
+        days61To90: 2_500_000,
+        over90: 0,
+      },
+    });
+    expect(parsed.summary.totalOutstanding).toBe(4_750_000);
+    expect(parsed.content.content).toHaveLength(1);
   });
 });
 
@@ -823,5 +1285,909 @@ describe("kontrak layar Rute (§4.7)", () => {
 
     expect(routeSchema.safeParse({ ...route, tripCount: 1.5 }).success).toBe(false);
     expect(routeSchema.safeParse({ ...route, outletCount: -1 }).success).toBe(false);
+  });
+});
+
+/**
+ * Golden fixture modul TRIP (§6, §12) — DISALIN dari record response backend, bukan
+ * ditulis dari ingatan. Setiap kasus mewakili keadaan yang benar-benar bisa keluar dari
+ * `snack-trip`, termasuk yang paling mudah dikira rusak: ringkasan bernilai nol, titip
+ * yang bertahan melewati penutupan trip, dan packing list yang memuat produk sama dua kali.
+ */
+describe("kontrak modul Trip (§6.1)", () => {
+  const trip = {
+    id: "70000000-0000-4000-8000-000000000001",
+    routeId: "50000000-0000-4000-8000-000000000001",
+    routeName: "Rute Aceh",
+    salesUserId: "10000000-0000-4000-8000-000000000003",
+    salesUserName: "Fajri Khairan Masti",
+    vanLocationId: "60000000-0000-4000-8000-000000000002",
+    status: "IN_PROGRESS",
+    plannedStartDate: "2026-08-10",
+    plannedEndDate: "2026-08-16",
+    actualStartAt: "2026-08-10T01:20:00",
+    actualEndAt: null,
+    notes: null,
+    createdTz: "Asia/Jakarta",
+  };
+
+  it("trip — golden dari TripResponse", () => {
+    expect(tripSchema.parse(trip).status).toBe("IN_PROGRESS");
+  });
+
+  /**
+   * Keduanya dilengkapi backend lewat `RouteClient`/`UserClient` secara batch, dan
+   * backend sendiri menulis "boleh null bila rujukannya sudah tidak ada". Layar
+   * menampilkan id-nya sebagai cadangan — barisnya tetap muncul, tidak hilang.
+   */
+  it("trip — routeName & salesUserName boleh null tanpa menjatuhkan barisnya", () => {
+    expect(tripSchema.safeParse({ ...trip, routeName: null, salesUserName: null }).success).toBe(true);
+  });
+
+  /**
+   * `PLANNED` berarti van belum dimuat, dan status itulah yang membuat `actualStartAt`
+   * null — bukan data yang hilang. Trip berpindah ke IN_PROGRESS sebagai AKIBAT muat van
+   * (UC-O-16 Alt-A), jadi keadaan ini baku, bukan pinggiran.
+   */
+  it("trip — PLANNED tanpa waktu aktual sama sekali tetap sah", () => {
+    const r = tripSchema.safeParse({
+      ...trip,
+      status: "PLANNED",
+      actualStartAt: null,
+      plannedEndDate: undefined,
+    });
+    expect(r.success).toBe(true);
+  });
+
+  it("trip — status di luar PLANNED/IN_PROGRESS/CLOSED ditolak", () => {
+    expect(tripSchema.safeParse({ ...trip, status: "BERJALAN" }).success).toBe(false);
+  });
+
+  it("trip — TANPA createdTz ditolak, bukan diam-diam jatuh ke WIB", () => {
+    const { createdTz: _tz, ...tanpaTz } = trip;
+    expect(tripSchema.safeParse(tanpaTz).success).toBe(false);
+  });
+
+  const summary = {
+    totalSales: 0,
+    totalCashCollected: 0,
+    totalTransferCollected: 0,
+    totalOutstandingReceivable: 0,
+    totalExpense: 250_000,
+    expectedDeposit: -250_000,
+  };
+
+  it("tripDetail — golden dari TripDetailResponse", () => {
+    expect(tripDetailSchema.parse({ ...trip, summary }).summary.totalExpense).toBe(250_000);
+  });
+
+  /**
+   * Keadaan BAKU hari ini, bukan pinggiran: sisi tulis modul penjualan belum ada
+   * (TECH_DEBT T-2), jadi empat angka pertama SELALU 0 sementara `totalExpense` sudah
+   * hidup. Kontrak yang menolaknya membuat seluruh layar detail trip gagal muat.
+   */
+  it("tripDetail — ringkasan penjualan nol diterima apa adanya", () => {
+    const r = tripDetailSchema.safeParse({
+      ...trip,
+      summary: { ...summary, totalExpense: 0, expectedDeposit: 0 },
+    });
+    expect(r.success).toBe(true);
+  });
+
+  /**
+   * `expectedDeposit = totalCashCollected − totalExpense`, dan selama penjualan belum
+   * tercatat hasilnya NEGATIF: sales sudah mengeluarkan uang, belum menyetor apa pun.
+   * Karena itu ia tidak boleh memakai `rupiahSchema` yang nonnegative.
+   */
+  it("tripDetail — expectedDeposit boleh negatif", () => {
+    const r = tripDetailSchema.safeParse({
+      ...trip,
+      summary: { ...summary, totalCashCollected: 100_000, expectedDeposit: -150_000 },
+    });
+    expect(r.success).toBe(true);
+  });
+
+  it("tripDetail — uang pecahan ditolak (integer Rupiah)", () => {
+    const r = tripDetailSchema.safeParse({ ...trip, summary: { ...summary, totalExpense: 250_000.5 } });
+    expect(r.success).toBe(false);
+  });
+
+  it("tripDetail — summary WAJIB ada, bukan turunan yang boleh absen", () => {
+    expect(tripDetailSchema.safeParse(trip).success).toBe(false);
+  });
+
+  const kardus = {
+    id: "72000000-0000-4000-8000-000000000001",
+    packageLabel: "K-01",
+    packageType: "KARDUS",
+    productId: "30000000-0000-4000-8000-000000000001",
+    qty: 100,
+    condition: "GOOD",
+    weightKg: 12.5,
+  };
+
+  const vanLoading = {
+    id: "71000000-0000-4000-8000-000000000001",
+    tripId: trip.id,
+    tripStatus: "IN_PROGRESS",
+    sourceLocationId: "60000000-0000-4000-8000-000000000001",
+    vanLocationId: trip.vanLocationId,
+    loadedAt: "2026-08-10T01:20:00",
+    notes: null,
+    items: [kardus, { ...kardus, id: "72000000-0000-4000-8000-000000000002", packageLabel: "K-02", qty: 78, weightKg: 9.75 }],
+    createdTz: "Asia/Jakarta",
+  };
+
+  /**
+   * DUA baris untuk produk yang SAMA — dan itu sah. Packing list adalah daftar kemasan,
+   * bukan ledger stok; stok menerima SATU movement agregat 178 pcs. Kontrak yang memaksa
+   * produk unik akan menolak dokumen yang paling lazim di gudang.
+   */
+  it("vanLoading — dua kardus produk sama diterima sebagai dua baris", () => {
+    const parsed = vanLoadingSchema.parse(vanLoading);
+    expect(parsed.items).toHaveLength(2);
+    expect(parsed.items[0]!.productId).toBe(parsed.items[1]!.productId);
+  });
+
+  it("vanLoading — label & berat opsional (keduanya catatan logistik)", () => {
+    const r = vanLoadingSchema.safeParse({
+      ...vanLoading,
+      items: [{ packageType: "LOOSE", productId: kardus.productId, qty: 5, condition: "GOOD" }],
+    });
+    expect(r.success).toBe(true);
+  });
+
+  it("vanLoading — qty nol ditolak: kemasan kosong bukan baris packing list", () => {
+    expect(vanLoadingSchema.safeParse({ ...vanLoading, items: [{ ...kardus, qty: 0 }] }).success).toBe(false);
+  });
+
+  it("vanLoading — packageType di luar KARDUS/PLASTIK/LOOSE ditolak", () => {
+    expect(vanLoadingSchema.safeParse({ ...vanLoading, items: [{ ...kardus, packageType: "DUS" }] }).success).toBe(false);
+  });
+
+  it("tripClosure — golden dari TripClosureResponse; cashDeposited boleh nol", () => {
+    const parsed = tripClosureSchema.parse({
+      id: "73000000-0000-4000-8000-000000000001",
+      docNo: "TR-0826-000001",
+      tripId: trip.id,
+      totalSales: 0,
+      totalCashCollected: 0,
+      totalTransferCollected: 0,
+      totalOutstandingReceivable: 0,
+      totalExpense: 250_000,
+      cashDeposited: 0,
+      closedAt: "2026-08-16T09:00:00",
+      createdTz: "Asia/Jakarta",
+    });
+    expect(parsed.docNo).toBe("TR-0826-000001");
+  });
+});
+
+describe("kontrak Cargo & Top-up (§6.2–§6.3)", () => {
+  const shipment = {
+    id: "74000000-0000-4000-8000-000000000001",
+    docNo: "CG-0826-000001",
+    tripId: "70000000-0000-4000-8000-000000000001",
+    topupRequestId: null,
+    expedition: "Sentral Cargo",
+    trackingNo: "SC-99812",
+    destinationCity: "Banda Aceh",
+    destinationLoket: "Loket Simpang Lima",
+    shippedAt: "2026-08-12T02:00:00",
+    estimatedArrivalAt: "2026-08-14T02:00:00",
+    totalWeightKg: 42.5,
+    status: "IN_TRANSIT",
+    notes: null,
+    items: [
+      {
+        id: "75000000-0000-4000-8000-000000000001",
+        packageLabel: "C-01",
+        packageType: "KARDUS",
+        productId: "30000000-0000-4000-8000-000000000002",
+        qty: 60,
+        condition: "GOOD",
+        weightKg: 21.25,
+      },
+    ],
+    createdTz: "Asia/Jakarta",
+  };
+
+  it("cargo — golden dari CargoShipmentResponse", () => {
+    expect(cargoShipmentSchema.parse(shipment).status).toBe("IN_TRANSIT");
+  });
+
+  /**
+   * Status `ARRIVED` dibuang 19 Jul 2026: gudang tak punya cara mengetahui kapan barang
+   * tiba di loket, sehingga status itu akan selalu diisi tebakan. Kontrak ikut menolaknya
+   * supaya ia tidak diam-diam kembali lewat fixture mock.
+   */
+  it("cargo — status ARRIVED DITOLAK, hanya IN_TRANSIT/PICKED_UP/CANCELED", () => {
+    expect(cargoShipmentSchema.safeParse({ ...shipment, status: "ARRIVED" }).success).toBe(false);
+    expect(cargoShipmentSchema.safeParse({ ...shipment, status: "PICKED_UP" }).success).toBe(true);
+  });
+
+  it("cargo — berat pecahan DITERIMA (kilogram, bukan rupiah)", () => {
+    expect(cargoShipmentSchema.safeParse({ ...shipment, totalWeightKg: 0.75 }).success).toBe(true);
+  });
+
+  it("cargo — kiriman tanpa resi & tanpa top-up tetap sah", () => {
+    const r = cargoShipmentSchema.safeParse({
+      ...shipment,
+      trackingNo: undefined,
+      topupRequestId: null,
+      estimatedArrivalAt: null,
+    });
+    expect(r.success).toBe(true);
+  });
+
+  const topupItem = {
+    id: "77000000-0000-4000-8000-000000000001",
+    productId: "30000000-0000-4000-8000-000000000001",
+    productName: "Keripik Sanjai 250g",
+    qty: 120,
+    fulfilledQty: 0,
+  };
+
+  const topup = {
+    id: "76000000-0000-4000-8000-000000000001",
+    tripId: "70000000-0000-4000-8000-000000000001",
+    requestedByUserId: "10000000-0000-4000-8000-000000000003",
+    requestedByUserName: "Fajri Khairan Masti",
+    destination: "Loket Simpang Lima, Banda Aceh",
+    notes: "Sanjai habis di outlet ketiga",
+    status: "PENDING",
+    rejectReason: null,
+    cargoShipmentId: null,
+    requestedAt: "2026-08-12T01:00:00",
+    items: [topupItem],
+    createdTz: "Asia/Jakarta",
+  };
+
+  it("topup — golden dari TopupRequestResponse", () => {
+    expect(topupRequestSchema.parse(topup).status).toBe("PENDING");
+  });
+
+  /**
+   * `fulfilledQty` WAJIB, termasuk saat masih 0: ia dipajang berdampingan dengan `qty`
+   * supaya "terpenuhi sebagian" terbaca sebagai ANGKA, bukan sekadar label status. Kalau
+   * boleh absen, permintaan yang baru masuk akan menampilkan "— dari 120".
+   */
+  it("topup — fulfilledQty wajib meski masih nol", () => {
+    const { fulfilledQty: _f, ...tanpa } = topupItem;
+    expect(topupRequestSchema.safeParse({ ...topup, items: [tanpa] }).success).toBe(false);
+  });
+
+  it("topup — terpenuhi sebagian membawa cargo yang menjawabnya", () => {
+    const parsed = topupRequestSchema.parse({
+      ...topup,
+      status: "PARTIALLY_FULFILLED",
+      cargoShipmentId: "74000000-0000-4000-8000-000000000001",
+      items: [{ ...topupItem, fulfilledQty: 60 }],
+    });
+    expect(parsed.cargoShipmentId).not.toBeNull();
+  });
+
+  it("topup — ditolak membawa alasannya", () => {
+    const parsed = topupRequestSchema.parse({
+      ...topup,
+      status: "REJECTED",
+      rejectReason: "Stok gudang kosong",
+    });
+    expect(parsed.rejectReason).toBe("Stok gudang kosong");
+  });
+
+  it("topup — status di luar katalog ditolak", () => {
+    expect(topupRequestSchema.safeParse({ ...topup, status: "DIPROSES" }).success).toBe(false);
+  });
+});
+
+describe("kontrak Titip & Biaya (§6.4, §12)", () => {
+  const titipItem = {
+    id: "79000000-0000-4000-8000-000000000001",
+    packageLabel: "T-01",
+    packageType: "PLASTIK",
+    productId: "30000000-0000-4000-8000-000000000003",
+    productName: "Rendang Kering 200g",
+    condition: "GOOD",
+    qty: 100,
+    pickedQty: 40,
+    weightKg: 8,
+  };
+
+  const titip = {
+    id: "78000000-0000-4000-8000-000000000001",
+    tripId: "70000000-0000-4000-8000-000000000001",
+    sourceLocationId: "60000000-0000-4000-8000-000000000002",
+    titipLocationId: "60000000-0000-4000-8000-000000000004",
+    titipPlaceName: "Loket Sentral Bireuen",
+    titipedAt: "2026-08-13T04:30:00",
+    notes: null,
+    status: "OPEN",
+    items: [titipItem],
+    createdTz: "Asia/Jakarta",
+  };
+
+  it("titip — golden dari StockTitipResponse", () => {
+    expect(stockTitipSchema.parse(titip).titipPlaceName).toBe("Loket Sentral Bireuen");
+  });
+
+  /**
+   * Diambil SEBAGIAN → status tetap OPEN. Ini bukan transisi sekejap: sisanya bertahan
+   * melewati penutupan trip (UC-O-17 Alt-A), sebab barang perusahaan yang masih berada
+   * di tempat orang lain tidak boleh hilang dari daftar hanya karena tripnya selesai.
+   */
+  it("titip — pickedQty sebagian dengan status OPEN adalah keadaan sah", () => {
+    const parsed = stockTitipSchema.parse(titip);
+    expect(parsed.status).toBe("OPEN");
+    expect(parsed.items[0]!.qty - (parsed.items[0]!.pickedQty ?? 0)).toBe(60);
+  });
+
+  it("titip — pickedQty boleh absen (belum pernah diambil)", () => {
+    const { pickedQty: _p, ...tanpa } = titipItem;
+    expect(stockTitipSchema.safeParse({ ...titip, items: [tanpa] }).success).toBe(true);
+  });
+
+  it("titip — pickedQty negatif ditolak", () => {
+    expect(stockTitipSchema.safeParse({ ...titip, items: [{ ...titipItem, pickedQty: -1 }] }).success).toBe(false);
+  });
+
+  it("titip — status di luar OPEN/PICKED_UP ditolak", () => {
+    expect(stockTitipSchema.safeParse({ ...titip, status: "CLOSED" }).success).toBe(false);
+  });
+
+  const expense = {
+    id: "7a000000-0000-4000-8000-000000000001",
+    docNo: "EX-0826-000001",
+    tripId: "70000000-0000-4000-8000-000000000001",
+    category: "FUEL",
+    amount: 250_000,
+    photoUrl: null,
+    spentAt: "2026-08-11T03:15:00",
+    notes: "Isi solar di Bireuen",
+    createdTz: "Asia/Jakarta",
+  };
+
+  const metadataKosong = {
+    page: 0,
+    size: 20,
+    totalElements: 0,
+    totalPages: 0,
+    first: true,
+    last: true,
+    empty: true,
+  };
+
+  it("expense — golden dari ExpenseResponse", () => {
+    expect(expenseSchema.parse(expense).category).toBe("FUEL");
+  });
+
+  it("expense — amount nol ditolak: biaya harus punya nilai", () => {
+    expect(expenseSchema.safeParse({ ...expense, amount: 0 }).success).toBe(false);
+  });
+
+  it("expense — kategori di luar tujuh nilai katalog ditolak", () => {
+    expect(expenseSchema.safeParse({ ...expense, category: "BENSIN" }).success).toBe(false);
+  });
+
+  /**
+   * Amplopnya BUKAN `PageResponse` polos: §12.2 menuntut rekap kategori MENYERTAI
+   * daftarnya, dan rekap itu dihitung atas SELURUH hasil filter — bukan atas halaman
+   * yang sedang tampil.
+   */
+  it("expenseList — content & summary berdampingan dalam satu amplop", () => {
+    const parsed = expenseListSchema.parse({
+      content: {
+        content: [expense],
+        metadata: { ...metadataKosong, totalElements: 1, totalPages: 1, empty: false },
+      },
+      summary: { totalAmount: 250_000, byCategory: { FUEL: 250_000 } },
+    });
+    expect(parsed.summary.byCategory.FUEL).toBe(250_000);
+  });
+
+  /**
+   * `byCategory` PARSIAL — backend hanya menyertakan kategori yang benar-benar punya
+   * pengeluaran, jadi trip tanpa biaya penginapan tak membawa kunci `LODGING` sama
+   * sekali. Kontrak yang menuntut ketujuh kunci akan menolak hampir semua trip nyata.
+   */
+  it("expenseList — trip tanpa biaya: byCategory kosong, bukan tujuh kunci bernilai nol", () => {
+    const r = expenseListSchema.safeParse({
+      content: { content: [], metadata: metadataKosong },
+      summary: { totalAmount: 0, byCategory: {} },
+    });
+    expect(r.success).toBe(true);
+  });
+
+  it("expenseList — kunci byCategory di luar katalog ditolak", () => {
+    const r = expenseListSchema.safeParse({
+      content: { content: [], metadata: metadataKosong },
+      summary: { totalAmount: 0, byCategory: { BENSIN: 1000 } },
+    });
+    expect(r.success).toBe(false);
+  });
+});
+
+describe("kontrak lokasi stok (§5.5)", () => {
+  const van = {
+    id: "60000000-0000-4000-8000-000000000002",
+    type: "VAN",
+    name: "Van Sales A",
+    ownerUserId: "10000000-0000-4000-8000-000000000003",
+    isActive: true,
+  };
+
+  it("lokasi — golden dari StockLocationResponse", () => {
+    expect(stockLocationSchema.parse(van).type).toBe("VAN");
+  });
+
+  /** `ownerUserId` hanya terisi bila bertipe VAN — gudang & lokasi titip tak punya pemilik. */
+  it("lokasi — gudang tanpa ownerUserId tetap sah", () => {
+    const r = stockLocationSchema.safeParse({
+      id: "60000000-0000-4000-8000-000000000001",
+      type: "WAREHOUSE",
+      name: "Gudang Utama Padang Panjang",
+      ownerUserId: null,
+      isActive: true,
+    });
+    expect(r.success).toBe(true);
+  });
+
+  /** Daftarnya `List` polos, bukan halaman — instalasi ini hanya punya dua baris lokasi. */
+  it("lokasi — daftar berupa array polos, bukan PageResponse", () => {
+    expect(stockLocationListSchema.parse([van])).toHaveLength(1);
+  });
+
+  it("lokasi — isActive WAJIB: dropdown van harus bisa menyembunyikan van nonaktif", () => {
+    const { isActive: _a, ...tanpa } = van;
+    expect(stockLocationSchema.safeParse(tanpa).success).toBe(false);
+  });
+});
+
+/**
+ * Outbox setelah §6 masuk (13 Agu 2026) — enum & urutan push.
+ *
+ * Enum ini TERTUTUP dan divalidasi sebelum enqueue, jadi nilai yang absen bukan sekadar
+ * "belum didukung": mutasinya secara harfiah tidak bisa diantrekan, dan itulah yang
+ * dulu menahan seluruh sisi lapangan §6 dari mode offline.
+ */
+describe("outbox §6 — entity & urutan push (§15.3)", () => {
+  const BARU = ["TOPUP_REQUEST", "CARGO_PICKUP", "TITIP", "TITIP_PICKUP"] as const;
+
+  it.each(BARU)("%s diterima enum outbox", (entity) => {
+    expect(outboxEntitySchema.safeParse(entity).success).toBe(true);
+  });
+
+  it("entity di luar katalog tetap ditolak — enum ini penjaga, bukan daftar saran", () => {
+    expect(outboxEntitySchema.safeParse("TITIP_RETURN").success).toBe(false);
+  });
+
+  it("OUTBOX_PUSH_ORDER memuat SETIAP nilai enum, tanpa kecuali", () => {
+    // Entity yang absen dari urutan tidak hilang saat push — `push-outbox` menaruhnya
+    // paling belakang — tetapi urutannya jadi kebetulan, bukan keputusan. Untuk dokumen
+    // yang saling menunjuk, kebetulan itu berarti 404 permanen.
+    expect([...OUTBOX_PUSH_ORDER].sort()).toEqual([...outboxEntitySchema.options].sort());
+  });
+
+  it("OUTBOX_PUSH_ORDER tidak memuat duplikat", () => {
+    expect(new Set(OUTBOX_PUSH_ORDER).size).toBe(OUTBOX_PUSH_ORDER.length);
+  });
+
+  /** Dokumen turunan tak boleh mendahului induknya — 404 permanen, bukan gangguan sesaat. */
+  it("TITIP_PICKUP berada SESUDAH TITIP", () => {
+    expect(OUTBOX_PUSH_ORDER.indexOf("TITIP_PICKUP")).toBeGreaterThan(
+      OUTBOX_PUSH_ORDER.indexOf("TITIP"),
+    );
+  });
+
+  it("CARGO_PICKUP berada SESUDAH TOPUP_REQUEST", () => {
+    expect(OUTBOX_PUSH_ORDER.indexOf("CARGO_PICKUP")).toBeGreaterThan(
+      OUTBOX_PUSH_ORDER.indexOf("TOPUP_REQUEST"),
+    );
+  });
+
+  /**
+   * Aturan stok, dan inilah yang paling mudah dirusak saat menambah entity berikutnya:
+   * barang harus tercatat MASUK van sebelum dokumen penjualan mengurangi van yang sama,
+   * dan titip (keluar van) menyusul sesudahnya. Terbalik, penjualan yang sah di lapangan
+   * ditolak 422 STOCK_INSUFFICIENT hanya karena urutan pengirimannya.
+   */
+  it("stok masuk van mendahului penjualan, titip menyusul sesudahnya", () => {
+    const at = (e: (typeof OUTBOX_PUSH_ORDER)[number]) => OUTBOX_PUSH_ORDER.indexOf(e);
+    expect(at("CARGO_PICKUP")).toBeLessThan(at("QUOTATION"));
+    expect(at("TITIP")).toBeGreaterThan(at("RECEIPT"));
+  });
+});
+
+describe("kontrak pengambilan cargo & titipan (§6.2, §6.4)", () => {
+  const cargoPickup = {
+    id: "7a000000-0000-4000-8000-000000000001",
+    shipmentId: "76000000-0000-4000-8000-000000000001",
+    shipmentStatus: "PICKED_UP",
+    vanLocationId: "60000000-0000-4000-8000-000000000002",
+    pickedAt: "2026-08-13T03:00:00",
+    notes: null,
+    receivedItems: [
+      { productId: "30000000-0000-4000-8000-000000000001", qty: 178, condition: "GOOD" },
+    ],
+    createdTz: "Asia/Jakarta",
+  };
+
+  it("cargo pickup — golden dari CargoPickupResponse", () => {
+    expect(cargoPickupSchema.parse(cargoPickup).shipmentStatus).toBe("PICKED_UP");
+  });
+
+  /** `ARRIVED` dibuang 19 Jul 2026 dan tak boleh kembali lewat pintu belakang mana pun. */
+  it("cargo pickup — status ARRIVED tetap ditolak", () => {
+    expect(cargoPickupSchema.safeParse({ ...cargoPickup, shipmentStatus: "ARRIVED" }).success).toBe(
+      false,
+    );
+  });
+
+  const titipPickup = {
+    titipId: "78000000-0000-4000-8000-000000000001",
+    titipStatus: "OPEN",
+    vanLocationId: "60000000-0000-4000-8000-000000000002",
+    pickedAt: "2026-08-13T06:00:00",
+    notes: null,
+    items: [
+      {
+        titipItemId: "79000000-0000-4000-8000-000000000001",
+        productId: "30000000-0000-4000-8000-000000000003",
+        qty: 100,
+        pickedQty: 40,
+        remainingQty: 60,
+      },
+    ],
+    createdTz: "Asia/Jakarta",
+  };
+
+  /**
+   * Ambil sebagian → dokumennya TETAP `OPEN`. Ini bentuk yang benar, bukan keadaan
+   * sekejap: sisanya bertahan melewati penutupan trip (UC-O-17 Alt-A).
+   */
+  it("titip pickup — sebagian, dokumen tetap OPEN", () => {
+    const parsed = titipPickupSchema.parse(titipPickup);
+    expect(parsed.titipStatus).toBe("OPEN");
+    expect(parsed.items[0]?.remainingQty).toBe(60);
+  });
+
+  it("titip pickup — remainingQty nol tetap sah, negatif tidak", () => {
+    const habis = { ...titipPickup, items: [{ ...titipPickup.items[0], remainingQty: 0 }] };
+    expect(titipPickupSchema.safeParse(habis).success).toBe(true);
+    const minus = { ...titipPickup, items: [{ ...titipPickup.items[0], remainingQty: -1 }] };
+    expect(titipPickupSchema.safeParse(minus).success).toBe(false);
+  });
+});
+
+/**
+ * Payload mutasi lapangan — divalidasi SEBELUM masuk outbox.
+ *
+ * Nilainya bukan kerapian: begitu payload tersimpan di antrean, satu-satunya yang
+ * menemukan cacatnya adalah server — 5× percobaan kemudian, jauh dari layar yang bisa
+ * memperbaikinya. Menolak di titik pencatatan berarti orang yang tahu jawabannya masih
+ * berdiri di depan barangnya.
+ */
+describe("payload mutasi lapangan sales (§15.3)", () => {
+  const TRIP = "70000000-0000-4000-8000-000000000001";
+  const PRODUK = "30000000-0000-4000-8000-000000000001";
+  const VAN = "60000000-0000-4000-8000-000000000002";
+  const TZ = "Asia/Jakarta";
+
+  it("biaya — payload minimal sah tanpa spentAt & notes", () => {
+    const r = createExpensePayloadSchema.safeParse({
+      tripId: TRIP,
+      category: "FUEL",
+      amount: 150_000,
+      createdTz: TZ,
+    });
+    expect(r.success).toBe(true);
+  });
+
+  /** Backend `@Positive`: biaya bernilai nol bukan pengeluaran. */
+  it("biaya — amount nol ditolak", () => {
+    expect(
+      createExpensePayloadSchema.safeParse({
+        tripId: TRIP,
+        category: "FUEL",
+        amount: 0,
+        createdTz: TZ,
+      }).success,
+    ).toBe(false);
+  });
+
+  /**
+   * `createdTz` wajib di SETIAP payload — server berjalan di UTC (`UtcTimeZoneVerifier`),
+   * jadi zona yang dibaca di sana membuat dokumen tampil 7 jam meleset dari kejadiannya.
+   */
+  it("biaya — tanpa createdTz ditolak", () => {
+    expect(
+      createExpensePayloadSchema.safeParse({ tripId: TRIP, category: "FUEL", amount: 1000 }).success,
+    ).toBe(false);
+  });
+
+  it("top-up — items kosong ditolak: permintaan tanpa barang tak berarti bagi gudang", () => {
+    expect(
+      createTopupPayloadSchema.safeParse({ tripId: TRIP, items: [], createdTz: TZ }).success,
+    ).toBe(false);
+  });
+
+  it("top-up — destination lebih dari 200 karakter ditolak (@Size backend)", () => {
+    expect(
+      createTopupPayloadSchema.safeParse({
+        tripId: TRIP,
+        destination: "x".repeat(201),
+        items: [{ productId: PRODUK, qty: 120 }],
+        createdTz: TZ,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("ambil cargo — receivedItems kosong ditolak", () => {
+    expect(cargoPickupPayloadSchema.safeParse({ receivedItems: [], createdTz: TZ }).success).toBe(
+      false,
+    );
+  });
+
+  const titipItem = {
+    packageLabel: "T-01",
+    packageType: "PLASTIK",
+    productId: PRODUK,
+    condition: "GOOD",
+    qty: 50,
+    weightKg: 4,
+  };
+
+  it("titip — payload lengkap dengan titipPlace sah", () => {
+    const r = createTitipPayloadSchema.safeParse({
+      tripId: TRIP,
+      sourceLocationId: VAN,
+      titipPlace: { name: "Warung Bu Sri", type: "OTHER" },
+      items: [titipItem],
+      createdTz: TZ,
+    });
+    expect(r.success).toBe(true);
+  });
+
+  /**
+   * Dua baris untuk produk yang SAMA adalah bentuk yang benar (dua kardus), dan
+   * pengagregasiannya jadi movement per (produk, kondisi) urusan backend. Kontrak yang
+   * menuntut keunikan akan menolak dokumen yang benar — jebakan #7 brief §6.
+   */
+  it("titip — dua baris produk sama diterima, bukan dianggap duplikat", () => {
+    const r = createTitipPayloadSchema.safeParse({
+      tripId: TRIP,
+      sourceLocationId: VAN,
+      titipPlace: { name: "Loket Sentral Bireuen", type: "LOKET" },
+      items: [titipItem, { ...titipItem, packageLabel: "T-02", qty: 30 }],
+      createdTz: TZ,
+    });
+    expect(r.success).toBe(true);
+  });
+
+  it("titip — jenis tempat di luar katalog ditolak", () => {
+    expect(
+      createTitipPayloadSchema.safeParse({
+        tripId: TRIP,
+        sourceLocationId: VAN,
+        titipPlace: { name: "Warung Bu Sri", type: "WARUNG" },
+        items: [titipItem],
+        createdTz: TZ,
+      }).success,
+    ).toBe(false);
+  });
+
+  /**
+   * Menunjuk `titipItemId`, BUKAN `productId`: satu produk boleh punya beberapa baris
+   * titip, sehingga produk saja tidak cukup untuk tahu baris mana yang berkurang.
+   */
+  it("ambil titipan — payload memakai titipItemId, dan productId saja ditolak", () => {
+    const sah = titipPickupPayloadSchema.safeParse({
+      titipId: "78000000-0000-4000-8000-000000000001",
+      items: [{ titipItemId: "79000000-0000-4000-8000-000000000001", qty: 40 }],
+      createdTz: TZ,
+    });
+    expect(sah.success).toBe(true);
+
+    const salah = titipPickupPayloadSchema.safeParse({
+      titipId: "78000000-0000-4000-8000-000000000001",
+      items: [{ productId: PRODUK, qty: 40 }],
+      createdTz: TZ,
+    });
+    expect(salah.success).toBe(false);
+  });
+});
+
+/**
+ * FOC (§10.A) — dibuka 14 Agu 2026. Ketiga test di bawah menjaga hal yang TIDAK terlihat
+ * di layar mana pun: bentuk yang diterima dari backend nyata.
+ */
+describe("FOC", () => {
+  const PRODUK = "30000000-0000-4000-8000-000000000001";
+  const TZ = "Asia/Jakarta";
+  const FOC = {
+    id: "80000000-0000-4000-8000-000000000001",
+    docNo: "FC-0826-900001",
+    activityId: "81000000-0000-4000-8000-000000000001",
+    outletId: "82000000-0000-4000-8000-000000000001",
+    outletName: "Toko Sumber Rejeki",
+    tripId: "83000000-0000-4000-8000-000000000001",
+    isWalkIn: false,
+    recipientName: null,
+    reason: "SAMPLE",
+    totalValue: 22000,
+    notes: "Contoh produk baru",
+    items: [{ productId: PRODUK, productName: "Karak Kaliang 100g", qty: 2, unitPrice: 11000 }],
+    photos: [{ id: "84000000-0000-4000-8000-000000000001", photoUrl: "https://x/y.jpg" }],
+    givenAt: "2026-08-06T03:10:00",
+    givenByUserId: "85000000-0000-4000-8000-000000000001",
+    givenByUserName: "Fajri Khairan Masti",
+    createdTz: TZ,
+  };
+
+  it("FOC outlet lengkap diterima", () => {
+    expect(focTransactionSchema.safeParse(FOC).success).toBe(true);
+  });
+
+  /**
+   * FOC walk-in TIDAK punya outlet — DDL-nya memaksa `outlet_id IS NULL`
+   * (`foc_walk_in_or_outlet`). Menuntut `outletId` di sini akan menolak setiap FOC yang
+   * diberikan ke pembeli di depan van, dan layar melihatnya sebagai backend rusak.
+   */
+  it("FOC walk-in tanpa outlet tetap diterima", () => {
+    const walkIn = {
+      ...FOC,
+      isWalkIn: true,
+      outletId: null,
+      outletName: null,
+      recipientName: "Ibu Ratna",
+    };
+    expect(focTransactionSchema.safeParse(walkIn).success).toBe(true);
+  });
+
+  it("alasan di luar katalog ditolak", () => {
+    expect(focTransactionSchema.safeParse({ ...FOC, reason: "GRATISAN" }).success).toBe(false);
+  });
+
+  /**
+   * `byReason` PARSIAL. Zod 4 memperlakukan `z.record` berkunci enum sebagai EKSAUSTIF,
+   * jadi tanpa `partialRecord` periode yang tak punya kompensasi keluhan — yakni hampir
+   * semua periode — akan gagal validasi dan laporannya kosong tanpa alasan yang terlihat.
+   */
+  it("rekap boleh memuat sebagian alasan saja, tapi alasan karangan ditolak", () => {
+    const amplop = {
+      content: { content: [FOC], metadata: { page: 0, size: 20, totalElements: 1, totalPages: 1, first: true, last: true, empty: false } },
+      summary: { totalValue: 22000, totalTransactions: 1, byReason: { SAMPLE: 22000 } },
+    };
+    expect(focListSchema.safeParse(amplop).success).toBe(true);
+
+    const karangan = {
+      ...amplop,
+      summary: { ...amplop.summary, byReason: { GRATISAN: 1000 } },
+    };
+    expect(focListSchema.safeParse(karangan).success).toBe(false);
+  });
+});
+
+/**
+ * Kuitansi (§8.5) — dibuka 14 Agu 2026. Yang dijaga di sini adalah bentuk-bentuk yang
+ * paling mudah diketatkan keliru: kuitansi multi-invoice, kuitansi walk-in (tanpa outlet),
+ * dan sejak 15 Agu 2026 kuitansi KANTOR (tanpa trip) — masing-masing kehilangan satu field
+ * yang di bentuk lain selalu terisi, jadi ketiganya persis yang akan ditolak oleh skema
+ * yang ditulis dari satu contoh saja.
+ */
+describe("Receipt", () => {
+  const TZ = "Asia/Jakarta";
+  const RC = {
+    id: "90000000-0000-4000-8000-000000000001",
+    docNo: "OR-0726-900001",
+    outletId: "91000000-0000-4000-8000-000000000001",
+    outletName: "Toko Sumber Rejeki",
+    tripId: "92000000-0000-4000-8000-000000000001",
+    isWalkIn: false,
+    totalAmount: 66000,
+    cashAmount: 66000,
+    transferAmount: 0,
+    transferRef: null,
+    notes: "Pelunasan tunai di outlet",
+    receivedAt: "2026-07-26T04:00:00",
+    receivedByUserId: "93000000-0000-4000-8000-000000000001",
+    receivedByUserName: "Fajri Khairan Masti",
+    status: "ACTIVE",
+    voidedAt: null,
+    voidedByUserName: null,
+    voidReason: null,
+    allocations: [
+      {
+        invoiceId: "94000000-0000-4000-8000-000000000001",
+        invoiceDocNo: "IN-0726-900003",
+        allocatedAmount: 66000,
+        invoiceStatus: "PAID",
+      },
+    ],
+    createdTz: TZ,
+  };
+
+  it("kuitansi tunai atas satu invoice diterima", () => {
+    expect(receiptSchema.safeParse(RC).success).toBe(true);
+  });
+
+  /**
+   * SATU kuitansi boleh melunasi BEBERAPA invoice — sales menagih sekali di outlet yang
+   * punya beberapa tagihan berjalan. Skema yang menuntut tepat satu alokasi akan menolak
+   * justru penagihan yang paling lazim.
+   */
+  it("kuitansi dengan BANYAK alokasi diterima", () => {
+    const multi = {
+      ...RC,
+      totalAmount: 410000,
+      cashAmount: 310000,
+      transferAmount: 100000,
+      transferRef: "TRF/BSI/240612/00871",
+      allocations: [
+        { invoiceId: "94000000-0000-4000-8000-000000000002", allocatedAmount: 310000, invoiceStatus: "PAID" },
+        { invoiceId: "94000000-0000-4000-8000-000000000003", allocatedAmount: 100000, invoiceStatus: "PARTIAL" },
+      ],
+    };
+    expect(receiptSchema.safeParse(multi).success).toBe(true);
+  });
+
+  /** Walk-in: `outletId` null — DDL memaksanya, dan menuntutnya akan menolak seluruh
+   * penjualan di depan van. */
+  it("kuitansi walk-in tanpa outlet diterima", () => {
+    const walkIn = { ...RC, isWalkIn: true, outletId: null, outletName: null };
+    expect(receiptSchema.safeParse(walkIn).success).toBe(true);
+  });
+
+  /**
+   * `VOID` TETAP lolos skema. Kuitansi yang dibatalkan tidak dihapus — jejaknya justru
+   * bagian yang harus bertahan; yang mengabaikannya adalah perhitungan uang, bukan daftar.
+   */
+  it("kuitansi VOID diterima beserta alasannya", () => {
+    const voided = {
+      ...RC,
+      status: "VOID",
+      voidedAt: "2026-07-27T02:00:00",
+      voidedByUserName: "Rosneti",
+      voidReason: "Salah input nominal",
+    };
+    expect(receiptSchema.safeParse(voided).success).toBe(true);
+  });
+
+  /**
+   * Kuitansi KANTOR (`POST /receipts/office`, 15 Agu 2026): outlet membayar langsung ke
+   * rekening owner, jadi tak ada trip yang menerimanya dan `receipts.trip_id` null.
+   *
+   * Skema yang masih menuntut `tripId` tidak menggagalkan satu field — ia menjatuhkan
+   * SELURUH halaman riwayat pembayaran begitu satu baris kantor muncul di dalamnya,
+   * dengan pesan yang menuduh backend melanggar kontrak.
+   */
+  it("kuitansi KANTOR tanpa trip diterima", () => {
+    const office = { ...RC, tripId: null, notes: "Transfer ke rekening owner" };
+    expect(receiptSchema.safeParse(office).success).toBe(true);
+  });
+
+  /**
+   * Uang = integer Rupiah TAK-NEGATIF. Nominal negatif yang lolos boundary akan
+   * mengurangi piutang alih-alih menambah pelunasan, dan salahnya tak terlihat di layar
+   * mana pun — angkanya tetap tampil rapi, hanya nilainya yang terbalik. Pembatalan
+   * punya jalurnya sendiri (`status: VOID`), bukan kuitansi bernilai minus.
+   */
+  it.each(["totalAmount", "cashAmount", "transferAmount"] as const)(
+    "%s negatif ditolak",
+    (field) => {
+      expect(receiptSchema.safeParse({ ...RC, [field]: -1 }).success).toBe(false);
+    },
+  );
+
+  it("alokasi bernilai negatif ditolak", () => {
+    const negatif = {
+      ...RC,
+      allocations: [{ ...RC.allocations[0], allocatedAmount: -66000 }],
+    };
+    expect(receiptSchema.safeParse(negatif).success).toBe(false);
+  });
+
+  it("status di luar katalog ditolak", () => {
+    expect(receiptSchema.safeParse({ ...RC, status: "DIBATALKAN" }).success).toBe(false);
   });
 });

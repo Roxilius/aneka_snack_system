@@ -41,6 +41,17 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
+            <!-- Konsumsi SalesReceivableClient: guard hapus outlet (API_CONTRACT §4.5).
+                 Outlet di-SOFT delete sedangkan sales.invoices tak ikut tersentuh, jadi
+                 tanpa ini piutangnya tetap hidup tapi kehilangan nama di layar. FK
+                 sales.invoices.outlet_id -> master.outlets sengaja dilepas (PDD §2.4.2),
+                 jadi ini satu-satunya jalur sah menanyakannya — pola yang sama persis
+                 dengan snack-trip-client di atas. -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-sales-client</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>

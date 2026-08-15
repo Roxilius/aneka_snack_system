@@ -1,5 +1,13 @@
 import type { SyncPullData } from "@anekasnack/contracts";
-import type { LoginResult, User } from "@anekasnack/types";
+import type {
+  CargoShipment,
+  Expense,
+  LoginResult,
+  StockTitip,
+  TopupRequest,
+  TripStatus,
+  User,
+} from "@anekasnack/types";
 import type { LoginCredentials, OutboxEntry, SessionStatus } from "./types";
 
 /**
@@ -30,6 +38,15 @@ export interface SyncTransportPort {
  */
 export interface ClockPort {
   now(): Date;
+  /**
+   * Zona waktu PERANGKAT (id IANA), mis. `"Asia/Makassar"`.
+   *
+   * Ada di sini karena setiap dokumen membawa `createdTz` yang dikirim KLIEN di body
+   * (keputusan terkunci #8). Membacanya di server salah dua kali: server berjalan di UTC
+   * (`UtcTimeZoneVerifier`), dan outbox mobile di-push BELAKANGAN — jadi header pun akan
+   * merekam zona saat sinkron, bukan zona saat sales benar-benar mencatatnya di lapangan.
+   */
+  timeZone(): string;
 }
 
 export interface IdPort {
@@ -67,8 +84,40 @@ export interface SyncCachePort {
   setActiveTrip(trip: SyncPullData["activeTrip"]): void;
   upsertInvoices(items: SyncPullData["outstandingInvoices"]): void;
   upsertReceivables(items: SyncPullData["receivables"]): void;
-  upsertCreditBalances(items: SyncPullData["customerCreditBalances"]): void;
   setSyncedAt(value: string): void;
+}
+
+/* ── Mutasi lapangan sales (§6.2–6.4, §12) ─────────────────────────────── */
+
+/**
+ * Trip yang sedang dijalani — konteks WAJIB setiap mutasi lapangan.
+ *
+ * Sengaja mengembalikan bentuk sempit, bukan `Trip` utuh: usecase hanya perlu tahu trip
+ * mana, van-nya di mana, dan apakah statusnya mengizinkan. Membawa seluruh entity ke sini
+ * membuat perubahan kolom trip merembet ke test usecase yang tak ada urusannya.
+ */
+export interface TripContextPort {
+  current(): { id: string; vanLocationId: string; status: TripStatus } | null;
+}
+
+/**
+ * Penulisan OPTIMISTIC dokumen lapangan ke cache lokal.
+ *
+ * Terpisah dari `SyncCachePort` karena perannya berbeda: yang itu menulis apa yang
+ * DIKATAKAN server, yang ini menulis apa yang BELUM diketahui server. Menyatukannya akan
+ * mengaburkan satu-satunya hal yang membedakan keduanya di layar — penanda "menunggu
+ * terkirim".
+ */
+export interface FieldDocsCachePort {
+  insertPendingExpense(expense: Expense): void;
+  insertPendingTopup(request: TopupRequest): void;
+  insertPendingTitip(titip: StockTitip): void;
+  /** Terapkan pengambilan sebagian: `pickedQty` naik, status ikut bila seluruh baris habis. */
+  applyPendingTitipPickup(titip: StockTitip): void;
+  findTitip(id: string): StockTitip | null;
+  /** Tandai kiriman sudah diambil sebelum servernya tahu. */
+  markCargoPickedUp(shipmentId: string): void;
+  findCargo(id: string): CargoShipment | null;
 }
 
 /* ── Sesi ──────────────────────────────────────────────────────────────── */

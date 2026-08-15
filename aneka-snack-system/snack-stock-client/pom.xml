@@ -15,6 +15,39 @@
     <description>Kontrak publik domain stock: interface + DTO (Java record).
         Satu-satunya modul domain stock yang boleh di-import modul lain (PDD 2.4.1).</description>
 
-    <!-- Sengaja tanpa dependency: kontrak harus pure Java agar tidak
-         menyeret framework ke classpath modul pemanggil. -->
+    <!-- Sengaja tanpa dependency COMPILE: kontrak harus pure Java agar tidak
+         menyeret framework ke classpath modul pemanggil. Yang ada hanya JUnit
+         ber-scope test, untuk PackingListAggregation — logika agregasi packing list
+         dipakai tiga dokumen sekaligus (van loading, cargo, titip) dan justru karena
+         itu harus punya test sendiri, bukan diuji ulang tiga kali lewat service. -->
+    <dependencies>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!-- argLine parent memasang `-javaagent:${org.mockito:mockito-core:jar}`,
+                         dan placeholder itu hanya bisa di-resolve bila mockito ada di
+                         classpath modul. Modul ini tidak punya satu pun mock — menambah
+                         mockito semata agar placeholder-nya terisi berarti menyeret
+                         framework ke modul yang justru dijaga tetap pure Java. Jadi
+                         argLine-nya ditimpa TANPA javaagent; `-Duser.timezone=UTC`
+                         dipertahankan karena aturan JVM-wajib-UTC berlaku di semua modul. -->
+                    <argLine>-Xshare:off -Duser.timezone=UTC</argLine>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
 </project>

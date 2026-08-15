@@ -109,7 +109,7 @@ Setelah alur bisnis didalami lebih jauh bersama owner pada Juli 2026, cakupan MV
 
 Dua istilah yang gampang tertukar sengaja dibedakan. "Konsinyasi" berarti menitipkan barang ke outlet untuk dijual, dan invoicenya terbit belakangan saat dihitung. "Titip barang" berarti memarkir stok sementara karena van penuh — bisa di loket, outlet, bahkan rumah kenalan — untuk diambil lagi nanti, dan bukan untuk dijual. Stok van juga dikosongkan setiap trip, dan pembayaran tidak lagi harus menempel pada satu kunjungan.
 
-Refund, saldo kredit pelanggan, dan forecasting tetap berprioritas lebih rendah karena jarang terpakai; retur biasanya cukup diselesaikan lewat swap.
+Forecasting berprioritas lebih rendah karena jarang terpakai. Refund & saldo kredit pelanggan **dicabut seluruhnya** (amandemen 14 Agu 2026, §10.15): retur diselesaikan lewat swap, dan sistem ini tak mengenal deposit outlet.
 
 ### 6.1 In-Scope MVP v1 (Elaboration & Construction Awal)
 - Autentikasi (login, refresh, logout) dengan JWT.
@@ -127,8 +127,8 @@ Refund, saldo kredit pelanggan, dan forecasting tetap berprioritas lebih rendah 
 - Tukar barang (swap) untuk retur penjualan langsung yang sudah dibayar, dengan foto bukti dan tanpa perubahan uang.
 
 ### 6.2 In-Scope v2 (Construction Lanjutan)
-- Refund (tunai atau kredit) dengan persetujuan owner. Jarang dipakai karena retur biasanya diselesaikan lewat swap atau balance stock.
-- Saldo kredit pelanggan.
+- ~~Refund (tunai atau kredit) dengan persetujuan owner.~~ **DICABUT 14 Agu 2026** (§10.15) — retur diselesaikan lewat swap atau balance stock.
+- ~~Saldo kredit pelanggan.~~ **DICABUT 14 Agu 2026** — tak punya sumber setelah refund hilang; sistem ini tak mengenal deposit outlet.
 - Forecasting dan saran pemesanan ulang (moving average).
 - Laporan piutang lanjutan per outlet. Aging dasar sendiri sudah masuk MVP 1 lewat FR-AR.
 
@@ -160,9 +160,9 @@ Refund, saldo kredit pelanggan, dan forecasting tetap berprioritas lebih rendah 
 
 | Aktor | Platform | Tugas Pokok |
 |---|---|---|
-| **Owner** | Web (Next.js) | Monitoring dashboard, approve outlet baru, approve refund, kelola master data, lihat forecasting & laporan |
+| **Owner** | Web (Next.js) | Monitoring dashboard, approve outlet baru, void receipt salah catat, kelola master data, lihat forecasting & laporan |
 | **Warehouse Staff** | Web (Next.js) | Input production, van loading H-1, kelola cargo shipment, stock movement & opname, low stock alert |
-| **Sales Staff** | Mobile Android (React Native) | Eksekusi trip: check-in outlet (GPS + foto), quotation, balance stock, walk-in sale, payment, refund request, expense, cetak struk |
+| **Sales Staff** | Mobile Android (React Native) | Eksekusi trip: check-in outlet (GPS + foto), quotation, balance stock, walk-in sale, payment, expense, cetak struk |
 
 ### 7.3 Persona
 
@@ -206,12 +206,12 @@ Refund, saldo kredit pelanggan, dan forecasting tetap berprioritas lebih rendah 
 | **OBBF** | Out-of-Best-Before. Kondisi stok yang sudah lewat tanggal best-before tapi belum expired; layak konsumsi tetapi prioritas dijual segera atau didiskon. |
 | **Quotation** | Dokumen barang masuk ke outlet, status `PENDING` (titip) atau `SUCCESS` (sudah jadi invoice). |
 | **Receipt** | Bukti pembayaran outlet. 1 receipt dapat melunasi >1 invoice (alokasi otomatis FIFO oldest-first). |
-| **Refund** | Pengembalian uang/credit ke outlet untuk barang yang sudah lunas tapi diretur. Butuh approval owner. |
+| ~~**Refund**~~ | ~~Pengembalian uang/credit ke outlet untuk barang yang sudah lunas tapi diretur.~~ **DICABUT 14 Agu 2026** (§10.15). Retur diselesaikan lewat **swap**; salah-catat penerimaan uang lewat **void receipt** (FR-PAY-09). |
 | **Route** | Kumpulan outlet di area geografis yang di-assign ke sales (mis. Rute Aceh: Sumbar–Sumut–Aceh). |
 | **Stock Condition** | Status fisik barang: `GOOD` (bagus), `OBBF` (lewat best-before), `SPOILED` (rusak). |
 | **Stock In Slip** | Menu di aplikasi mobile untuk mencatat barang yang keluar dari van ke outlet. Ada pertanyaan "pakai invoice?" — ya berarti penjualan langsung, tidak berarti konsinyasi. Modenya ditentukan tiap transaksi oleh outlet, jadi outlet yang sama bisa berbeda mode antar kunjungan. |
 | **Sales Documentation** | Langkah mencetak struk quotation dan invoice lewat printer thermal Bluetooth, dilakukan sebelum checkout dalam satu kunjungan. |
-| **Swap (Tukar Barang)** | Penukaran barang satu banding satu untuk retur penjualan langsung yang sudah dibayar: barang rusak masuk ke van, barang bagus keluar, tanpa perubahan uang, dan invoice asalnya tetap. Foto bukti wajib. Ini bukan refund maupun stock in slip baru. |
+| **Swap (Tukar Barang)** | Penukaran barang satu banding satu untuk retur penjualan langsung yang sudah dibayar: barang rusak masuk ke van, barang bagus keluar, tanpa perubahan uang, dan invoice asalnya tetap. Foto bukti wajib. Ini bukan stock in slip baru. (Refund sudah tidak ada sama sekali sejak 14 Agu 2026.) |
 | **Permintaan Top-up** | Permintaan sales dari lapangan untuk menambah stok saat van menipis, berisi produk, jumlah, dan usulan tujuan. Gudang mendapat notifikasi lalu memenuhinya lewat kiriman cargo, boleh sebagian atau ditolak. |
 | **Setoran** | Penyerahan uang tunai dari sales ke owner saat trip ditutup. Sistem menghitung jumlah yang seharusnya disetor (tunai penjualan dikurangi biaya trip), lalu owner mencocokkannya dengan uang fisik. |
 | **Tutup Trip** | Prosedur akhir saat van kembali: gudang menghitung opname van, mengembalikan barang layak ke gudang, mencatat barang rusak sebagai kerugian sampai van kosong, lalu setoran dicocokkan dan trip ditutup. |
@@ -232,7 +232,7 @@ Refund, saldo kredit pelanggan, dan forecasting tetap berprioritas lebih rendah 
 |---|---|
 | US-O-01 | Sebagai Owner, saya ingin melihat dashboard ringkasan harian/bulanan agar saya tahu performa bisnis tanpa perlu tanya satu per satu. |
 | US-O-02 | Sebagai Owner, saya ingin approve outlet baru yang didaftarkan sales di lapangan agar data outlet tetap valid. |
-| US-O-03 | Sebagai Owner, saya ingin approve atau reject refund request agar pengembalian uang terkontrol. |
+| ~~US-O-03~~ | ~~Sebagai Owner, saya ingin approve atau reject refund request agar pengembalian uang terkontrol.~~ **DICABUT 14 Agu 2026** (§10.15). Kebutuhan mengoreksi uang dijawab **void receipt** (FR-PAY-09). |
 | US-O-04 | Sebagai Owner, saya ingin set harga unik per outlet × produk agar bisa menutupi cost-of-delivery ke outlet jauh. |
 | US-O-05 | Sebagai Owner, saya ingin melihat top product, sales trend, dan low-stock alert agar bisa keputusan produksi. |
 | US-O-06 | Sebagai Owner, saya ingin melihat saran reorder berbasis moving average agar produksi tidak kurang/lebih. |
@@ -257,7 +257,7 @@ Refund, saldo kredit pelanggan, dan forecasting tetap berprioritas lebih rendah 
 | US-S-04 | Sebagai Sales Staff, saya ingin catat penjualan ke outlet baik mode konsinyasi maupun direct sale dengan satu workflow yang sama. |
 | US-S-05 | Sebagai Sales Staff, saya ingin catat barang return dari outlet (good/obbf/spoiled) di kunjungan berikutnya dan sistem otomatis generate invoice yang laku. |
 | US-S-06 | Sebagai Sales Staff, saya ingin terima pembayaran outlet yang melunasi >1 invoice sekaligus dengan alokasi otomatis. |
-| US-S-07 | Sebagai Sales Staff, saya ingin request refund saat outlet retur barang yang sudah invoice; menunggu approval owner. |
+| ~~US-S-07~~ | ~~Sebagai Sales Staff, saya ingin request refund saat outlet retur barang yang sudah invoice.~~ **DICABUT 14 Agu 2026** — retur dijawab **swap** (tukar barang), bukan uang. |
 | US-S-08 | Sebagai Sales Staff, saya ingin jual ke walk-in customer cepat dengan 1 klik dan cetak struk. |
 | US-S-09 | Sebagai Sales Staff, saya ingin cancel activity bila outlet tutup (rest hour), data dirollback, saya pindah ke outlet lain. |
 | US-S-10 | Sebagai Sales Staff, saya ingin catat pengeluaran trip (BBM, makan, parkir) langsung di HP agar tidak lupa. |
@@ -269,7 +269,7 @@ Refund, saldo kredit pelanggan, dan forecasting tetap berprioritas lebih rendah 
 | US-S-16 | Sebagai Sales Staff, saya ingin melewati halaman Checkout setelah payment/walk-in untuk review ringkasan transaksi dan opsional memberikan FOC (sampel/bonus) ke outlet/customer. |
 | US-S-17 | Sebagai Sales Staff, saya ingin upload foto bukti pemberian FOC agar pertanggungjawaban ke owner jelas. |
 | US-O-08 | Sebagai Owner, saya ingin melihat total FOC yang diberikan per trip / per sales / per outlet agar bisa kontrol pengeluaran tidak berlebihan. |
-| US-O-09 | Sebagai Owner, saya ingin melihat audit log perubahan data sensitif (outlet, harga, refund, user) untuk akuntabilitas dan investigasi dispute. |
+| US-O-09 | Sebagai Owner, saya ingin melihat audit log perubahan data sensitif (outlet, harga, receipt, user) untuk akuntabilitas dan investigasi dispute. |
 | US-O-10 | Sebagai Owner, saya ingin mengelola konfigurasi global (logo, alamat UMKM, default threshold, dll) agar tidak perlu coding ulang setiap kali kebijakan berubah. |
 | US-O-11 | Sebagai Owner, saya ingin melihat ranking performance sales dengan berbagai KPI agar bisa evaluasi periodik & rencanakan insentif. |
 | US-O-12 | Sebagai Owner, saya ingin menerima notifikasi in-app untuk approval pending dan low stock agar bisa respons cepat tanpa harus klik menu satu per satu. |
@@ -287,7 +287,7 @@ Beberapa penyesuaian prioritas dan penambahan fitur menyusul pendalaman alur bis
 
 Ada tiga fitur baru. FR-TOPUP: sales meminta tambahan stok saat van menipis, gudang mendapat notifikasi lalu memenuhinya lewat kiriman cargo (bisa penuh, sebagian, atau ditolak). FR-SWAP: tukar barang satu banding satu untuk retur penjualan langsung yang sudah dibayar — barang rusak masuk van, barang bagus keluar, foto wajib, dan uang tidak berubah. FR-PACK: muatan dicatat sebagai packing list per kardus/plastik.
 
-Beberapa klarifikasi lain: konsinyasi dihitung pada kunjungan berikutnya (biasanya trip berikutnya), stok van dikosongkan setiap trip, dan pembayaran berdiri sendiri sehingga boleh dilakukan sebelum atau sesudah kunjungan, bahkan pada kunjungan penagihan tersendiri. FR-REFUND tetap prioritas rendah karena jarang dipakai.
+Beberapa klarifikasi lain: konsinyasi dihitung pada kunjungan berikutnya (biasanya trip berikutnya), stok van dikosongkan setiap trip, dan pembayaran berdiri sendiri sehingga boleh dilakukan sebelum atau sesudah kunjungan, bahkan pada kunjungan penagihan tersendiri. FR-REFUND **dicabut seluruhnya** 14 Agu 2026 (§10.15).
 
 ### 10.1 FR-AUTH — Autentikasi & Session
 | ID | Deskripsi | Acceptance Criteria | MoSCoW |
@@ -301,7 +301,7 @@ Beberapa klarifikasi lain: konsinyasi dihitung pada kunjungan berikutnya (biasan
 | ID | Deskripsi | Acceptance Criteria | MoSCoW |
 |---|---|---|---|
 | FR-RBAC-01 | Tabel `roles` dengan 3 role default (OWNER, WAREHOUSE_STAFF, SALES_STAFF). | Role ter-seed via migration. | M |
-| FR-RBAC-02 | Tabel `permissions` granular per `resource:action` (mis. `outlet:create`, `outlet:approve`, `refund:approve`). | Permissions ter-seed via migration. | M |
+| FR-RBAC-02 | Tabel `permissions` granular per `resource:action` (mis. `outlet:create`, `outlet:approve`, `receipt:void`). | Permissions ter-seed via migration. | M |
 | FR-RBAC-03 | Mapping `role_permissions` (M:N) — owner punya semua, warehouse punya subset stock+production, sales punya subset trip+activity+sales. | Mapping ter-seed via migration. | M |
 | FR-RBAC-04 | Backend enforce permission di endpoint via filter/interceptor. | Request tanpa permission → 403 Forbidden. | M |
 | FR-RBAC-05 | Frontend route guard mengarahkan ke halaman yang sesuai izin. | Pengguna membuka URL yang izinnya tidak ia punya → `/403` (sesi sah, hanya kurang izin), bukan `/login`. Dikoreksi 11 Agu 2026: acceptance lama berbunyi "sales → redirect ke dashboard sales", padahal sales tidak punya layar web sama sekali (lihat FR-RBAC-06). | M |
@@ -317,8 +317,8 @@ Beberapa klarifikasi lain: konsinyasi dihitung pada kunjungan berikutnya (biasan
 ### 10.4 FR-MD — Master Data
 | ID | Deskripsi | Acceptance Criteria | MoSCoW |
 |---|---|---|---|
-| FR-MD-01 | CRUD kategori produk. | Owner & warehouse dapat create/update/delete; sales hanya read. | M |
-| FR-MD-02 | CRUD produk (nama, SKU, kategori, base price, satuan, deskripsi). | Owner & warehouse dapat create/update/delete; sales hanya read. | M |
+| FR-MD-01 | CRUD kategori produk. | **Owner** dapat create/update/delete; warehouse & sales hanya read. ~~Owner & warehouse~~ — **amandemen 13 Agu 2026**, satu paket dengan FR-MD-02 di bawah: gudang tak punya layar master data dan izinnya dicabut. | M |
+| FR-MD-02 | CRUD produk (nama, SKU, kategori, base price, satuan, deskripsi). | **Owner** dapat create/update/delete; warehouse & sales hanya read. ~~Owner & warehouse~~ — **amandemen 13 Agu 2026**: hak create/update dicabut dari warehouse. Alasannya bukan kebijakan baru melainkan kenyataan yang tak berubah sejak awal — menu gudang tak pernah memuat Produk/Kategori/Outlet, dan shell `(owner)` menuntut `dashboard:view_owner` yang gudang tak punya, sehingga izin itu **tidak bisa dipakai dari mana pun**. Ikut dicabut: `category:create/update` dan `outlet:create/update` — yang terakhir bahkan tak pernah diminta FR mana pun (FR-MD-03 menyebut Owner & sales saja). UC-W-08 dihapus dari USE_CASES bersama amandemen ini. | M |
 | FR-MD-03 | CRUD outlet (nama, alamat, kota, provinsi, kontak, status approval). | Owner dapat create/update/delete; sales hanya create dengan status `PENDING_APPROVAL`. | M |
 | FR-MD-04 | Approve outlet (sales-created outlet) | Owner POST `/outlets/{id}/approve` → status `ACTIVE`. | M |
 | FR-MD-05 | CRUD route + assign outlets + assign sales. | Owner only. | M |
@@ -439,7 +439,7 @@ Cargo dan titip barang kini menjadi fitur wajib MVP karena penting untuk rute pa
 | FR-BAL-01 | Sales akses Balance Stock menu untuk outlet dengan last quotation. | Tampil daftar quotation outlet itu yang belum di-balance. | M |
 | FR-BAL-02 | Bila last quotation status `PENDING`: input return per item per kondisi (good/obbf/spoiled). | Sistem hitung qty laku = qty_quotation − qty_return. | M |
 | FR-BAL-03 | Setelah submit balance stock pada quotation PENDING: auto-create Invoice untuk qty laku. Quotation status → `SUCCESS`, `is_returned=true`. Stock movement IN dari outlet ke van. | Invoice auto-generate `doc_no` prefix `IN`. | M |
-| FR-BAL-04 | Bila last quotation status `SUCCESS`: hanya stock return (movement) IN ke van. Untuk uang: pakai Refund document. | Tidak ada perubahan invoice. | M |
+| FR-BAL-04 | Bila last quotation status `SUCCESS`: hanya stock return (movement) IN ke van. **Tidak ada jalur uang** — refund dicabut (§10.15), jadi barang yang sudah dibayar dan diretur diselesaikan lewat **swap**. | Tidak ada perubahan invoice. | M |
 
 ### 10.13 FR-PAY — Payment & Receipt Allocation
 | ID | Deskripsi | Acceptance Criteria | MoSCoW |
@@ -458,10 +458,11 @@ Cargo dan titip barang kini menjadi fitur wajib MVP karena penting untuk rute pa
 > **Kenapa FR-PAY-09 ada, dan kenapa Owner.** Sebelumnya `receipts` tak punya status sama
 > sekali — sekali tertulis ia permanen, sehingga receipt yang salah input tidak punya jalan
 > koreksi mana pun. Memakai refund sebagai gantinya keliru: ia mengarang kejadian "pelanggan
-> bayar lalu kami kembalikan" yang tak pernah terjadi, sekaligus mencemari laporan refund.
+> bayar lalu kami kembalikan" yang tak pernah terjadi. (Refund sendiri dicabut 14 Agu 2026,
+> §10.15 — FR-PAY-09 kini SATU-SATUNYA jalan koreksi uang masuk.)
 >
-> Wewenangnya Owner mengikuti pemisahan FR-REFUND (sales mengajukan, owner memutuskan) —
-> membatalkan penerimaan uang sama sensitifnya dengan mengembalikannya. Yang menentukan:
+> Wewenangnya Owner karena membatalkan penerimaan uang sama sensitifnya dengan
+> mengembalikannya. Yang menentukan:
 > void receipt **tidak menggerakkan stok**, jadi penyalahgunaannya tak tertangkap opname van,
 > dan rekonsiliasi setoran pun buta terhadapnya sebab setoran-seharusnya ikut turun sebesar
 > receipt yang di-void. Bandingkan dengan cancel activity `WALK_IN`, yang mengembalikan barang
@@ -494,13 +495,36 @@ Cargo dan titip barang kini menjadi fitur wajib MVP karena penting untuk rute pa
 | FR-RET-02 | Stock movement IN ke van dengan kondisi sesuai. | Stock balance per kondisi terupdate. | M |
 | FR-RET-03 | Sales bisa lihat detail return per quotation. | Endpoint `GET /quotations/{id}/returns`. | M |
 
-### 10.15 FR-REFUND — Refund
-| ID | Deskripsi | Acceptance Criteria | MoSCoW |
-|---|---|---|---|
-| FR-REFUND-01 | Sales create refund request untuk invoice yang sudah lunas (atau partial paid) dengan barang yang diretur. | Pilih invoice, pilih items + qty, pilih `refund_method` (CASH/CREDIT), input alasan. Status `PENDING_APPROVAL`. | S |
-| FR-REFUND-02 | Owner approve / reject refund. | Approve → status `APPROVED`, efek: bila CASH → catat outflow cash trip; bila CREDIT → tambah `customer_credit_balances` outlet itu. Reject → status `REJECTED`, tidak ada efek. | S |
-| FR-REFUND-03 | Refund auto-generate `doc_no` prefix `RF`. | | S |
-| FR-REFUND-04 | Customer credit balance bisa di-offset pada payment berikutnya. | Saat payment, sistem cek credit balance outlet; user bisa pilih apply credit. | S |
+### 10.15 FR-REFUND — Refund — **DICABUT (amandemen 14 Agu 2026)**
+
+Seluruh FR-REFUND-01…04 **dicabut**, bukan ditunda. Yang dihapus bukan hanya layarnya:
+tabel `sales.refunds`, `refund_items`, `refund_approvals`, dan `customer_credit_balances`
+dibuang dari skema (DB_SCHEMA §3.9), izin `refund:create`/`refund:approve` dicabut dari
+katalog permission, dan `NotificationType.REFUND_PENDING` serta
+`ErrorCode.REFUND_NOT_PENDING` ikut hilang.
+
+**Sebabnya berlapis, dan lapisan terakhirnya yang menentukan.** Refund sudah dikeluarkan
+dari cakupan MVP pada 12 Agu 2026 karena retur penjualan langsung diselesaikan lewat
+**swap** (FR-RET / §2.5 Glosarium) — tukar barang, tanpa perpindahan uang. Sisanya
+dibiarkan berdiri sebagai kerangka. Yang membuat kerangka itu harus dibongkar bukan
+kerapian melainkan **angka yang salah**: `customer_credit_balances` hanya bisa ditulis
+oleh approve refund ber-metode `CREDIT` (FR-REFUND-02), sehingga tanpa refund ia
+selamanya nol — tetapi `ReceivableRepository` tetap **mengurangkannya dari piutang**.
+Sebaris data yang mustahil ada karenanya tetap sanggup memperkecil piutang yang dipajang
+di layar detail outlet. Skema yang menyimpan keadaan tak tercapai bukan kerangka; ia
+undangan bagi data yang tak bisa dijelaskan.
+
+**Akibat yang diterima sadar.** Sistem ini tidak punya jalan mengembalikan UANG kepada
+outlet. Retur diselesaikan dengan barang (swap), dan koreksi penerimaan uang yang salah
+dicatat diselesaikan dengan **void receipt** (FR-PAY-09) — bukan dengan refund, sebab
+keduanya menjawab pertanyaan yang berbeda. Sistem ini juga tidak mengenal deposit atau
+penitipan uang dari outlet, sehingga tak ada sumber lain yang bisa melahirkan saldo
+kredit.
+
+**Bila kelak dibutuhkan lagi:** hidupkan blok DDL di V011 §3.9 beserta kedua izinnya,
+kembalikan kolom `credit_balance`/`net_receivable` pada `ReceivableResponse`, lalu
+kembalikan pengurangan kredit di `ReceivableRepository`. Ketiganya harus kembali
+bersama-sama — mengembalikan tabelnya saja akan mengulang persis bug di atas.
 
 ### 10.16 FR-EXP — Trip Expense
 Biaya trip kini berprioritas wajib karena ikut dihitung saat mencocokkan setoran (kas seharusnya = tunai penjualan dikurangi biaya).
@@ -553,7 +577,7 @@ Detail flow lihat [OWNER_FLOW.md §F-16](OWNER_FLOW.md#f-16-audit-log-viewer).
 
 | ID | Deskripsi | Acceptance Criteria | MoSCoW |
 |---|---|---|---|
-| FR-AUDIT-01 | Setiap perubahan pada entity sensitif (`outlets`, `price_codes`, `users`, `refunds`, `system_settings`, `products.base_price`) tercatat di tabel `audit_logs` dengan before & after JSON. | Service layer auto-log via interceptor atau explicit `AuditService.log()`. | S |
+| FR-AUDIT-01 | Setiap perubahan pada entity sensitif (`outlets`, `price_codes`, `users`, `receipts`, `system_settings`, `products.base_price`) tercatat di tabel `audit_logs` dengan before & after JSON. | Service layer auto-log via interceptor atau explicit `AuditService.log()`. | S |
 | FR-AUDIT-02 | Owner dapat membuka halaman Audit Log Viewer dengan filter: tanggal range, user, entity_type, action. | Paginated 50/page, sort `created_at DESC`. | S |
 | FR-AUDIT-03 | Owner dapat membuka detail audit untuk lihat before/after JSON side-by-side. | Modal dengan highlight perbedaan. | S |
 | FR-AUDIT-04 | Audit log retention 12 bulan (konfigurable via `system_settings.audit_log_retention_months`); auto-cleanup via cron monthly. | Background job DELETE WHERE created_at < NOW() - retention. | S |
@@ -589,7 +613,7 @@ Detail flow lihat [OWNER_FLOW.md §F-19](OWNER_FLOW.md#f-19-notifikasi-in-app).
 
 | ID | Deskripsi | Acceptance Criteria | MoSCoW |
 |---|---|---|---|
-| FR-NOTIF-01 | Sistem generate notifikasi otomatis untuk events: outlet pending, refund pending, low stock, trip sync error, overdue receivable. | Triggered di service layer saat event terjadi. | M |
+| FR-NOTIF-01 | Sistem generate notifikasi otomatis untuk events: outlet pending, low stock, trip sync error, overdue receivable, top-up pending. (`REFUND_PENDING` dicabut 14 Agu 2026 bersama §10.15.) | Triggered di service layer saat event terjadi. | M |
 | FR-NOTIF-02 | Notifikasi disimpan di tabel `notifications` dengan recipient_user_id (default ke role OWNER). | One notification per event per recipient. | M |
 | FR-NOTIF-03 | FE polling `GET /notifications?status=unread` tiap N detik (N dari `system_settings`). | Default 30 detik. | M |
 | FR-NOTIF-04 | Topbar tampil bell icon dengan badge jumlah unread; click → drawer slide-in. | Live update tanpa refresh. | M |
@@ -661,7 +685,7 @@ Detail flow lihat [OWNER_FLOW.md §F-22](OWNER_FLOW.md#f-22-trip-monitoring-real
 | Storage Foto | < 500 KB per foto (compressed) | Image compression sebelum upload |
 | Print Latency | < 3 detik dari trigger cetak hingga struk keluar | Tergantung printer hardware |
 | Bahasa | Bahasa Indonesia | Istilah teknis tetap Inggris |
-| Maintainability | Modular monolith — batas antar modul ditegakkan ArchUnit (build gagal bila dilanggar); code coverage unit test ≥ 50% di service layer | |
+| Maintainability | Modular monolith — batas antar modul ditegakkan ArchUnit (build gagal bila dilanggar). ~~Code coverage unit test ≥ 50% di service layer~~ — **DICABUT, amandemen 13 Agu 2026** | Target coverage dilepas demi deadline: sejak 13 Agu 2026 fitur baru tidak menulis test (unit, slice, maupun IT). Yang DIPERTAHANKAN: ArchUnit, `SchemaValidationIT`, `SchemaBoundaryIT`, dan TDD `packages/calc`/`packages/contracts`. Verifikasi fungsional bersandar pada Black Box Testing di baris berikutnya — metode yang memang sudah jadi rencana pengujian §12.3.4, jadi pencabutan ini tidak meninggalkan FR tanpa cara pembuktian. |
 | Pengujian Fungsional | **Black Box Testing** untuk seluruh FR dalam cakupan MVP 1, berdasarkan Acceptance Criteria §10 | Metode pengujian sesuai [UP](../Final%20UP%20-%20Fajri.pdf) fase Construction; lihat §12.3.4 |
 | Backup | Database backup harian (pg_dump) | Manual cron di server |
 
@@ -718,7 +742,7 @@ Dokumen ini merancang sistem **secara penuh**, mencakup seluruh proses bisnis di
 | **FR-TOPUP — permintaan top-up sales→warehouse** | ✓ | **✓** | — |
 | **FR-SWAP — tukar barang (swap) atas retur direct-sale** | ✓ | **✓** | — |
 | **FR-PACK — packing list kardus/plastik (van loading/cargo/titip)** | ✓ | **✓** | — |
-| FR-REFUND — refund hybrid CASH/CREDIT (jarang; retur umumnya via swap/balance) | ✓ | ✗ | ✓ |
+| ~~FR-REFUND~~ — **DICABUT** 14 Agu 2026 (§10.15); retur via swap/balance | — | — | — |
 | FR-AUDIT, FR-PERF, FR-IMPORT, FR-FCST | ✓ | ✗ | ✓ |
 
 > **Invarian dokumen ini:** setiap FR berprioritas **(M)** termasuk MVP 1, tanpa kecuali; setiap FR di luar MVP 1 berprioritas **(S)** atau **(C)**. Kolom MoSCoW pada §10 dan tabel di atas karena itu tidak pernah saling bertentangan, dan keduanya dapat diperiksa silang.
@@ -764,7 +788,7 @@ Sejak pendalaman alur bisnis pada Juli 2026, cakupan ini bertambah: cargo dan ti
 
 | Kelompok | Alasan penundaan |
 |---|---|
-| **FR-REFUND** — pengembalian dana + approval owner | Jarang dipakai (retur umumnya via **swap**/balance-stock); menambah alur persetujuan owner dan `customer_credit_balances`. Tidak termasuk Tujuan Penelitian manapun |
+| **FR-REFUND** — **DICABUT seluruhnya** 14 Agu 2026 | Retur diselesaikan via **swap**/balance-stock; `customer_credit_balances` ikut dibuang karena tanpa refund ia tak punya penulis, sementara piutang tetap menguranginya. Tidak termasuk Tujuan Penelitian manapun |
 | **FR-AUDIT, FR-PERF, FR-IMPORT, FR-FCST** | Fitur pendukung owner tingkat lanjut; tidak menopang Tujuan Penelitian |
 
 **Dasar keterikatan pada skema.** Sebagian entitas wajib ada di MVP 1 bukan karena dipilih, melainkan karena diwajibkan struktur [DB_SCHEMA.md](DB_SCHEMA.md):
@@ -915,7 +939,7 @@ Target: **8 modul impl + 6 modul client + 1 modul app = 15 modul Maven.**
 | `snack-auth` | `users`, `roles`, `permissions` | **Ya** — `UserClient`: mengubah `sales_user_id` / `created_by_user_id` (UUID polos) jadi nama yang bisa dibaca di layar |
 | `snack-stock` | `stock_locations`, `production_batches`, `stock_movements`, `stock_balances`, `stock_opnames`, `stock_opname_items` | **Ya** — `reduceStock` / `restoreStock` |
 | `snack-trip` | `trips`, `trip_van_loadings(+items)`, `trip_expenses`, `trip_closures`, `cargo_shipments(+items)`, `cargo_pickups`, `cargo_titip_balances` | Ya (tipis) — validasi `trip_id` |
-| `snack-sales` | `quotations(+items)`, `invoices(+items)`, `receipts(+allocations, evidences)`, `foc_*`, `refunds(+items, approvals)`, `customer_credit_balances`, `activities(+photos, stock_returns)` | Tidak — tidak ada modul yang memanggilnya |
+| `snack-sales` | `quotations(+items)`, `invoices(+items)`, `receipts(+allocations, evidences)`, `foc_*`, `activities(+photos, stock_returns)` | Tidak — tidak ada modul yang memanggilnya |
 | `snack-notification` | `notifications` | **Ya** — *event-driven* via `ApplicationEventPublisher` |
 | `snack-reporting` | `audit_logs`, `system_settings`, `bulk_imports` + dashboard, performance, forecast, export | Tidak — bergantung ke semua, dipanggil nol |
 
@@ -955,7 +979,7 @@ Kompromi ini memenuhi semangat arsitektur modular **tanpa mengorbankan integrita
 | **Construction — Iterasi 1** | September – Oktober 2026 | Backend modul `snack-platform`/`auth`/`master`/`stock`/`sales` + Next.js (owner & warehouse). Fokus: FR-AUTH, FR-RBAC, FR-MD, FR-PRICE, FR-PROD, FR-WH, FR-DASH | Fondasi MVP 1 |
 | **Construction — Iterasi 2** | November 2026 | Modul `snack-trip`: FR-TRIP (trip, van loading, **cargo**, **titip barang**, **FR-EXP**, tutup-trip+opname+setoran), **FR-TOPUP**, **FR-PACK**. React Native (sales): FR-ACT (GPS + foto), FR-SALES (konsinyasi & direct), FR-BAL, FR-RET, FR-PAY, FR-CHK, FR-FOC, **FR-SWAP**, **FR-OFFLINE**, **FR-PRINT**. Modul `snack-notification`/`snack-reporting`: FR-AR (debtor aging), FR-EXPORT (laporan), FR-NOTIF, FR-SET, FR-TRIPMON. Target: **seluruh 13 tujuan penelitian §12.3.1 terpenuhi** | **MVP 1 lengkap** |
 | **Transition** | Desember 2026 | Black Box Testing seluruh FR MVP 1, UAT dengan owner UMKM, training, dokumentasi user manual | **Sidang akhir** & go-live |
-| **Pasca-penelitian** | 2027 → | **FR-REFUND** (refund hybrid + approval owner + credit balance), **FR-AUDIT**, **FR-PERF**, **FR-IMPORT**, **FR-FCST** (forecasting) — fitur pendukung owner tingkat lanjut. *(Amandemen 18–19 Jul: trip/cargo/titip, expense/setoran, offline, print, GPS, konsinyasi/balance, FOC kini di MVP 1 — dipindah dari daftar ini.)* | Fitur lanjutan |
+| **Pasca-penelitian** | 2027 → | **FR-AUDIT**, **FR-PERF**, **FR-IMPORT**, **FR-FCST** (forecasting) — fitur pendukung owner tingkat lanjut. *(Amandemen 18–19 Jul: trip/cargo/titip, expense/setoran, offline, print, GPS, konsinyasi/balance, FOC kini di MVP 1 — dipindah dari daftar ini.)* | Fitur lanjutan |
 
 **Dasar penjadwalan.** Sistem terdiri atas tiga basis kode (Spring Boot, Next.js, React Native) yang dikerjakan satu orang, sehingga jadwal disusun dengan mendahulukan jalur kritis: backend menjadi prasyarat kedua klien. Cakupan MVP 1 (§12.3) ditetapkan lebih dulu agar penambahan fitur di luar tujuan penelitian tidak menggerus waktu yang tersedia (R-09, R-13).
 
@@ -976,7 +1000,7 @@ Kompromi ini memenuhi semangat arsitektur modular **tanpa mengorbankan integrita
 | R-05 | Doc_no race condition (2 sales generate bareng) | Low | High | `SELECT FOR UPDATE` di `document_sequences` per (prefix, year); transaksional dengan create dokumen |
 | R-06 | GPS check-in di pelosok tidak akurat / off | Medium | Low | Toleransi (allow null lat/long bila device gagal lock GPS dalam 10 detik); tetap foto wajib |
 | R-07 | Storage foto outlet membludak | Medium | Medium | Compress sebelum upload (< 500KB); rotation/cleanup tahunan |
-| R-08 | Refund disetujui owner tapi sales sudah pulang | Low | Medium | Credit ke `customer_credit_balances` outlet, dipakai di trip berikutnya; FR-REFUND-02 |
+| ~~R-08~~ | ~~Refund disetujui owner tapi sales sudah pulang~~ | — | — | **Risiko HILANG** sejak refund dicabut 14 Agu 2026 (§10.15): tak ada lagi alur persetujuan uang yang bisa selesai setelah sales pulang. |
 | R-09 | Scope creep skripsi → mahasiswa kelelahan | High | High | MoSCoW prioritization; **§12.3 Batasan Implementasi** membatasi cakupan yang didemonstrasikan secara tertulis sehingga scope tidak melebar diam-diam; finalisasi cakupan bersama pembimbing di Elaboration Iterasi 2 |
 | R-10 | UMKM tidak adopt sistem setelah deploy | Medium | High | UAT awal di Construction Iterasi 1 dengan owner; training intensif di Transition |
 | **R-11** | **Pustaka pembungkus thermal printer di React Native tidak terpelihara** — `react-native-bluetooth-escpos-printer` berhenti di v0.0.5 (Jan 2019); `react-native-thermal-receipt-printer` berhenti di v1.2.0-rc.2 (Des 2023). **Mengancam Tujuan Penelitian #12 & FR-PRINT-*** — termasuk MVP 1, sehingga menjadi **risiko kelulusan** | **High** | **High** | Tidak bergantung pada pembungkus: susun byte ESC/POS via `@point-of-sale/receipt-printer-encoder` (aktif, v3.0.3 Apr 2025) + transport BLE via `react-native-ble-plx` (aktif, commit Mar 2026), dengan Adapter Pattern memisahkan penyusunan struk dari pengiriman (§13.4b). **Spike wajib pada Elaboration Iterasi 2 — sebelum Construction dimulai**, selagi masih tersedia ruang mengganti pendekatan |

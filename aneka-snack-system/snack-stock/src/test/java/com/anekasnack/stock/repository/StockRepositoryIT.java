@@ -7,7 +7,7 @@ import com.anekasnack.stock.client.StockCondition;
 import com.anekasnack.stock.entity.OpnameStatus;
 import com.anekasnack.stock.entity.StockBalance;
 import com.anekasnack.stock.entity.StockLocation;
-import com.anekasnack.stock.entity.StockLocationType;
+import com.anekasnack.stock.client.StockLocationType;
 import com.anekasnack.stock.entity.StockOpname;
 import com.anekasnack.stock.entity.StockOpnameItem;
 import jakarta.persistence.EntityManager;

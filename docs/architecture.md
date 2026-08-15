@@ -129,7 +129,7 @@ alasan untuk lahir; targetnya batas atas yang wajar, bukan kuota.)
 | `snack-stock` | Locations, production batch, movements, balances, opname | ✅ | ✅ Selesai |
 | `snack-trip` | Trips, van loading, cargo, expenses, closure | ✅ | ⏳ Entity saja |
 | `snack-notification` | Notifikasi (event-driven) | ✅ | ⏳ Entity saja |
-| `snack-sales` | Activity, quotation, invoice, receipt, FOC, refund | ✅ | ⏳ Sisi BACA saja |
+| `snack-sales` | Activity, quotation, invoice, receipt, FOC, swap | ✅ | ⏳ Sisi BACA saja |
 | `snack-reporting` | Dashboard, performance, forecast, export, bulk import | — | ⏳ Dashboard & forecast |
 | `snack-app` | `@SpringBootApplication`, `application.yml`, Swagger, `ArchitectureTest` | — | ✅ Selesai |
 
@@ -584,6 +584,15 @@ sementara tetap bisa di-retry.
 
 ## 8. Strategi mock-first
 
+> **Dihentikan untuk pekerjaan BARU sejak 13 Agustus 2026.** Bagian ini menggambarkan
+> mekanisme yang masih hidup dan tetap dirawat — saklarnya permanen, mock yang ada tidak
+> dibongkar — tetapi **fitur baru tidak lagi menyediakan sisi mock-nya**. Layar/endpoint
+> yang lahir setelah tanggal ini hanya berjalan dengan env terisi dan backend menyala,
+> dan itu keputusan sadar (deadline), bukan celah yang belum ditambal. Konsekuensinya
+> klaim "frontend berjalan penuh tanpa backend" di bawah kini hanya benar untuk layar
+> yang dibangun SEBELUM tanggal itu. Aturannya di `CLAUDE.md`; daftar mock yang ada
+> dibekukan di [FE-MOCK-CHECKLIST.md](FE-MOCK-CHECKLIST.md).
+
 Prinsipnya: **frontend berjalan penuh tanpa backend**, dan peralihan ke backend nyata cukup
 mengisi env — tanpa mengubah kode layar. Saklarnya diletakkan di **lapisan yang tepat**, sedekat
 mungkin ke batas I/O.
@@ -682,7 +691,7 @@ Detail pipeline: [CICD.md](CICD.md).
 | 15 | **Wire JSON camelCase**, tanpa konversi snake↔camel | Menghapus satu lapisan transformasi dan sumber bug | Nama kolom DB (`snake_case`) dan field JSON (`camelCase`) memang berbeda — itu disengaja |
 | 16 | **`packages/*` TypeScript murni**, tanpa React/RN/DOM/I/O | Dipakai bersama web + mobile; bisa diuji tanpa environment | Logic apa pun yang menyentuh I/O harus tinggal di app, bukan package |
 | 17 | **`nodeLinker: hoisted`** di pnpm | Metro (Expo) tidak mendukung symlink pnpm default | Kehilangan isolasi dependency ketat khas pnpm |
-| 18 | **UI/UX sengaja netral** pada fase ini | Fondasi membuktikan pola data→state→routing→auth, bukan desain final | Layar = placeholder fungsional; slot desain di `packages/theme` + `components/ui` / `src/shared/ui` |
+| 18 | ~~**UI/UX sengaja netral** pada fase ini~~ — **TIDAK LAGI BERLAKU sejak 8 Agu 2026** | Fase desain sudah dimulai; 17 layar digarap sungguhan | Acuannya di CLAUDE.md & conventions.md §4. Yang masih berlaku: layar yang BELUM digarap tetap `under-construction` dan komposisinya belum boleh dikunci |
 
 ---
 
@@ -690,17 +699,27 @@ Detail pipeline: [CICD.md](CICD.md).
 
 **Yang belum selesai:**
 
-- `snack-trip`, `snack-sales`, `snack-notification`, `snack-reporting` **baru sampai entity** —
-  logika bisnis, service, dan controller belum ada. Entity-nya sudah lolos `SchemaValidationIT`.
+- `snack-sales` (sisi TULIS), `snack-notification`, dan sebagian `snack-reporting` **baru
+  sampai entity** — logika bisnis, service, dan controller belum ada. Entity-nya sudah lolos
+  `SchemaValidationIT`. **`snack-trip` SELESAI 12 Agu 2026** (5 controller, 7 service,
+  seluruh repository) beserta layar web-nya.
 - Endpoint `POST /outlets/{id}/reject` di `snack-master` masih terbuka.
 - Fitur domain web/mobile menyusul mengikuti pola slice referensi yang sudah ada
   (web: produk; mobile: katalog).
 
 **Batasan arsitektur saat ini:**
 
-- **UI/UX sengaja netral** — layar adalah placeholder fungsional. Jangan menginvestasikan usaha
-  pada estetika atau mengunci komposisi layar pada fase ini.
+- **Fase desain sudah dimulai (8 Agu 2026)** — 17 layar digarap sungguhan, 10 sisanya masih
+  `under-construction`. Yang belum digarap tetap tidak boleh dikunci komposisinya; acuan
+  visual & arsitekturnya ada di CLAUDE.md.
 - **Tidak ada auto-deploy.** Image web berhenti di GHCR; belum ada target server.
+- **Monolit modular, belum microservice — dan yang menahannya bukan kode.** Audit 12 Agu 2026
+  (TECH_DEBT T-16) menemukan modularnya sudah bersih: nol impor lintas-modul ke implementasi,
+  `snack-auth`/`snack-platform` ber-`scope=test` di keempat modul bisnis, dan **nol FK
+  lintas-schema** (aturan conventions.md §5 benar-benar ditegakkan). Yang menahan adalah
+  jaminan RUNTIME: satu `DataSource` membuat `CargoServiceImpl.createShipment` menulis
+  dokumen + memindahkan stok dalam satu transaksi. Memecahnya menuntut saga/outbox, dan itu
+  keputusan yang jauh lebih besar daripada gateway atau service discovery.
 - **Tidak ada e2e test** (Playwright/Detox) dan **tidak ada coverage gate** (jacoco belum dipasang).
 - **Yang teruji hanya lapisan murni.** Mobile: `src/core/**` + `src/db/mappers/**`.
   Web: `src/shared/**`. Komponen, hook, DAO, Server Component/Action, dan view-model belum —

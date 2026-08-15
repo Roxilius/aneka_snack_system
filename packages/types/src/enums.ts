@@ -75,14 +75,25 @@ export type QuotationStatus = "PENDING" | "SUCCESS";
 /** invoices.status */
 export type InvoiceStatus = "UNPAID" | "PARTIAL" | "PAID" | "VOID";
 
+/**
+ * Ember umur piutang `GET /receivables/aging` (FR-AR-04). Bukan mirror CHECK constraint:
+ * nilainya tidak disimpan di kolom mana pun, ia saringan di URL — backend menghitung
+ * embernya sejak `invoices.issued_at`, BUKAN sejak jatuh tempo.
+ */
+export type ReceivableAgingBucket = "DAYS_0_30" | "DAYS_31_60" | "DAYS_61_90" | "OVER_90";
+
+/**
+ * Status baris pada daftar umur piutang. SENGAJA tanpa `PAID` — berbeda dari
+ * `Receivable` (§13.1) yang justru wajib memuatnya.
+ *
+ * Sebabnya daftar ini adalah daftar PEKERJAAN: outlet tanpa piutang tidak menjadi baris
+ * sama sekali, sehingga `PAID` mustahil muncul. Menambahkannya "biar aman" mengubah
+ * diam-diam maknanya jadi daftar-semua-outlet.
+ */
+export type ReceivableAgingStatus = "PENDING" | "PARTIAL" | "OVERDUE";
+
 /** foc_transactions.reason */
 export type FocReason = "SAMPLE" | "PROMO" | "BONUS" | "COMPLAINT_COMPENSATION" | "OTHER";
-
-/** refunds.refund_method */
-export type RefundMethod = "CASH" | "CREDIT";
-
-/** refunds.status */
-export type RefundStatus = "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
 
 /** trip_expenses.category */
 export type ExpenseCategory = "FUEL" | "FOOD" | "TOLL" | "PARKING" | "LODGING" | "CIGARETTE" | "OTHER";
@@ -102,7 +113,6 @@ export type BulkImportStatus = "DRAFT" | "CONFIRMED" | "FAILED" | "CANCELED";
 /** notifications.type */
 export type NotificationType =
   | "OUTLET_PENDING"
-  | "REFUND_PENDING"
   | "LOW_STOCK"
   | "TRIP_SYNC_ERROR"
   | "OVERDUE_RECEIVABLE"

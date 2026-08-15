@@ -18,7 +18,6 @@ export type NavIcon =
   | "pricing"
   | "route"
   | "trip"
-  | "refund"
   | "receivable"
   | "report"
   | "forecast"
@@ -67,7 +66,9 @@ export const OWNER_NAV: NavSection[] = [
     shortTitle: "Master",
     icon: "master",
     items: [
-      { label: "Kategori", href: "/owner/categories", icon: "master", permission: PERMISSIONS.PRODUCT_READ },
+      // `category:read`, bukan `product:read`: keluarga izinnya sendiri sejak V003 §9.11,
+      // dan layar ini dilayani `GET /categories` yang kini menjaganya.
+      { label: "Kategori", href: "/owner/categories", icon: "master", permission: PERMISSIONS.CATEGORY_READ },
       { label: "Produk", href: "/owner/products", icon: "product", permission: PERMISSIONS.PRODUCT_READ },
       { label: "Outlet", href: "/owner/outlets", icon: "outlet", permission: PERMISSIONS.OUTLET_READ },
       // Keluarga permission SENDIRI, bukan `product:read` — WAREHOUSE_STAFF memegang
@@ -81,8 +82,13 @@ export const OWNER_NAV: NavSection[] = [
     shortTitle: "Operasi",
     icon: "trip",
     items: [
-      { label: "Trip", href: "/owner/trips", icon: "trip", permission: PERMISSIONS.TRIP_CREATE },
-      { label: "Refund", href: "/owner/refunds", icon: "refund", permission: PERMISSIONS.REFUND_APPROVE },
+      /**
+       * `trip:read`, BUKAN `trip:create`: layar ini dilayani `GET /trips` yang dijaga
+       * izin baca sejak V003 §9.11. Tombol "Buat trip" di dalamnya di-gate
+       * `trip:create` tersendiri — pola yang sama dengan `/owner/routes/[id]`, yang
+       * terbuka bagi `route:read` sementara tombol sunting menuntut `route:update`.
+       */
+      { label: "Trip", href: "/owner/trips", icon: "trip", permission: PERMISSIONS.TRIP_READ },
       {
         label: "Piutang",
         href: "/owner/receivables",
@@ -134,7 +140,10 @@ export const WAREHOUSE_NAV: NavSection[] = [
         label: "Batch Produksi",
         href: "/warehouse/production-batches",
         icon: "batch",
-        permission: PERMISSIONS.STOCK_MOVEMENT,
+        // Keluarga sendiri sejak V003 §9.11. Sebelumnya `stock:movement`, yang juga
+        // membuka mutasi manual tanpa dokumen — gate menu yang lebih luas daripada
+        // pekerjaan yang diwakilinya.
+        permission: PERMISSIONS.PRODUCTION_BATCH_CREATE,
       },
       {
         label: "Pergerakan Stok",
@@ -156,12 +165,27 @@ export const WAREHOUSE_NAV: NavSection[] = [
     shortTitle: "Distribusi",
     icon: "cargo",
     items: [
-      { label: "Cargo", href: "/warehouse/cargo", icon: "cargo", permission: PERMISSIONS.STOCK_MOVEMENT },
+      /**
+       * Pintu masuk MUAT VAN. Gudang tidak punya `trip:create`, jadi tanpa layar ini
+       * (dan tanpa `trip:read`, V003 §9.11) ia tak punya satu pun cara sah memilih trip
+       * mana yang mau dimuat — dan `/warehouse/trips/[id]/van-loadings` tidak akan
+       * pernah bisa dicapai selain dengan mengetik URL-nya.
+       */
+      { label: "Trip", href: "/warehouse/trips", icon: "trip", permission: PERMISSIONS.TRIP_READ },
+      /**
+       * `cargo:read` & `topup:read`, BUKAN `stock:movement`. Keduanya dilayani
+       * `GET /cargo/shipments` dan `GET /topup-requests` yang dijaga keluarga izinnya
+       * sendiri (§6.2–§6.3, seed V003 §9.10). Gate menu yang berbeda dari gate endpoint
+       * memindahkan penolakan dari tempat yang bisa dijelaskan (menu tersembunyi /
+       * `/403`) ke tempat yang tidak (panel gagal-muat di dalam layar) — kelas bug yang
+       * sudah dua kali ditambal di repo ini (`/owner/invoices`, `/owner/receivables`).
+       */
+      { label: "Cargo", href: "/warehouse/cargo", icon: "cargo", permission: PERMISSIONS.CARGO_READ },
       {
         label: "Top-up Inbox",
         href: "/warehouse/topup-requests",
         icon: "inbox",
-        permission: PERMISSIONS.STOCK_MOVEMENT,
+        permission: PERMISSIONS.TOPUP_READ,
       },
     ],
   },

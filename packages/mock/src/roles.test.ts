@@ -20,9 +20,31 @@ import { mockRoles } from "./master";
  * atas pada database hasil migrasi, lalu samakan kedua sisinya.
  */
 const JUMLAH_IZIN_SEED = {
-  OWNER: 56,
-  WAREHOUSE_STAFF: 16,
-  SALES_STAFF: 24,
+  // +8 pada 12 Agu 2026 (V003 §9.11, pemisahan izin per domain): `trip:read`,
+  // `van_loading:create`, `expense:read`, `category:*` (4), `production_batch:create`.
+  // +1 pada 13 Agu 2026: `van_loading:read` (`GET /trips/{id}/van-loadings`).
+  // +1 pada 13 Agu 2026: `trip:read_own` (`GET /trips/current`) — owner ikut
+  // mendapatnya lewat CROSS JOIN katalog, meski selalu membalas null baginya.
+  // −2 pada 14 Agu 2026: `refund:create` & `refund:approve` dicabut bersama seluruh
+  // fitur refund (V011 §3.9) — retur diselesaikan lewat swap barang.
+  // +1 pada 15 Agu 2026: `receipt:create_office` (`POST /receipts/office`) — pembayaran
+  // outlet yang masuk langsung ke rekening owner, di luar trip. OWNER-saja; kalau
+  // SALES_STAFF di bawah ikut naik, artinya izin itu tersapu aturan
+  // `p.resource IN (…, 'receipt')` di V003 dan itu bug seed, bukan angka yang perlu
+  // disesuaikan di sini.
+  OWNER: 65,
+  // Master data BACA-SAJA sejak 13 Agu 2026 (amandemen PRD FR-MD-02): `outlet:create/
+  // update`, `product:create/update`, `category:create/update` dicabut dari gudang.
+  // Angka ini dicocokkan ke seed V003 pada 14 Agu 2026 — fixture-nya sempat tertinggal
+  // di 23 karena keenam izin itu tak ikut dihapus saat seed-nya diperketat.
+  WAREHOUSE_STAFF: 17,
+  // +2: `category:read` & `expense:read`.
+  // +1: `trip:read_own`. WAREHOUSE_STAFF sengaja TIDAK ikut naik — bila ia naik,
+  // artinya action `read_own` tersapu aturan `p.action IN (…, 'read')` di V003,
+  // dan itu bug seed, bukan angka yang perlu disesuaikan di sini.
+  // −1 pada 14 Agu 2026: `refund:create` dicabut. `refund:approve` memang tak pernah
+  // dipegang sales, jadi OWNER turun 2 sementara sales turun 1.
+  SALES_STAFF: 26,
 } as const;
 
 describe("mockRoles", () => {

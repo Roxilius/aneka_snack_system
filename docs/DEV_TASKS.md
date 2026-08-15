@@ -1,6 +1,17 @@
 # Daftar Pekerjaan Pengembangan — Aneka Snack Minang
 
-Catatan ini saya pakai untuk melacak progres pembangunan sistem, dari backend sampai aplikasi web dan mobile. Isinya saya susun per modul dan per fitur. Untuk tiap fitur backend, urutan pengerjaannya kira-kira sama: bikin entity, lalu repository, lalu service (kalau butuh data modul lain, lewat interface `-client`), lalu controller, terakhir tes (unit, slice controller, dan integration test ke Postgres).
+Catatan ini saya pakai untuk melacak progres pembangunan sistem, dari backend sampai aplikasi web dan mobile. Isinya saya susun per modul dan per fitur. Untuk tiap fitur backend, urutan pengerjaannya kira-kira sama: bikin entity, lalu repository, lalu service (kalau butuh data modul lain, lewat interface `-client`), lalu controller, terakhir tes (unit, slice controller, dan integration test ke Postgres) — **langkah terakhir itu dihentikan sejak 13 Agu 2026, lihat catatan di bawah**.
+
+> **Perubahan cara kerja, 13 Agustus 2026 — pekerjaan BARU tanpa mock dan tanpa test.**
+> Deadline sudah dekat, jadi kecepatan implementasi didahulukan. Sejak tanggal ini:
+> urutan pengerjaan backend di atas **berhenti di controller** (tanpa unit test, tanpa slice
+> `@WebMvcTest`, tanpa integration test Postgres); web tidak lagi menambah route mock di
+> `src/app/api/**` maupun fixture `packages/mock`; mobile tidak menambah blok
+> `if (env.useMock)`, seed, atau `*.mock.ts`. Layar & endpoint baru dicoba dengan **mengisi
+> env dan menyalakan backend** (`API_BASE_URL` / `EXPO_PUBLIC_API_BASE_URL`).
+> Yang TETAP: TDD `packages/calc` & `packages/contracts`, dan seluruh test yang sudah ada
+> harus tetap hijau. Aturan lengkapnya di `CLAUDE.md` bagian "Fitur baru: langsung ke
+> backend nyata, tanpa mock, tanpa test".
 
 Tanda `[x]` berarti sudah selesai, `[ ]` belum, `[~]` baru sebagian.
 
@@ -103,11 +114,34 @@ Sudah ada:
 - [x] `stock-client`: enum `StockCondition` + `StockForecastClient` (baca saldo layak jual
   & arus keluar per produk, dipakai forecast di reporting)
 
-Perlu dibuat:
-- [ ] `StockClient` di `stock-client` untuk mengubah dan membaca stok dari modul trip/sales. Ini yang paling menghambat, jadi harus lebih dulu. Isinya kira-kira `move(...)` beserta perintahnya, ditambah helper untuk memecah packing list menjadi pergerakan stok per (produk, kondisi). Implementasinya di `StockMovementService`.
-- [ ] `UserClient` di `auth-client` (sekarang masih kosong) untuk mengambil nama/role user demi kebutuhan tampilan dan laporan.
-- [ ] `TripClient` di `trip-client` (masih kosong) untuk mengecek status trip (harus sedang berjalan) dan ringkasannya.
-- [ ] `RouteClient` di `master-client` sebagai interface tersendiri untuk data rute beserta outlet-nya (dibuat baru, bukan menempel ke `OutletClient`).
+Diselesaikan 12 Agustus 2026 bersama modul trip — **seluruh kontrak `-client` kini lengkap**:
+
+- [x] `StockClient` di `stock-client` — `move`/`moveAll` (id lokasi, bukan entity),
+  `getLocation`, `findOrCreateTitipLocation`, `findTransitLocation`, `totalQtyByLocation`.
+  Pembungkus `StockMovementService`, **bukan jalur mutasi kedua**. Ditambah helper statis
+  `PackingListAggregation` (murni, ber-test sendiri) yang memecah packing list jadi
+  pergerakan per (produk, kondisi) — ditaruh di kontraknya, bukan disalin tiga kali di
+  van-loading/cargo/titip.
+  - Ikut pindah ke `-client`: enum `StockMovementType`, `StockMovementRef`,
+    `StockLocationType`. Pemanggil harus bisa MENYEBUT jenis mutasi yang diterbitkannya, dan
+    separuh nilai `StockMovementRef` justru menggambarkan dokumen milik modul lain. Preseden
+    yang sama sudah dipakai `StockCondition`.
+- [x] `UserClient` di `auth-client` (sudah sejak 10 Agu 2026)
+- [x] `TripClient` di `trip-client` diperluas — `isInProgress`, `getTrip`, `getTrips` (batch)
+- [x] `RouteClient` di `master-client` — interface TERSENDIRI (bukan menempel ke
+  `OutletClient`): `getRoutes` (batch, membawa `outletCount`), `getRouteOutlets` (berurut),
+  `countOutlets` (guard rute kosong).
+- [x] `SalesTripClient` di `sales-client` — agregat penjualan/kas/piutang **per trip**, bahan
+  `TripDetailResponse.Summary` dan rekonsiliasi setoran. Tidak ada di rencana awal; ternyata
+  wajib, sebab `SalesDashboardClient` seluruhnya agregat se-perusahaan. Rumusnya dipasang
+  lengkap meski hasilnya masih nol sampai T-2 mendarat.
+- [x] `GET /stock/locations?type=&isActive=` (`stock:view`, daftar polos) — **lubang yang
+  tidak tercatat di dokumen mana pun**: `POST /trips` mewajibkan `vanLocationId` sementara
+  tidak satu pun endpoint pernah memajang daftar lokasi, jadi form "Buat trip" secara harfiah
+  tidak bisa diselesaikan.
+- [x] `NotificationEvent` di `snack-common` **1.3.0** — record generik tanpa pengetahuan
+  domain (`type`/`title`/`body`/`link` + sasaran peran atau daftar user). Listener-nya belum
+  ada, lihat TECH_DEBT T-14.
 
 Untuk notifikasi, modul lain cukup memancarkan event (`NotificationEvent` yang generik, ditaruh di `snack-common`) lewat `ApplicationEventPublisher`, lalu modul notification mendengarkannya. Jadi tidak perlu `NotificationClient`, dan antar modul tidak perlu saling mengimpor kelas event.
 
@@ -127,19 +161,55 @@ Satu hal lagi yang perlu dipastikan: seluruh rangkaian lintas modul (misalnya bu
 
 Client yang dipakai: `StockClient`, `ProductClient`, `RouteClient`, `UserClient`, `DocumentNumberClient`.
 
-- [x] Entity semua tabel trip beserta enum-nya
-- [ ] Trip: buat (status terencana), daftar, detail beserta ringkasan
-- [ ] Muat van (H-1): input packing list per kardus/plastik, lalu transfer stok gudang → van; trip jadi berjalan
-- [ ] Kirim cargo: packing list + berat total, keluar dari gudang ke lokasi transit
-- [ ] Ambil cargo di loket: barang diterima masuk ke van
-- [ ] Permintaan top-up: sales minta tambahan stok, warehouse dapat notifikasi, lalu penuhi lewat kiriman cargo (boleh sebagian atau tolak)
-- [ ] Titip barang: parkir stok saat van penuh di tempat mana pun, dan mengambilnya lagi (boleh sebagian, bisa lintas trip)
-- [ ] Biaya trip: catat pengeluaran (BBM, makan, dll) dan rekap per kategori
-- [ ] Tutup trip: owner memverifikasi setoran (kas seharusnya = tunai − pengeluaran) lalu menutup trip. Opname van dan pengosongannya dilakukan warehouse lewat modul stock sebelum ini.
-- [ ] Pantau trip real-time (posisi terakhir, aktivitas, dokumen baru)
-- [ ] Sediakan `TripClient` untuk dipakai modul sales dan reporting
+Selesai 12 Agustus 2026 (sisi backend penuh; layar web & mobile menyusul).
 
-## Modul sales — kunjungan, penjualan, pembayaran, FOC, swap, refund (baru sampai entity)
+- [x] Entity semua tabel trip beserta enum-nya
+- [x] Trip: buat (status terencana), daftar, detail beserta ringkasan — `POST/GET /trips`,
+  `GET /trips/{id}`. **E1** satu sales satu trip BERJALAN (yang ditahan hanya `IN_PROGRESS`;
+  menjadwalkan trip berikutnya tetap boleh), **E2** rute tanpa outlet ditolak. Nama rute &
+  sales dilengkapi BATCH sekali per halaman, dijaga test.
+- [x] Muat van (H-1): packing list per kardus/plastik → transfer stok gudang → van; trip jadi
+  berjalan. Movement **diagregasi per (produk, kondisi)** — 2 kardus 100+78 jadi SATU
+  perpindahan 178 pcs; helper-nya `PackingListAggregation` di `stock-client`, dipakai bersama
+  oleh van loading, cargo, dan titip. Trip → `IN_PROGRESS` sebagai AKIBAT, tidak ada aksi
+  "Mulai trip". Hanya barang `GOOD` yang boleh naik van.
+- [x] Kirim cargo: packing list + berat total, gudang → lokasi `CARGO_IN_TRANSIT`
+- [x] Ambil cargo di loket: `IN_TRANSIT` → `PICKED_UP` langsung, **tanpa status `ARRIVED`**
+- [x] Permintaan top-up: sales mengajukan (idempotent, memancarkan `NotificationEvent`
+  `TOPUP_PENDING`), gudang menolak dengan alasan WAJIB. **Tidak ada endpoint "Penuhi"** —
+  pemenuhan ADALAH `POST /cargo/shipments` ber-`topupRequestId`, dan statusnya bergerak
+  sendiri ke `FULFILLED`/`PARTIALLY_FULFILLED`. Dibandingkan per PRODUK, bukan per total pcs.
+- [x] Titip barang: parkir stok di tempat arbitrer, ambil sebagian, **bertahan lintas-trip**
+  (`?status=OPEN` tanpa `tripId` tetap memuat titip milik trip yang sudah ditutup). Lokasi
+  `CARGO_TITIP` dibuat-atau-ditemukan server dari `titipPlace`, dibandingkan tanpa peduli
+  besar-kecil huruf supaya menitip dua kali di tempat sama tidak membelah saldonya.
+- [x] Biaya trip: catat pengeluaran + rekap per kategori **dihitung di database** (`group by`).
+  JSON saja — varian multipart foto struk menunggu TECH_DEBT T-13.
+- [x] Tutup trip: owner memverifikasi setoran lalu menutup. Guard van harus nol menghitung
+  **SEMUA kondisi** (GOOD+OBBF+SPOILED), bukan hanya yang layak jual — van bersisa barang
+  rusak tidak boleh lolos. Titip terbuka & piutang BUKAN penghalang.
+- [x] `TripClient` diperluas: `isInProgress`, `getTrip`, `getTrips` (batch) — dipakai modul
+  sales kelak; TIDAK membuat jalur baca kedua.
+- [ ] Pantau trip real-time (posisi terakhir, aktivitas, dokumen baru) — sengaja ditunda,
+  lihat TECH_DEBT T-12
+
+Tiga hal yang ditemukan meleset dari dokumen saat digarap, dan sudah diperbaiki:
+
+- **6 DTO ternyata belum ada** (`CreateTopupRequest`, `TopupRequestResponse`,
+  `RejectTopupRequest`, `CreateTitipRequest`, `StockTitipResponse`, `TitipPickupResponse`)
+  dan **4 lainnya bertentangan dengan API_CONTRACT §6**: `CloseTripRequest` masih membawa
+  `opnameItems[]` (§6.1 sudah membuangnya — opname van langkah gudang terpisah),
+  `CargoPickupRequest/Response` masih membawa titip + menyebut `ARRIVED`, bentuk
+  `TitipPickupRequest` beda dari §6.4, dan field packing (`packageLabel`/`packageType`/
+  `weightKg`) ada di entity tapi tidak di DTO request. Semuanya diselaraskan ke API_CONTRACT.
+- **`created_tz` belum ada di 4 tabel dokumen** (`trip_van_loadings`, `cargo_pickups`,
+  `stock_titips`, `topup_requests`) padahal keempatnya menerbitkan movement yang harus
+  mewarisi zona induknya. V009 diedit (bukan ALTER bertumpuk) lalu database di-reset.
+- **Lokasi `CARGO_IN_TRANSIT` belum ada di seed** — tanpanya `POST /cargo/shipments`
+  menolak setiap kiriman. Ditambahkan ke V008. Lokasi `CARGO_TITIP` sengaja TIDAK di-seed:
+  tempat titip arbitrer dan lahir bersama dokumennya.
+
+## Modul sales — kunjungan, penjualan, pembayaran, FOC, swap (baru sampai entity)
 
 Client yang dipakai: `StockClient`, `ProductClient`, `OutletClient`, `PriceClient`, `TripClient`, `UserClient`, `DocumentNumberClient`.
 
@@ -148,19 +218,38 @@ Client yang dipakai: `StockClient`, `ProductClient`, `OutletClient`, `PriceClien
 - [ ] Stock In Slip: penjualan langsung (invoice) atau konsinyasi (titip untuk dijual); stok keluar dari van
 - [ ] Invoice: dokumen tagihan, daftar yang belum lunas; pembatalan hanya lewat pembatalan kunjungan
 - [ ] Balance stock: hitung retur, tentukan yang laku, terbitkan invoice; bisa terjadi di trip berikutnya
-- [ ] Pembayaran: berdiri sendiri (tidak terikat kunjungan), bisa melunasi beberapa invoice sekaligus, boleh dicicil
+- [~] Pembayaran: berdiri sendiri (tidak terikat kunjungan), bisa melunasi beberapa
+  invoice sekaligus, boleh dicicil — **sisi BACA selesai 14 Agu 2026** (`GET /receipts`,
+  §8.6, lingkup wajib `invoiceId`/`tripId`/`outletId` + filter tanggal); sisi TULIS
+  (`POST /receipts`) masih kosong
 - [ ] Walk-in: penjualan sekali klik ke pembeli langsung, wajib lunas
-- [ ] Checkout + FOC (barang gratis): foto wajib, kunjungan ditutup
+- [ ] Checkout + FOC (barang gratis): foto wajib, kunjungan ditutup — **sisi BACA sudah dibuka 14 Agu 2026** (`GET /foc-transactions`, §10.A.2, `activity:read`); yang tersisa di sini hanya sisi TULIS lewat `POST /checkout`
 - [ ] Swap (tukar barang) atas retur penjualan langsung yang sudah dibayar; foto wajib, tidak menyentuh uang
-- [ ] Piutang beserta aging; saldo kredit outlet
-- [ ] Refund (prioritas rendah, opsional): tunai keluar saat diminta, kredit berlaku saat disetujui owner
+- [ ] Piutang beserta aging (saldo kredit outlet **dicabut** 14 Agu 2026 — lihat di bawah)
+- [x] ~~Refund & saldo kredit outlet~~ — **DIHAPUS SELURUHNYA (14 Agu 2026).** Dua langkah,
+  dan langkah keduanya yang penting. **12 Agu 2026:** refund dikeluarkan dari cakupan — retur
+  penjualan langsung diselesaikan lewat **swap** (tukar barang), yang tak menyentuh uang.
+  Entity & tabelnya waktu itu DIBIARKAN sebagai kerangka. **14 Agu 2026:** kerangkanya
+  dibongkar juga, dan alasannya bukan kerapian melainkan **angka yang salah** —
+  `customer_credit_balances` cuma bisa ditulis approve refund ber-metode `CREDIT`, jadi tanpa
+  refund ia selamanya nol, tetapi `ReceivableRepository` tetap **mengurangkannya dari
+  piutang**. Sebaris data yang mustahil ada tetap sanggup memperkecil piutang di layar.
+
+  Yang ikut dihapus: 11 kelas BE (`Refund*`, `CustomerCreditBalance`, request/response-nya),
+  4 tabel di V011 §3.9, izin `refund:create`/`refund:approve` (V003), kolom
+  `creditBalance`/`netReceivable` pada `ReceivableResponse` & `receivableSchema`,
+  `NotificationType.REFUND_PENDING`, `ErrorCode.REFUND_NOT_PENDING`, prefix dokumen `RF`,
+  entity outbox `REFUND`, tabel cache SQLite `customer_credit_balances`, layar
+  `/owner/refunds` + entri menunya, serta parameter `totalCashRefund` di
+  `packages/calc/src/trip-deposit.ts` — pengurang yang selamanya 0 tetap terbaca sebagai
+  pengurang yang suatu saat akan terisi. Rumus setoran kini `Σ tunai − Σ expense`.
 
 ## Modul notification — notifikasi dalam aplikasi (baru sampai entity)
 
 Cara kerjanya berbasis event: modul lain memancarkan `NotificationEvent`, modul ini mendengarkan dan menyimpannya. Tidak perlu client khusus.
 
 - [x] Entity `notifications`
-- [ ] `NotificationEvent` di `snack-common` beserta helper untuk memancarkannya, dipakai saat outlet menunggu persetujuan, ada refund, stok menipis, permintaan top-up, piutang jatuh tempo, atau error sinkronisasi
+- [ ] `NotificationEvent` di `snack-common` beserta helper untuk memancarkannya, dipakai saat outlet menunggu persetujuan, stok menipis, permintaan top-up, piutang jatuh tempo, atau error sinkronisasi
 - [ ] Listener di modul notification yang menyimpan notifikasi
 - [ ] `GET /notifications` (polling), tandai sudah dibaca, retensi 30 hari
 
@@ -187,7 +276,9 @@ keputusan 9 Agu — tidak ada lagi view agregat di sistem ini.)
   ⚠️ **Menunggu modul sales untuk jadi akurat:** tanpa baris invoice, "terjual" diukur dari
   stok yang keluar ke outlet, sehingga konsinyasi yang belum laku ikut terhitung dan retur
   belum mengurangi — angkanya condong lebih besar dari permintaan sebenarnya. Saat modul
-  sales jadi, pindahkan sumbernya ke `invoice_items`.
+  sales jadi, pindahkan sumbernya ke `invoice_items`. Sejak 12 Agu 2026 batas ini
+  **disebutkan di layar** `/owner/forecast`, tidak lagi hanya di dokumen: owner yang
+  memproduksi berdasarkan angka ini berhak tahu bahwa angkanya cenderung ketinggian.
 - [~] ~~Impor massal CSV~~ — **DIKELUARKAN dari cakupan** (keputusan 8 Agu 2026). Entity
   `BulkImport` dibiarkan, tetapi tidak ada controller/service dan tidak ada layar di FE.
 
@@ -198,7 +289,11 @@ keputusan 9 Agu — tidak ada lagi view agregat di sistem ini.)
 
 ## Fondasi Frontend — monorepo (selesai 25 Juli 2026)
 
-Dibangun dari referensi pola KasirMu, diadaptasi ke Aneka (single-DB → tanpa tenant; grup role owner+warehouse; header `X-Idempotency-Key`; sync **agregat** `/sync/pull`; cookie `asnack_sid`). Prinsip: **mock-first & env-switchable** ("BE ready = cukup isi env"); **UI/UX sengaja netral** (digarap fase berikutnya). Detail aturan: `CLAUDE.md` + `docs/FE-*.md`.
+Dibangun dari referensi pola KasirMu, diadaptasi ke Aneka (single-DB → tanpa tenant; grup role owner+warehouse; header `X-Idempotency-Key`; sync **agregat** `/sync/pull`; cookie `asnack_sid`). Prinsip saat fondasi dibangun: **mock-first & env-switchable** ("BE ready = cukup isi env"); **UI/UX sengaja netral** (digarap fase berikutnya). Detail aturan: `CLAUDE.md` + `docs/FE-*.md`.
+
+> Prinsip mock-first itu **berlaku untuk yang sudah dibangun, bukan untuk yang berikutnya**
+> (13 Agu 2026). Mock yang ada tetap hidup dan `server-client` tetap env-switchable; yang
+> berhenti adalah menambah klaster mock baru.
 
 - [x] Monorepo pnpm 11 + Turborepo (`apps/web`, `apps/mobile`, `packages/*`), `nodeLinker: hoisted`; gate `pnpm build/lint/typecheck/test` hijau
 - [x] `packages/types` (envelope + entitas BASE ikut DTO backend), `packages/constants` (40 permission + enum mirror CHECK DB + katalog error §16.2), `packages/format` (Rupiah integer + tanggal WIB)
@@ -268,9 +363,11 @@ Owner (belum — rutenya sudah ada sebagai halaman "sedang dibangun"):
   - Detail: SELURUH produk aktif + kolom harga; isian kosong = pakai harga dasar (itemnya
     dihapus saat simpan). Draf ditahan lalu dikirim sekali lewat `PUT /{id}/items`
     (replace penuh); bar Simpan lengket menyebut BERAPA perubahan.
-  - Izin: keluarga `price_code:*` SENDIRI, bukan `product:*` — WAREHOUSE_STAFF memegang
-    `product:create/read/update`, jadi menumpang keluarga produk berarti gudang bisa
-    menaikkan harga jual. V002 mengecualikannya dari grant warehouse & sales.
+  - Izin: keluarga `price_code:*` SENDIRI, bukan `product:*` — pemicunya, WAREHOUSE_STAFF
+    dulu memegang `product:create/update` sehingga menumpang keluarga produk berarti gudang
+    bisa menaikkan harga jual. Izin itu **dicabut 13 Agu 2026**, tetapi pemisahannya tetap:
+    penetapan harga berbeda jenis dari pengelolaan katalog. V003 mengecualikannya dari
+    grant warehouse & sales.
   - Assignment ada di panel Outlet saja (combobox bersama + `searchPriceCodesAction`);
     layar Pricing hanya MENAMPILKAN berapa outlet memakai sebuah code.
   - Dampak mobile NOL: `SyncPullResponse.PriceItem` tetap `(outletId, productId, price)` —
@@ -367,13 +464,61 @@ Owner (belum — rutenya sudah ada sebagai halaman "sedang dibangun"):
   (nama ATAU awalan SKU) + `GET /categories/{id}` — ditambahkan bersama dropdown
   cari-di-server yang dipakai layar Produk.
 - [x] Rute (+assign outlet berurutan) — `/routes*` (10 Agu 2026)
-- [ ] Trip (+create, live-monitor, close) — `/trips*` (🔶)
-- [ ] Refund approve/reject — `/refunds*` (🔶)
-- [ ] Piutang — `/receivables*` (🔶)
-- [ ] Laporan + ekspor (sales/trip-closure/receivable/foc/performance/stock) — `/reports/*/export` (🔶)
-- [ ] Forecast produk — `/forecast/products` (🔶) — brief siap:
-      **[docs/FORECAST_SCREEN_PROMPT.md](FORECAST_SCREEN_PROMPT.md)**. Backend + mock +
-      kontrak semuanya sudah ada; praktis tinggal layarnya.
+- [x] **Trip** (12 Agu 2026) — `/owner/trips` + `/owner/trips/[id]`: daftar ber-tab status &
+  filter sales (keduanya di URL), panel geser Buat trip, dialog konsekuensi Tutup trip, dan
+  halaman detail ber-agregat. Yang khas dan layak ditiru:
+  - **Dialog Tutup menyebut SELISIH sebelum dikirim** (`depositVariance` dari
+    `@anekasnack/calc`, bukan hitungan sendiri). Owner yang baru mengetahui selisihnya
+    setelah trip terkunci tidak bisa lagi memeriksa uangnya. Ringkasannya dimuat SAAT
+    dialog dibuka — daftar hanya membawa `TripResponse` yang tak punya `summary`, dan
+    memuatnya per baris berarti N+1 permintaan demi dialog yang jarang dibuka.
+  - **Kartu KPI menjelaskan sebab Rp 0.** Empat angka penjualan nol karena T-2, bukan
+    karena tripnya tidak menjual apa pun — dan keterangannya hilang SENDIRI begitu salah
+    satu angka terisi (`salesNotRecordedYet` memeriksa keempatnya, bukan hanya `totalSales`).
+  - **Tidak ada tombol "Mulai trip" maupun "Ubah trip"**: status naik ke `IN_PROGRESS`
+    sebagai AKIBAT muat van, dan `PUT /trips/{id}` memang tidak ada di §6.1.
+  - Tiga kartu detail (biaya, titipan, cargo) dalam **Suspense terpisah**; yang gagal muat
+    tetap dirender ber-"—", yang tak boleh dilihat dihilangkan sama sekali.
+- [ ] Trip live-monitor — `/trips/{id}/live-monitor` (🔶, TECH_DEBT T-12)
+- [x] **Piutang & umur utang (14 Agu 2026)** — UC-O-20, `/owner/receivables` + detail
+  `[outletId]`, terhadap **`GET /receivables/aging`** (§13.1a) yang dibuat bersamanya.
+  Melunasi bagian `/receivables` dari TECH_DEBT T-4. Yang perlu diingat kontributor
+  berikutnya: endpoint daftarnya **terpisah** dari `GET /receivables` lama (§13.1) —
+  daftar ini membuang outlet yang lunas (daftar pekerjaan), sedangkan kartu piutang di
+  `/owner/outlets/[id]` justru butuh baris nol itu. Sebaran umur (FR-AR-04) dihitung
+  sejak `issued_at`, bukan sejak jatuh tempo, dan Σ empat bucket = nilai beredar.
+  Halaman detailnya memakai `GET /invoices?outletId=&status=` — filter `?status=` yang
+  ditambahkan di sesi yang sama — bukan §13.2, yang sengaja tidak dibuat.
+- [x] **Laporan FOC (14 Agu 2026)** — `/owner/reports`, bagian FOC, terhadap
+  `GET /foc-transactions` (§10.A.2). Periode berbaku 30 hari di URL, rekap dari
+  `summary` server (BUKAN dijumlahkan dari `content` — satu halaman bukan periode).
+  Halamannya di-gate `report:export` sementara datanya `activity:read`, jadi bagian FOC
+  digating SENDIRI di dalam halaman dan dihilangkan bila tak berhak.
+- [ ] Laporan lain + ekspor (sales/trip-closure/receivable/performance/stock) — `/reports/*/export` (🔶)
+- [x] **Forecast produk** (12 Agu 2026) — `/owner/forecast`: pemilih periode 30/60/90 dan
+  saringan urgency (Semua · Mendesak · Segera · Aman · Tanpa saran), keduanya di URL.
+  BACA-SAJA — tidak ada panel, dialog, maupun Server Action, dan karena itu tidak ada satu
+  pun komponen `"use client"` di fiturnya.
+  - **Sentinel diterjemahkan, bukan dipajang.** `estimatedDaysCover: 999` berarti "belum
+    ada penjualan", bukan "aman 2,7 tahun" — dan dengan seed apa adanya SELURUH produk
+    berada di keadaan itu, jadi ia keadaan baku, bukan kasus pinggiran. Dikunci
+    `selectors.test.ts`.
+  - **Urutan tampil dibalik dari urutan backend**: `HIGH → MEDIUM → LOW → tanpa saran`,
+    lalu cover menaik, lalu nama (pemutus terakhir supaya susunannya stabil saat semua
+    baris bernilai 999). BE mengurut cover menaik, dan dengan sentinel itu justru
+    melempar produk yang paling perlu diproduksi ke dasar daftar.
+  - **Kontrak diperketat**: `movingAverage30` & `estimatedDaysCover` jadi `.int()` di
+    `packages/contracts`. Test "angka pecahan diterima apa adanya" DIBALIK — alasan
+    lamanya ("memaksakan integer akan membulatkan 0,3 hari jadi 0") gugur karena
+    `ForecastServiceImpl` sudah membulatkan di sumbernya, sehingga kontrak longgar hanya
+    menyembunyikan fixture mock berdesimal.
+  - **Mock disamakan perilakunya**: route `?period=` dulu DIABAIKAN, dan
+    `mockProductForecasts` menyimpan hasil yang sudah dihitung. Fixture kini berupa arus
+    keluar ber-offset relatif (`mockProductOutflows`) dan mock-store menurunkan forecast
+    dengan rumus `ForecastServiceImpl` — tanpa itu pemilih periode tampak mati di mode
+    mock lalu hidup sendiri begitu env diisi.
+  - Layar menyebutkan batas ketelitiannya sendiri (titipan yang belum laku ikut terhitung,
+    jadi saran produksinya condong berlebih) — lihat peringatan di bawah.
 - [x] **Pengguna** (11 Agu 2026) — `/owner/users`: daftar (cari nama/email + filter peran),
   panel geser tambah/ubah, dialog reset password, dialog ganti password sendiri, dialog
   hapus. Menutup lubang nyata: instalasi baru hanya punya 3 user seed, dan tanpa layar ini
@@ -397,16 +542,113 @@ Owner (belum — rutenya sudah ada sebagai halaman "sedang dibangun"):
 - [ ] Pengaturan sistem (+logo) — `/system-settings` (🔶)
 - [ ] Notifikasi (bell polling, mark-read) — `/notifications*` (🔶)
 
-Warehouse (belum — rutenya sudah ada sebagai halaman "sedang dibangun"):
-- [ ] Dashboard gudang — `/dashboard/warehouse` (**backend siap** sejak 11 Agu 2026; layarnya
-  masih placeholder, route mock-nya belum ada — buat keduanya bersamaan)
-- [ ] Batch produksi — `/production-batches`
-- [ ] Pergerakan stok — `/stock/movements`
-- [ ] Saldo stok + low-stock — `/stock/balances*`
-- [ ] Opname (termasuk opname van) — `/stock/opnames`
-- [ ] Muat van (packing list) — `/trips/{id}/van-loadings` (🔶)
-- [ ] Cargo (pemenuhan top-up) — `/cargo/shipments` (🔶)
-- [ ] Top-up inbox (tolak) — `/topup-requests` (🔶)
+- [x] **Pergerakan Stok + Stock Opname** (13 Agu 2026) — `/warehouse/stock/movements` &
+  `/warehouse/stock/opnames`. **Melunasi TECH_DEBT T-17**: sebelumnya van yang sudah dimuat
+  tak bisa dikosongkan lewat UI mana pun, sehingga `POST /trips/{id}/close` menolak
+  selamanya dan alur trip buntu di langkah terakhirnya. Diverifikasi ke backend nyata: van
+  berisi 7 pcs → opname hitung fisik 0 → `discrepancy -7` → ADJUSTMENT terbit → saldo van 0.
+  - **Form mengikuti MAKSUD, bukan enum backend**: pengguna memilih "Pindah lokasi / Barang
+    masuk / Penyesuaian tambah…", lalu hanya isian lokasi yang relevan muncul.
+  - **`refType` dikunci `MANUAL`** dan tidak ditanyakan — sepuluh nilai lain diterbitkan
+    dokumennya sendiri ber-`refId`, jadi memilihnya melahirkan baris riwayat yang mengaku
+    berasal dari dokumen yang tak pernah ada.
+  - **Opname: isian kosong BUKAN nol.** Baris terlewat yang dikirim sebagai 0 akan menghapus
+    seluruh saldonya, jadi Simpan menolak selama masih ada baris kosong. Barang yang ada
+    fisik tapi tak tercatat bisa ditambahkan (systemQty 0 → selisih positif).
+  - Backend ikut diperbaiki: **`requireLocationsMatchType`** menolak `movementType` yang
+    bertentangan dengan pasangan lokasinya (`IN` dengan hanya lokasi asal dulu diterima —
+    stok berkurang sementara riwayat berbunyi "Masuk"), dan `GET /stock/movements` kini
+    **terurut terbaru-dulu** (`@PageableDefault` sebelumnya tanpa `sort` sama sekali).
+- [x] **Satu van per sales** (13 Agu 2026). Sebelumnya hanya ada satu van untuk seluruh
+  instalasi dan tak ada satu pun endpoint yang bisa membuat lokasi bertipe VAN —
+  `StockLocationController` hanya `@GetMapping` — sehingga sales kedua terpaksa memakai van
+  orang lain, dan saldo van (disimpan per LOKASI) tercampur tanpa bisa dipisahkan lagi.
+  - `StockClient.findOrCreateVanForSales` — van lahir saat TRIP dibuat, bukan saat akun
+    dibuat: pola yang sama dengan `findOrCreateTitipLocation`, dan modul auth tak perlu
+    mengenal stok. Dicari lewat `owner_user_id`, bukan nama.
+  - `CreateTripRequest.vanLocationId` jadi **opsional**; bila diisi, van milik sales LAIN
+    **ditolak 400**. Layar Buat trip berbaku "Van milik sales ini (otomatis)" dan hanya
+    menawarkan van yang boleh dipakai.
+  - Seed: sales kedua di V003, van per sales ber-`owner_user_id` di V008. V010 memilih van
+    lewat KEPEMILIKAN, bukan nama — `l.name = 'Van Sales A'` tidak melempar error saat
+    namanya berubah, ia hanya berhenti cocok dan seluruh seed trip lenyap tanpa pesan.
+- [x] **Lokasi titip dinonaktifkan saat isinya habis** (13 Agu 2026). Tempat titip lahir
+  on-demand dan sebelumnya tidak pernah pergi — setiap rumah/warung/loket menumpuk selamanya
+  di dropdown lokasi. **Dinonaktifkan, bukan dihapus**: empat FK menunjuk ke
+  `stock_locations`, dan lokasi titip pasti punya movement. Syaratnya **saldo LOKASI nol**,
+  bukan dokumen titip selesai — satu lokasi bisa menampung beberapa dokumen. Diverifikasi:
+  titip 20 pcs → ambil habis → `is_active = false`, hilang dari daftar lokasi aktif.
+- [x] **`role.id` di `UserResponse`** (13 Agu 2026) — tanpa itu panel "Ubah pengguna"
+  terbuka dengan isian Peran KOSONG, sebab pemilihnya mencocokkan berdasarkan id. Aditif;
+  `roleSchema.id` di frontend memang sudah `.optional()`. **Mock tidak pernah menangkap ini**
+  — `roleSummaryOf` di mock-store sudah mengirim `id` sejak awal.
+- [x] **Pesan 400 body tak terbaca menyebut sebabnya** (13 Agu 2026, `snack-common`).
+  `handleUnreadableBody` dulu tidak menerima exception-nya sama sekali, jadi setiap
+  kegagalan deserialisasi berbunyi sama: "Request body wajib dan harus JSON valid". Nilai
+  enum keliru — kesalahan paling lazim di API ini — tak bisa dibedakan dari body rusak.
+  Kini: `Nilai 'BAGUS' tidak dikenal; yang diterima: SPOILED, GOOD, OBBF`. Body yang
+  benar-benar rusak tetap generik.
+
+- [x] **Batch Produksi + Saldo Stok** (13 Agu 2026) — `/warehouse/production-batches` &
+  `/warehouse/stock/balances`. **Peran GUDANG kini LENGKAP 9/9** — peran pertama di sistem
+  ini yang tak punya satu pun menu berujung "sedang dibangun". Nol pekerjaan
+  `packages/contracts`: `productionBatchSchema` & `stockBalanceSchema` sudah ada.
+  - **Batch produksi membuka langkah PERTAMA rantai** produksi → trip → jual → tutup trip.
+    Sebelumnya stok hanya bisa masuk lewat "Barang masuk" di layar mutasi — jalur
+    penyesuaian manual tanpa kode batch maupun kedaluwarsa, sehingga barang di rak tak
+    punya penanda yang bisa dicocokkan ke dokumennya. Diverifikasi ke backend: batch 500
+    pcs → movement `IN` terbit → saldo gudang 500.
+  - Layar menyebut EFEK SAMPINGNYA sebelum disimpan ("menambah stok baik sebanyak … di
+    Gudang Utama"): staf yang mengira ini sekadar buku catatan tidak akan mengerti kenapa
+    saldo berubah. Gudang tidak ditanyakan bila hanya ada satu — dropdown berisi satu
+    pilihan cuma menambah langkah yang jawabannya sudah pasti.
+  - **Kode batch diusulkan, bukan dipaksakan** (`SNJ-0813` dari nama produk + tanggal).
+    Backend menuntutnya terisi tapi tidak menentukan bentuknya; pabrik yang sudah punya
+    penomoran sendiri harus bisa memakainya. Yang dihindari isian kosong yang memaksa staf
+    mengarang kode berbeda tiap hari — padahal kode itulah yang dicocokkan ke fisik.
+  - **Saldo Stok BACA-SAJA**, tanpa satu pun Server Action: saldo adalah AKIBAT dari batch,
+    muat van, penjualan, opname, dan mutasi — dan `StockMovementService` satu-satunya pintu
+    perubahannya. Tombol "ubah saldo" di sana akan jadi jalur mutasi kedua.
+  - Banner stok menipis didatangkan ke ATAS daftar (pola `/owner/outlets`): daftar saldo
+    diurut backend, bukan menurut kegentingan, jadi produk yang hampir habis bisa terkubur
+    di halaman ketiga justru saat ia paling perlu dilihat. Tiga keadaan dibedakan — gagal
+    dimuat tetap MENGAKU tidak tahu, kosong berarti semua di atas ambang.
+
+Warehouse — **LENGKAP 9/9 layar** (13 Agu 2026), peran pertama yang tak punya placeholder:
+- [x] **Dashboard gudang** (13 Agu 2026) — `/warehouse/dashboard`. Layar PERTAMA yang
+  dibangun di bawah aturan baru: **tanpa route mock**, langsung ke
+  `GET /dashboard/warehouse` yang sudah ada sejak 11 Agu 2026. Dengan `API_BASE_URL`
+  kosong ia merender keadaan gagal-muat — itu bentuk yang dipilih, bukan cacat.
+  - **Banner antrean di atas ringkasan** (pola `/owner/outlets`): permintaan top-up
+    `PENDING` dan trip `PLANNED` yang menunggu vannya dimuat. Angkanya BUKAN bagian
+    §14.2 — dirakit di lapisan `app` dari `GET /topup-requests?status=PENDING&size=1` dan
+    `GET /trips?status=PLANNED&size=1`, sebab `features/*` dilarang saling impor. Tanpa
+    banner ini, staf gudang membuka layar pertamanya dan hanya melihat angka stok,
+    sementara dua pekerjaan yang paling mendesak baginya tersembunyi di menu lain.
+  - **Tiga keadaan per baris antrean**: tidak berhak → baris dihilangkan; gagal dimuat →
+    baris tetap tampil dan MENGAKU tidak tahu; nol → tidak dirender. Banner yang diam
+    saat gagal berbunyi persis seperti banner yang diam karena tidak ada pekerjaan.
+  - **`PLANNED` = "belum dimuat"**, dan itu tepat karena memuat van-lah yang menaikkan
+    trip ke `IN_PROGRESS`. Menghitung `IN_PROGRESS` juga akan melaporkan pekerjaan yang
+    sudah selesai sebagai pekerjaan yang menunggu.
+  - **Kartu "Mutasi Hari Ini" menjelaskan dua hal yang membuatnya salah dibaca**: ia
+    mencacah KEJADIAN (bukan pcs), dan `TRANSFER` tidak ikut — tanpa itu gudang yang
+    sibuk memuat van membaca "0 · 0 · 0" lalu menyangka kartunya rusak.
+  - **`ADJUSTMENT` tidak diberi tanda + / −.** Bentuk ramping §14.2 tanpa lokasi
+    asal/tujuan, sedangkan qty selalu positif — tidak ada keterangan yang membedakan
+    opname selisih-lebih dari selisih-kurang, dan angka bertanda salah lebih buruk
+    daripada angka tanpa tanda.
+  - Dua hal turun ke `shared/` karena kini dipakai dua fitur: `shared/ui/kpi-card.tsx`
+    (dari `owner/dashboard`) dan `shared/lib/stock-labels.ts` (dari `owner/products`).
+  - `warehouseDashboardSchema` ditambahkan di `packages/contracts` — TETAP ditulis meski
+    tanpa mock, sebab ia memvalidasi respons Spring Boot yang sesungguhnya.
+
+
+
+
+
+
+
 
 ## Aplikasi Mobile — Expo React Native offline-first (sales)
 
@@ -420,18 +662,32 @@ Fondasi mobile:
 - [x] Auth switch `mock|http` (§7b), route guard `<Redirect>` berbasis auth store
 - [x] Slice referensi: Login sales (real ke `:8080` / mock) + daftar produk (cache SQLite reaktif `useLiveQuery`) + layar Sinkron (status outbox + logout)
 
-Alur lapangan (belum):
+Alur lapangan — **modul trip §6 + §12 SELESAI 13 Agu 2026**, sisanya menunggu sisi tulis penjualan (T-2):
 - [ ] Layar Sinkron awal `/sync/pull` (progress + retry) — engine sudah ada, tinggal UI penuh
-- [~] Trip aktif — konteks trip aktif dari `/sync/pull` **sudah di-cache** (tabel `trips`, dipakai mutasi offline); layar daftar/detail + `GET /trips`, `/trips/{id}` penuh menyusul
+- [x] **Trip berjalan (13 Agu 2026)** — tab Trip + endpoint BARU `GET /trips/current` (izin baru
+  `trip:read_own`). Blocker yang tidak tercatat di dokumen mana pun sebelumnya: sales tak punya
+  `trip:read`, dan V003 §9.11 menolaknya karena `GET /trips` tak menyaring per-pemilik sementara
+  detailnya membawa kas & piutang SELURUH trip. Endpoint baru menutup keduanya lewat BENTUK —
+  pemiliknya dari token, responsnya `TripResponse` yang memang tanpa `summary`. `trip:read` TETAP
+  tidak diberikan ke sales. Layar menyebut STATUS dan menutup keempat pintu aksinya selama trip
+  masih `PLANNED`: biaya/cargo/titip semuanya menuntut `IN_PROGRESS`, dan aksi yang pasti ditolak
+  server tidak boleh ditawarkan
 - [ ] Check-in activity (GPS + foto) → complete/cancel — `/activities*`
 - [ ] Stock In Slip (konsinyasi/direct) — `/quotations`
 - [ ] Balance stock — `/balance-stock`
 - [ ] Walk-in (wajib lunas) — `/walk-in-sales`
 - [ ] Pembayaran (multi-invoice FIFO, boleh cicil) — `/invoices`, `/receipts`
 - [ ] Checkout + FOC (foto wajib) — `/checkout`
-- [ ] Refund / Swap (foto wajib) — `/refunds`, `/swaps`
-- [ ] Biaya trip — `/expenses`
-- [ ] Top-up / Titip / Ambil cargo — `/topup-requests`, `/stock/titips` (+pickups), `/cargo/shipments/{id}/pickup`
+- [ ] Swap / tukar barang (foto wajib) — `/swaps`
+- [x] **Biaya trip (13 Agu 2026)** — usecase `core/usecases/record-expense.ts` (uang + tak
+  reversibel + melewati antrean offline = memenuhi ketiga kriteria conventions §4.6). **Tanpa
+  tombol kamera**: backend JSON-only, `photoUrl` selalu null (TECH_DEBT T-17)
+- [x] **Top-up / Titip / Ambil cargo (13 Agu 2026)** — tiga layar di bawah tab Trip. Titip, ambil
+  titip, dan ambil cargo naik ke usecase `core/` (integritas stok); pengajuan top-up SENGAJA tidak
+  — ia tak menyentuh stok maupun uang, jadi cukup screen → dao. Prasyaratnya: **empat entity baru
+  di `OutboxEntity`** yang dulu membuat mutasi ini secara harfiah tak bisa diantrekan, disisipkan
+  menurut ALIRAN STOK (masuk van sebelum penjualan memakainya, titip sesudahnya) dan bukan ditempel
+  di ekor
 - [ ] Dashboard sales — `/dashboard/sales`
 - [ ] Cetak struk thermal 58/80 mm lewat Bluetooth (lihat Spike)
 
@@ -447,9 +703,10 @@ Alur lapangan (belum):
 - [ ] Manual pengguna dan pelatihan
 
 ## Catatan
-- Refund prioritasnya rendah dan opsional untuk MVP; retur penjualan langsung umumnya diselesaikan lewat swap.
+- Refund **dihapus seluruhnya** 14 Agu 2026; retur penjualan langsung diselesaikan lewat swap, dan koreksi uang yang salah dicatat lewat void receipt.
 - Prasyarat teknis paling awal adalah `StockClient`, disusul `UserClient`, `TripClient`, dan `RouteClient`.
 - Urutan pengerjaan backend yang disarankan: siapkan kontrak client dulu, lalu trip, sales, notification, reporting, terakhir sinkronisasi. Frontend menyusul atau paralel.
-- Kalau saat pembangunan ada perubahan skema, edit V001 lalu reset database dan migrasi ulang, sambil menjaga SchemaValidationIT tetap hijau.
-- Frontend ⇄ backend: fitur FE bertanda 🔶 (trip, sales, refund, receivable, reporting, forecast, notification, `/sync/pull`) baru bisa dari mock → real setelah modul backend terkait jadi. Fitur FE yang endpoint-nya sudah ✅ (auth, master, stock) bisa langsung ke real cukup dengan mengisi env (`API_BASE_URL` web / `EXPO_PUBLIC_API_BASE_URL` mobile) — lihat `docs/FE-MOCK-CHECKLIST.md`.
+- Kalau saat pembangunan ada perubahan skema, edit V001 lalu reset database dan migrasi ulang, sambil menjaga SchemaValidationIT tetap hijau. Aturan yang sama berlaku untuk cache SQLite mobile: **edit `0000_init.sql` langsung**, jangan menumpuk `0001_*` — perangkat pengembangan tinggal di-reset lewat `EXPO_PUBLIC_RESET_DB=1`.
+- Modul trip di mobile **tidak menunggu `/sync/pull`** (T-3): layar §6/§12 membaca per-endpoint lewat `features/trip/api` memakai izin yang memang sudah dipegang sales. Saat perakit pull akhirnya dibuat, `activeTrip` wajib memakai `TripService.findCurrentForSales` yang sama — bukan definisi "trip aktif" kedua.
+- Frontend ⇄ backend: fitur FE bertanda 🔶 (trip, sales, receivable, reporting, forecast, notification, `/sync/pull`) baru bisa dari mock → real setelah modul backend terkait jadi. Fitur FE yang endpoint-nya sudah ✅ (auth, master, stock) bisa langsung ke real cukup dengan mengisi env (`API_BASE_URL` web / `EXPO_PUBLIC_API_BASE_URL` mobile) — lihat `docs/FE-MOCK-CHECKLIST.md`.
 - Arsitektur & konvensi frontend terserap dari `FRONTEND_ARCHITECTURE_PROMPT.md` ke `CLAUDE.md` (root) + `docs/FE-DOMAIN-LAYERING.md`, `docs/FE-MOCK-CHECKLIST.md`, `docs/BUILD-MOBILE.md`, dan `README.md`; prompt itu boleh dihapus. Pola pengerjaan diambil dari referensi KasirMu (repo terpisah, di luar monorepo ini), diadaptasi.

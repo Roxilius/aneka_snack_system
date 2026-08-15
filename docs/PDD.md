@@ -47,7 +47,7 @@ PDD mencakup desain:
 - Activity Diagram untuk 3 alur utama (per peran).
 - Sequence Diagram untuk 3 skenario kritis (per peran).
 - Class Diagram domain frontend & backend.
-- State Diagram untuk lifecycle entity penting (Trip, Activity, Quotation, Invoice, Refund, Outlet, Sync queue).
+- State Diagram untuk lifecycle entity penting (Trip, Activity, Quotation, Invoice, Receipt, Outlet, Sync queue).
 - ERD ringkas (detail lengkap di [DB_SCHEMA.md](DB_SCHEMA.md)).
 - Desain non-fungsional: keamanan, offline-first, thermal printer.
 
@@ -87,7 +87,7 @@ graph TB
         Auth["snack-auth"]
         Master["snack-master"]
         Trip["snack-trip<br/>(trip, van loading, cargo, expense)"]
-        Sales["snack-sales<br/>(activity, quotation, invoice,<br/>receipt, FOC, refund)"]
+        Sales["snack-sales<br/>(activity, quotation, invoice,<br/>receipt, FOC, swap)"]
         Stock["snack-stock<br/>(location, production, movement, opname)"]
         Notif["snack-notification"]
         Reporting["snack-reporting<br/>(dashboard, performance, export)"]
@@ -247,7 +247,7 @@ aneka-snack-system/                     -- parent pom (packaging: pom)
 ├── snack-stock/    + snack-stock-client/       -- locations, production, movements, balances, opname
 ├── snack-trip/     + snack-trip-client/        -- trips, van loading, cargo, expenses, closures
 ├── snack-notification/ + snack-notification-client/  -- notifications (event-driven)
-├── snack-sales/                                -- activity, quotation, invoice, receipt, FOC, refund
+├── snack-sales/                                -- activity, quotation, invoice, receipt, FOC, swap
 └── snack-reporting/                            -- dashboard, performance, forecast, export, bulk import
 ```
 
@@ -358,7 +358,6 @@ graph LR
     ManageMaster([Kelola Master Data])
     ApproveOutlet([Approve Outlet Baru])
     SetPrice([Set Harga Outlet-Product])
-    ApproveRefund([Approve / Reject Refund])
     ViewForecast([Lihat Forecasting])
 
     InputProduction([Input Production Batch])
@@ -374,7 +373,6 @@ graph LR
     PickupCargo([Pickup Cargo])
     WalkIn([Walk-in Sale])
     Payment([Terima Pembayaran<br/>Multi-Invoice])
-    RequestRefund([Request Refund])
     RecordExpense([Catat Expense])
     PrintReceipt([Cetak Struk Thermal])
     CloseTrip([Tutup Trip])
@@ -384,7 +382,6 @@ graph LR
     Owner --> ManageMaster
     Owner --> ApproveOutlet
     Owner --> SetPrice
-    Owner --> ApproveRefund
     Owner --> ViewForecast
     Owner --> CreateTrip
     Owner --> CloseTrip
@@ -405,7 +402,6 @@ graph LR
     Sales --> PickupCargo
     Sales --> WalkIn
     Sales --> Payment
-    Sales --> RequestRefund
     Sales --> RecordExpense
     Sales --> PrintReceipt
 ```
@@ -435,21 +431,21 @@ graph LR
 | UC-02 | Lihat Dashboard | Semua (role-specific) | Tampilkan KPI sesuai role |
 | UC-03 | Approve Outlet Baru | Owner | Setujui/tolak outlet yang dibuat sales |
 | UC-04 | Set Harga Outlet-Product | Owner | Atur harga unik per (outlet, product) |
-| UC-05 | Approve/Reject Refund | Owner | Approve atau reject refund request dari sales |
+| ~~UC-05~~ | ~~Approve/Reject Refund~~ | — | **DICABUT 14 Agu 2026** (PRD §10.15). Kebutuhan mengoreksi uang dijawab void receipt (`receipt:void`, owner) |
 | UC-06 | Lihat Forecasting | Owner | Lihat moving average + reorder suggestion |
 | UC-07 | Input Production Batch | Warehouse | Catat batch produksi masuk warehouse |
-| UC-08 | Van Loading H-1 | Warehouse | Muat stok ke van sales H-1 sebelum trip |
+| UC-08 | Van Loading H-1 | Warehouse | Muat stok ke van sales H-1 sebelum trip. Izinnya `van_loading:create` sejak 12 Agu 2026, bukan `stock:movement` — izin itu juga membuka mutasi manual tanpa dokumen |
 | UC-09 | Kelola Cargo Shipment | Warehouse | Kirim cargo via ekspedisi ke titik rute |
 | UC-10 | Stock Movement Manual | Warehouse | IN/OUT/ADJUSTMENT/TRANSFER antar lokasi |
 | UC-11 | Stock Opname | Warehouse | Cek fisik vs sistem, generate adjustment |
-| UC-12 | Buat Trip | **Owner** | Schedule trip sales ke route. Dikoreksi 11 Agu 2026: `trip:create` hanya dimiliki OWNER (seed V003), bukan warehouse maupun sales |
+| UC-12 | Buat Trip | **Owner** | Schedule trip sales ke route. Dikoreksi 11 Agu 2026: `trip:create` hanya dimiliki OWNER (seed V003), bukan warehouse maupun sales. Dikoreksi lagi 12 Agu 2026: sisi BACA dipisah ke `trip:read` (OWNER + WAREHOUSE_STAFF) — gudang harus bisa memilih trip mana yang mau dimuat vannya |
 | UC-13 | Check-in Outlet (Activity) | Sales | GPS + foto saat tiba di outlet |
 | UC-14 | Stock In Slip | Sales | Input produk ke outlet (konsinyasi / direct sale) |
 | UC-15 | Balance Stock | Sales | Catat return + auto-invoice (untuk PENDING quotation) |
-| UC-16 | Pickup Cargo | Sales | Ambil cargo di loket, opsi titip sebagian |
+| UC-16 | Pickup Cargo | Sales | Ambil cargo di loket. **Tanpa "opsi titip sebagian"**: penitipan sisa adalah dokumen tersendiri (`POST /stock/titips`, §6.4), bukan bagian dari pengambilan — satu endpoint yang menerbitkan dua jenis dokumen membuat titip yang lahir di sana tak bisa dibatalkan tanpa membatalkan pengambilannya |
 | UC-17 | Walk-in Sale | Sales | 1-klik untuk pelanggan walk-in, wajib full payment |
 | UC-18 | Terima Pembayaran Multi-Invoice | Sales | Receipt dengan alokasi FIFO oldest-first |
-| UC-19 | Request Refund | Sales | Ajukan refund untuk invoice yang sudah lunas |
+| ~~UC-19~~ | ~~Request Refund~~ | — | **DICABUT 14 Agu 2026**. Retur dijawab **swap** (tukar barang), bukan uang |
 | UC-20 | Catat Expense | Sales | Real-time selama trip aktif |
 | UC-21 | Cetak Struk Thermal | Sales | Print receipt via printer Bluetooth/USB/Network |
 | UC-22 | Cancel Activity | Sales | Cancel saat outlet tutup (rollback) |
@@ -484,9 +480,9 @@ graph LR
 | **Aktor Primer** | Sales Staff |
 | **Tujuan** | Mencatat barang yang diretur outlet pada kunjungan berikutnya; bila last quotation `PENDING`, auto-generate invoice untuk qty laku. |
 | **Pre-condition** | (1) Activity aktif di outlet. (2) Outlet punya quotation sebelumnya (last quotation). |
-| **Post-condition** | (1) Stock return tercatat (movement IN ke van per kondisi). (2) Bila last quotation `PENDING` → invoice tergenerate, quotation status `SUCCESS` + `is_returned=true`. (3) Bila last quotation `SUCCESS` → hanya stock return; refund opsional. |
+| **Post-condition** | (1) Stock return tercatat (movement IN ke van per kondisi). (2) Bila last quotation `PENDING` → invoice tergenerate, quotation status `SUCCESS` + `is_returned=true`. (3) Bila last quotation `SUCCESS` → hanya stock return; **tidak ada jalur uang** (refund dicabut 14 Agu 2026). |
 | **Main Flow (Quotation PENDING)** | 1. Sales buka menu Balance Stock dari activity.<br/>2. Sistem tampilkan last quotation outlet ini + daftar items (product, qty awal).<br/>3. Sales input return per item: `qty_good`, `qty_obbf`, `qty_spoiled`.<br/>4. Sistem hitung qty laku = qty_quotation − sum return.<br/>5. Sales klik submit.<br/>6. Mobile `POST /balance-stock` dengan idempotency key.<br/>7. Server transaction: create `activity_stock_returns`, stock movements IN per kondisi, create Invoice + invoice_items snapshot (untuk qty laku), update quotation status.<br/>8. Server return response detail invoice baru.<br/>9. Mobile tampil ringkasan + opsi cetak invoice. |
-| **Main Flow (Quotation SUCCESS)** | Step 7 hanya create stock returns + movements. Tidak ada invoice baru. Sales bisa pilih lanjut buat Refund. |
+| **Main Flow (Quotation SUCCESS)** | Step 7 hanya create stock returns + movements. Tidak ada invoice baru, dan tidak ada jalur uang — barang yang sudah dibayar dan diretur diselesaikan lewat **swap**. |
 | **Exception E1 — Sum return > qty quotation per item** | Server return 422 `VALIDATION_FAILED`. |
 
 #### UC-17: Walk-in Sale
@@ -526,13 +522,6 @@ flowchart TD
     ApproveDecision -- Reject --> StatusInactive[Outlet status = INACTIVE]
     StatusActive --> Dashboard
     StatusInactive --> Dashboard
-    Choice -- Approve Refund --> RefundList[Tampil list refund PENDING]
-    RefundList --> RefundDetail[Pilih + lihat detail + foto]
-    RefundDetail --> RefundDecision{Approve / Reject?}
-    RefundDecision -- Approve --> RefundApproved[Refund APPROVED, credit balance / cash outflow]
-    RefundDecision -- Reject --> RefundRejected[Refund REJECTED]
-    RefundApproved --> Dashboard
-    RefundRejected --> Dashboard
     Choice -- Logout --> Logout[POST /auth/logout] --> End([Selesai])
     ViewKPI --> Dashboard
 ```
@@ -621,10 +610,6 @@ flowchart TD
     InOutletAction -- Walk-in --> WalkInForm[Form walk-in: items + payment + evidence]
     WalkInForm --> CreateWalkIn[POST /walk-in-sales]
     CreateWalkIn --> Print
-
-    InOutletAction -- Request Refund --> RefundForm[Form refund: items + method CASH/CREDIT + reason]
-    RefundForm --> POSTRefund[POST /refunds: PENDING_APPROVAL]
-    POSTRefund --> InOutletAction
 
     CheckoutPage[Checkout Page: review ringkasan]
     CheckoutPage --> FocDecision{Beri FOC?}
@@ -938,16 +923,6 @@ classDiagram
         +Evidence[] evidences
     }
 
-    class Refund {
-        +string id
-        +string docNo
-        +string invoiceId
-        +RefundMethod method
-        +number totalAmount
-        +RefundStatus status
-        +string reason
-    }
-
     class TripExpense {
         +string id
         +string docNo
@@ -989,7 +964,6 @@ classDiagram
     Activity --> "*" Quotation
     Quotation --> "0..1" Invoice
     Invoice --> "*" Receipt : paid by allocations
-    Invoice --> "*" Refund
     Trip --> "*" TripExpense
     Activity --> "*" FocTransaction
     Outlet --> "*" FocTransaction
@@ -1143,7 +1117,7 @@ Pembayaran berdiri sendiri dan tidak menahan penyelesaian kunjungan — sebuah k
 
 Ada beberapa alur baru yang model datanya dirinci di [DB_SCHEMA.md](DB_SCHEMA.md) §3.12: permintaan top-up dari sales ke gudang, swap (tukar barang), dan pencatatan packing list per kardus/plastik. Cakupan MVP juga bertambah dengan cargo, titip, biaya trip, serta tutup trip dan opname.
 
-Beberapa penyederhanaan state: kunjungan tidak lagi memakai status "sedang berjalan" (cukup dimulai, selesai, atau batal); cargo tidak lagi punya status "tiba" tersendiri; invoice hanya bisa dibatalkan lewat pembatalan kunjungan; penolakan outlet dilakukan lewat `POST /outlets/{id}/reject`; dan refund tunai mengurangi kas saat diminta sedangkan refund kredit berlaku saat disetujui.
+Beberapa penyederhanaan state: kunjungan tidak lagi memakai status "sedang berjalan" (cukup dimulai, selesai, atau batal); cargo tidak lagi punya status "tiba" tersendiri; invoice hanya bisa dibatalkan lewat pembatalan kunjungan; penolakan outlet dilakukan lewat `POST /outlets/{id}/reject`; dan refund **dicabut seluruhnya** 14 Agu 2026 sehingga tak ada lagi jalur uang keluar di lapangan.
 
 ### 7.1 Trip Status
 
@@ -1226,18 +1200,17 @@ stateDiagram-v2
     VOID --> [*]
 ```
 
-### 7.5 Refund Status
+### 7.5 ~~Refund Status~~ — **DICABUT (14 Agu 2026)**
 
-**Gambar 7.5** State Diagram Refund
+State diagram-nya dihapus. Refund tidak punya lifecycle karena entitasnya tidak ada:
+tabel `sales.refunds` / `refund_items` / `refund_approvals` /
+`customer_credit_balances` dibuang dari skema, izin `refund:create`/`refund:approve`
+dicabut dari katalog, dan endpoint §11 API_CONTRACT dihapus (PRD §10.15).
 
-```mermaid
-stateDiagram-v2
-    [*] --> PENDING_APPROVAL : Sales submit refund
-    PENDING_APPROVAL --> APPROVED : Owner approve<br/>(cash outflow / credit balance update)
-    PENDING_APPROVAL --> REJECTED : Owner reject
-    APPROVED --> [*]
-    REJECTED --> [*]
-```
+Retur penjualan langsung diselesaikan lewat **swap** — 1:1, nol uang, invoice asal tak
+berubah — sehingga tak ada status yang perlu dilalui. Koreksi penerimaan uang yang salah
+dicatat memakai **void receipt**, yang lifecycle-nya sudah tergambar di §7.4
+(`ACTIVE → VOID`).
 
 ### 7.6 Outlet Status
 
@@ -1311,7 +1284,6 @@ erDiagram
     QUOTATIONS ||--|| INVOICES : becomes
     INVOICES ||--o{ INVOICE_ITEMS : has
     RECEIPTS ||--o{ INVOICES : paid_via_allocations
-    INVOICES ||--o{ REFUNDS : refunded
     ACTIVITIES ||--o{ FOC_TRANSACTIONS : gives
     OUTLETS ||--o{ FOC_TRANSACTIONS : received_by
     FOC_TRANSACTIONS ||--o{ FOC_ITEMS : has
@@ -1468,7 +1440,7 @@ sequenceDiagram
 
 ### 10.1 Cache Strategy
 
-- **Pull on startup**: setelah login, `GET /sync/pull` ambil bundle (products, outlets assigned, prices, outstanding invoices, receivables, customer credit balances).
+- **Pull on startup**: setelah login, `GET /sync/pull` ambil bundle (products, outlets assigned, prices, outstanding invoices, receivables). `customerCreditBalances` dicabut 14 Agu 2026 bersama refund.
 - **On-demand refresh**: pull-to-refresh di setiap list page; sync worker incremental pull tiap 5 menit saat online.
 - **Storage**: SQLite lokal via **op-sqlite + Drizzle ORM** — tabel mirror untuk semua entity yang di-cache.
 
@@ -1754,7 +1726,7 @@ Penanganan kedua jalur izin ini merupakan bagian dari spike **R-11** pada fase E
 | FR-RET-* | UC-15 | §4.3 | §5.3 | §6.1 (activity_stock_returns) | — |
 | FR-CHK-* | (cross-cutting) | §4.3 (CheckoutPage) | — | — | — |
 | FR-FOC-* | (new in checkout) | §4.3 | — | §6.1 FocTransaction | — |
-| FR-REFUND-* | UC-19 | §4.1 (owner), §4.3 (sales) | — | §6.1 Refund | — |
+| ~~FR-REFUND-*~~ | ~~UC-19~~ | — | — | — | **DICABUT 14 Agu 2026** (PRD §10.15) |
 | FR-EXP-* | UC-20 | §4.3 | — | §6.1 TripExpense | — |
 | FR-AR-* | (cross-cutting) | §4.1, 4.3 | §5.1 | §6.1 — | — |
 | FR-OFFLINE-* | (cross-cutting) | §4.3 | §5.3 | §6.1 PendingSync, §10 | — |

@@ -1,6 +1,7 @@
 package com.anekasnack.sales.repository;
 
 import com.anekasnack.sales.entity.Invoice;
+import com.anekasnack.sales.entity.InvoiceStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -8,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -34,14 +36,54 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID> {
      * masuk database lalu hilang dari setiap layar. {@code tripId} adalah jalan
      * masuknya, sebab {@code invoices.trip_id} NOT NULL termasuk untuk walk-in.</p>
      */
+    /**
+     * <p><b>{@code activityId} ditambahkan 14 Agu 2026</b> untuk halaman detail kunjungan,
+     * yang butuh invoice LENGKAP beserta barisnya — {@code QuotationResponse.invoice} hanya
+     * membawa ringkasan tanpa item.</p>
+     *
+     * <p>Penyaringnya MENEMBUS quotation ({@code i.quotation.activity.id}), bukan lewat
+     * kolom sendiri: {@code invoices} memang tak punya {@code activity_id}, dan
+     * menambahkannya menduplikasi rantai {@code invoice → quotation → activity} yang sudah
+     * ada di skema — dua sumber kebenaran yang bisa menyimpang begitu salah satunya lupa
+     * diperbarui.</p>
+     *
+     * <p><b>Join-nya ditulis EKSPLISIT sebagai {@code left join}</b>, bukan diserahkan ke
+     * jalur implisit {@code i.quotation.activity.id}. Hibernate menerjemahkan jalur
+     * implisit di klausa {@code where} menjadi INNER join, dan join itu ikut berlaku
+     * bahkan ketika {@code :activityId} null — akibatnya invoice yang quotation-nya tak
+     * bertaut kunjungan (walk-in, atau data lama) hilang diam-diam dari daftar yang sama
+     * sekali tidak menyaring menurut kunjungan.</p>
+     */
+    /**
+     * <p><b>{@code statuses} ditambahkan 14 Agu 2026</b> untuk halaman
+     * {@code /owner/receivables/{outletId}}, yang butuh invoice BEREDAR saja
+     * ({@code UNPAID} + {@code PARTIAL}). Endpoint {@code /receivables/{outletId}/invoices}
+     * tersendiri sengaja TIDAK dibuat (§13.2): ia jalur baca invoice KEDUA, dan aturan
+     * "mana yang dianggap beredar" akan hidup di dua tempat.</p>
+     *
+     * <p><b>{@code statuses} WAJIB terisi — TIDAK boleh null maupun kosong</b>, berbeda
+     * dari ketiga parameter di atasnya. Pemanggil yang tidak menyaring mengirim
+     * SELURUH konstanta {@link com.anekasnack.sales.entity.InvoiceStatus}, sehingga
+     * predikatnya selalu berbentuk {@code i.status in :statuses}. Dua hal yang tidak bisa
+     * ditempuh: {@code in ()} kosong bukan SQL yang sah, dan penjaga
+     * {@code :statuses is null} tidak bisa diandalkan pada parameter KOLEKSI — Hibernate
+     * mengembangkan koleksi menjadi daftar literal sebelum predikatnya dievaluasi,
+     * sehingga bentuk yang lolos pada parameter skalar justru pecah di sini.</p>
+     */
     @Query("""
             select i from Invoice i
+            left join i.quotation q
+            left join q.activity a
             where (:outletId is null or i.outletId = :outletId)
               and (:tripId is null or i.tripId = :tripId)
+              and (:activityId is null or a.id = :activityId)
+              and i.status in :statuses
             order by i.issuedAt desc
             """)
     Page<Invoice> search(@Param("outletId") UUID outletId,
                          @Param("tripId") UUID tripId,
+                         @Param("activityId") UUID activityId,
+                         @Param("statuses") Collection<InvoiceStatus> statuses,
                          Pageable pageable);
 
     /**
@@ -140,4 +182,45 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID> {
             order by i.issuedAt desc
             """)
     List<Invoice> findRecent(Pageable pageable);
+
+    /**
+     * Invoice yang lahir dari sekumpulan quotation — mengisi
+     * {@code QuotationResponse.invoice}.
+     *
+     * <p>Rantai `activity → quotation → invoice` sudah ada di skema
+     * ({@code invoices.quotation_id} NOT NULL) tetapi tak pernah dibaca siapa pun sampai
+     * halaman detail kunjungan dibuat (14 Agu 2026). Diambil BATCH untuk seluruh halaman,
+     * bukan per quotation.</p>
+     */
+    @Query("select i from Invoice i where i.quotation.id in :quotationIds")
+    List<Invoice> findByQuotationIdIn(@Param("quotationIds") Collection<UUID> quotationIds);
+
+    /**
+     * Penjualan &amp; sisa piutang per TRIP, untuk sekumpulan trip sekaligus — bahan
+     * {@code SalesTripClient.totalsByTrips} (ringkasan trip, API_CONTRACT §6.1).
+     *
+     * <p>Batch dan {@code group by}, bukan satu query per trip: pemanggilnya melabeli
+     * satu halaman daftar trip, dan versi per-baris menjadi N+1 lintas modul.</p>
+     *
+     * <p>{@code VOID} dikecualikan dari KEDUA angka, alasan yang sama dengan
+     * {@link #sumSince}. Piutang hanya dari invoice {@code UNPAID}/{@code PARTIAL} —
+     * yang sudah {@code PAID} bersisa nol, dan menyertakannya hanya menambah kolom nol
+     * yang harus dijelaskan.</p>
+     *
+     * <p>Trip tanpa satu pun invoice cukup ABSEN dari hasil; pemanggil menganggapnya nol.</p>
+     */
+    @Query("""
+            select new com.anekasnack.sales.repository.TripInvoiceTotals(
+                       i.tripId,
+                       coalesce(sum(i.totalAmount), 0L),
+                       coalesce(sum(case when i.status in (
+                                             com.anekasnack.sales.entity.InvoiceStatus.UNPAID,
+                                             com.anekasnack.sales.entity.InvoiceStatus.PARTIAL)
+                                         then i.totalAmount - i.paidAmount else 0L end), 0L))
+            from Invoice i
+            where i.tripId in :tripIds
+              and i.status <> com.anekasnack.sales.entity.InvoiceStatus.VOID
+            group by i.tripId
+            """)
+    List<TripInvoiceTotals> sumByTrips(@Param("tripIds") Collection<UUID> tripIds);
 }

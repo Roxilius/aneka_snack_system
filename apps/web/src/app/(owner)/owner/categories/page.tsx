@@ -36,11 +36,13 @@ export default async function CategoriesPage({
   const query = parseCategoryQuery(sp);
   const panel = parseCategoryPanel(sp);
 
-  // Kategori memakai izin `product:*` — begitu backend menjaganya (CategoryController).
+  // Keluarga `category:*` SENDIRI sejak V003 §9.11 — sebelumnya menumpang `product:*`,
+  // sehingga siapa yang boleh mengubah pengelompokan katalog & awalan SKU hanya akibat
+  // sampingan dari izin produk. Cocokkan dengan `CategoryController`.
   const permissions = {
-    canCreate: hasPermission(user, PERMISSIONS.PRODUCT_CREATE),
-    canUpdate: hasPermission(user, PERMISSIONS.PRODUCT_UPDATE),
-    canDelete: hasPermission(user, PERMISSIONS.PRODUCT_DELETE),
+    canCreate: hasPermission(user, PERMISSIONS.CATEGORY_CREATE),
+    canUpdate: hasPermission(user, PERMISSIONS.CATEGORY_UPDATE),
+    canDelete: hasPermission(user, PERMISSIONS.CATEGORY_DELETE),
   };
 
   return (

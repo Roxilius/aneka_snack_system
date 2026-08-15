@@ -206,6 +206,10 @@ async function MovementsSection({ productId }: { productId: string }) {
                 id: b.locationId,
                 name: b.locationName as string,
                 type: b.locationType ?? "WAREHOUSE",
+                // Saldo stok tidak membawa status lokasi, dan kamus ini hanya dipakai
+                // untuk MELABELI baris yang sudah ada — lokasi yang punya saldo memang
+                // sedang dipakai, jadi `true` di sini bukan tebakan tentang data lain.
+                isActive: true,
               },
             ]),
         ).values(),

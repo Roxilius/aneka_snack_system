@@ -2,7 +2,6 @@
 import { z } from "zod";
 import { rupiahSchema, uuidSchema } from "./common";
 import {
-  customerCreditBalanceSchema,
   invoiceSchema,
   outletSchema,
   productSchema,
@@ -40,7 +39,6 @@ export const syncPullSchema = z.object({
   activeTrip: syncActiveTripSchema.nullable(),
   outstandingInvoices: z.array(invoiceSchema),
   receivables: z.array(receivableSchema),
-  customerCreditBalances: z.array(customerCreditBalanceSchema),
 });
 
 /** Bentuk hasil pull yang sudah tervalidasi — dipakai port sync di mobile. */

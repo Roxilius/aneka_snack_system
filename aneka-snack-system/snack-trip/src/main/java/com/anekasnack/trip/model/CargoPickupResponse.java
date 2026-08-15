@@ -7,21 +7,26 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
-/** Response POST /cargo/shipments/{id}/pickup: detail pickup + titip (API_CONTRACT §6.2). */
+/**
+ * Response POST /cargo/shipments/{id}/pickup (API_CONTRACT §6.2).
+ *
+ * <p>Tanpa {@code titipBalances} — penitipan sisa adalah dokumen tersendiri
+ * ({@code POST /stock/titips}, §6.4), bukan bagian dari pengambilan ini.</p>
+ *
+ * @param createdTz zona (id IANA) tempat pengambilan dicatat; {@code pickedAt} di
+ *                  atasnya UTC.
+ */
 public record CargoPickupResponse(
         UUID id,
         UUID shipmentId,
         CargoShipmentStatus shipmentStatus,
+        UUID vanLocationId,
         LocalDateTime pickedAt,
         String notes,
         List<Item> receivedItems,
-        List<TitipBalanceItem> titipBalances
+        String createdTz
 ) {
 
     public record Item(UUID productId, int qty, StockCondition condition) {
-    }
-
-    public record TitipBalanceItem(
-            UUID id, UUID productId, int qty, UUID titipLocationId, String notes) {
     }
 }

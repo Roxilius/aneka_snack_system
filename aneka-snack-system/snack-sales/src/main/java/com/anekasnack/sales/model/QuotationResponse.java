@@ -31,7 +31,25 @@ public record QuotationResponse(
         String createdTz
 ) {
 
-    public record Item(UUID productId, int qty, long unitPrice, long subtotal) {
+    /**
+     * Baris barang. Urutan field-nya menyamai {@code InvoiceResponse.Item} dan
+     * {@code FocTransactionResponse.Item} — tiga dokumen yang barisnya dibaca berdampingan
+     * di layar yang sama sebaiknya tidak menuntut tiga bentuk yang berbeda.
+     *
+     * <p><b>{@code productName} ditambahkan 14 Agu 2026.</b> Sebelumnya ia sengaja
+     * dihilangkan beralasan "layar bisa membaca nama produknya dari baris invoice", dan
+     * alasan itu keliru tepat pada dokumen yang paling membutuhkannya: quotation
+     * KONSINYASI berstatus {@code PENDING} belum punya invoice sama sekali — invoice-nya
+     * baru terbit lewat balance stock (§8.1). Tidak ada baris invoice untuk dibaca, jadi
+     * layar hanya bisa memajang "5 × Rp 27.500". Padahal konsinyasi berarti barangnya
+     * FISIK berada di outlet, dan "apa yang kita titipkan di sana" justru satu-satunya
+     * pertanyaan yang dijawab dokumen itu.</p>
+     *
+     * @param productName null bila produknya sudah dihapus — barisnya tetap dirender,
+     *                    yang hilang cuma labelnya (aturan yang sama di invoice &amp; FOC).
+     */
+    public record Item(
+            UUID productId, String productName, int qty, long unitPrice, long subtotal) {
     }
 
     /** Ringkasan invoice hasil direct sale / balance stock. */

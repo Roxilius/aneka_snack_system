@@ -78,7 +78,7 @@ public interface StockBalanceRepository extends JpaRepository<StockBalance, UUID
             select new com.anekasnack.stock.repository.projection.ProductQty(b.productId, sum(b.qty))
             from StockBalance b join b.location l
             where b.condition = com.anekasnack.stock.client.StockCondition.GOOD
-              and l.type = com.anekasnack.stock.entity.StockLocationType.WAREHOUSE
+              and l.type = com.anekasnack.stock.client.StockLocationType.WAREHOUSE
             group by b.productId
             """)
     List<ProductQty> sumGoodQtyPerProductInWarehouse();
@@ -118,4 +118,20 @@ public interface StockBalanceRepository extends JpaRepository<StockBalance, UUID
             group by b.productId
             """)
     List<ProductQty> sumSellableQtyByProduct(@Param("productIds") Collection<UUID> productIds);
+
+    /**
+     * Total pcs di satu lokasi, <b>seluruh kondisi</b> — guard "van harus nol" sebelum
+     * penutupan trip (API_CONTRACT §6.1, lewat {@code StockClient.totalQtyByLocation}).
+     *
+     * <p>Sengaja TIDAK mengecualikan {@code SPOILED}. Prasyarat close menuntut van
+     * dikosongkan sepenuhnya — barang layak dikembalikan ke gudang, barang rusak
+     * di-write-off. Bila guard-nya hanya menghitung yang layak jual, van yang masih
+     * menyimpan barang rusak lolos ditutup dan saldonya menggantung di lokasi milik trip
+     * yang sudah selesai, tanpa satu pun layar yang menampilkannya lagi.</p>
+     *
+     * <p>{@code coalesce} agar lokasi yang belum pernah punya baris saldo mengembalikan 0,
+     * bukan null — "belum pernah ada stok" dan "stoknya nol" sama-sama berarti van kosong.</p>
+     */
+    @Query("select coalesce(sum(b.qty), 0) from StockBalance b where b.location.id = :locationId")
+    long sumQtyByLocation(@Param("locationId") UUID locationId);
 }

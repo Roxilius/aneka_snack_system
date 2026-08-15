@@ -2,7 +2,7 @@
 import type { SyncPullResponse } from "@anekasnack/types";
 import { IDS } from "./ids";
 import { mockOutletPrices, mockOutlets, mockProducts } from "./master";
-import { mockCreditBalances, mockOutstandingInvoices, mockReceivables } from "./sales";
+import { mockOutstandingInvoices, mockReceivables } from "./sales";
 
 const outletsAssigned = mockOutlets.filter((o) => o.status === "ACTIVE");
 const assignedIds = new Set(outletsAssigned.map((o) => o.id));
@@ -25,5 +25,4 @@ export const mockSyncPull: SyncPullResponse = {
   },
   outstandingInvoices: mockOutstandingInvoices,
   receivables: mockReceivables,
-  customerCreditBalances: mockCreditBalances,
 };

@@ -7,66 +7,16 @@ Setiap baris menyebut: di mana, apa gejalanya bagi pengguna, dan kenapa belum di
 terpasang dan diketahui belum benar. Kalau sebuah utang dilunasi, **hapus barisnya** —
 jangan ditandai selesai, supaya daftar ini selalu sependek kenyataannya.
 
-Terakhir ditinjau: 12 Agu 2026. **Dua Belas Agustus: T-12 (zona pembuatan dokumen tidak
-dicatat) dilunasi.** Kolom `created_tz VARCHAR(64)` kini ada di 13 tabel dokumen
-(`quotations`, `invoices`, `receipts`, `foc_transactions`, `refunds`, `activities`,
-`trips`, `trip_expenses`, `trip_closures`, `cargo_shipments`, `production_batches`,
-`stock_opnames`, `stock_movements`); nilainya DIKIRIM KLIEN di body request — bukan
-header, sebab mobile offline-first memasang header saat PUSH sehingga yang tercatat
-akan jadi zona waktu sinkron, bukan zona waktu pembuatan — dan bukan diturunkan dari
-provinsi outlet, yang mustahil untuk walk-in (`outlet_id IS NULL`). Sisi tampilan:
-`formatDateTime/formatDate/formatDateFull/formatTime` di `@anekasnack/format` menerima
-argumen kedua `tz`; tanpa argumen itu perilakunya PERSIS seperti dulu (WIB, tanpa
-label), sehingga layar non-dokumen tidak tersentuh sama sekali.
+> **Cara utang dilunasi berubah 13 Agu 2026:** pekerjaan baru tidak lagi disertai test
+> (dan tidak lagi menyediakan mock). Jadi ketika sebuah baris di bawah dikerjakan, jangan
+> menunggu test pendampingnya — verifikasinya lewat menjalankan layar/endpoint terhadap
+> backend yang menyala. Alasannya deadline; rinciannya di `CLAUDE.md`.
 
-Dua temuan yang mengubah rancangan saat dikerjakan, keduanya sudah terkunci test.
-Pertama, **`ZoneId.of()` tidak cukup**: ia menerima `"GMT+7"` dan `"+07:00"`, padahal
-`Intl.DateTimeFormat({timeZone:"GMT+7"})` di klien melempar `RangeError` — nilai itu
-akan lolos tersimpan lalu MEMBUAT LAYAR GAGAL setiap kali dokumennya dibuka. Validator
-karena itu memakai `ZoneId.getAvailableZoneIds()` (id wilayah saja). Kedua, **zona asing
-sengaja TIDAK ditolak** (`Asia/Kuala_Lumpur` sah): `createdTz` tak pernah diketik manusia
-dan tak tampil di layar mana pun, jadi 400 atasnya adalah penolakan yang tak bisa
-diperbaiki sales di lapangan — pada mobile offline-first ia akan mendamparkan penjualan
-sungguhan di outbox sampai `needs_review`.
+Terakhir ditinjau: 15 Agu 2026.
 
-Yang harus disebut jujur: penulis kolom itu **baru tiga endpoint gudang**
-(`POST /production-batches`, `/stock/opnames`, `/stock/movements`). Sisanya lahir terisi
-begitu T-2 digarap — field `createdTz` sudah terpasang lebih dulu di seluruh DTO request
-penjualan & trip, jadi tidak ada yang perlu dirancang ulang. Baris seed lama di-backfill
-`'Asia/Jakarta'` secara eksplisit; itu bukan tebakan, seluruh rute yang ada memang WIB.
+## Cacat yang menyentuh pengguna
 
-Sebelumnya, 11 Agu 2026. Sepuluh Agustus: lima utang lama dilunasi (rute yang bisa
-dihapus saat dipakai trip, nama rute tak unik, rute tak bisa dikosongkan, param wajib
-hilang → 500, izin menu ≠ izin endpoint). Sebelas Agustus: **identitas akun tak bisa
-dikoreksi** dilunasi bersama layar `/owner/users` — email kini bisa diubah
-(`PUT /users/{id}`), dan password punya dua jalurnya sendiri
-(`POST /users/{id}/reset-password`, `POST /auth/change-password`); API_CONTRACT §4.1
-diperbarui. Sebelas Agustus juga: **dashboard hidup di mock saja** dilunasi —
-`DashboardController` + `DashboardServiceImpl` kini melayani `GET /dashboard/owner` dan
-`/dashboard/warehouse`, dirakit lewat modul baru `snack-sales-client` serta kontrak baru
-`StockDashboardClient` / `TripClient.countInProgressTrips` / `OutletClient.getOutlets`;
-API_CONTRACT §14.1–§14.2 ditulis ulang. Barisnya **dihapus**, bukan ditandai selesai;
-penomoran dipakai ulang untuk cacat yang baru ditemukan.
-
-**Ikut dilunasi di sesi yang sama — pergeseran zona waktu SE-APLIKASI.** Ditemukan saat
-menguji dashboard ke database nyata, bukan lewat test. Seluruh field waktu entity bertipe
-`LocalDateTime` (107 kolom) sedangkan kolomnya menyimpan UTC, dan Hibernate menerjemahkan
-keduanya lewat **zona default JVM** — di server WIB setiap timestamp bergeser 7 jam, pada
-baca maupun tulis. Terukur di endpoint yang sama sekali tidak berkaitan dengan pekerjaan
-ini: `auth.users.created_at` berisi `2026-08-10 14:54:45` di database, tetapi `GET /users`
-mengirim `21:54:45`; karena `@anekasnack/format` menggeser lagi UTC→WIB, layar meleset
-**14 jam**. Pada dashboard, pergeseran yang sama menarik invoice 31 Juli ke total
-penjualan Agustus. Diperbaiki dengan menjalankan JVM di UTC (`TZ=UTC` di `Dockerfile`,
-`-Duser.timezone=UTC` di surefire) plus `UtcTimeZoneVerifier` yang **menolak boot** bila
-zonanya bukan UTC — cacat ini tidak pernah memunculkan error, jadi peringatan di log akan
-terlewat persis di lingkungan tempat ia paling berbahaya. Jaringnya ikut dipasang:
-`SalesDashboardRepositoryIT` + `StockDashboardRepositoryIT` menjalankan SQL agregatnya ke
-Postgres asli, karena 53 test yang hijau saat itu semuanya me-mock client dan tak satu pun
-menyentuh database.
-
-**Tidak ada cacat yang menyentuh pengguna yang tercatat saat ini.** Bagian itu sengaja
-dihapus seluruhnya, bukan ditinggal kosong — daftar yang selalu sependek kenyataannya
-lebih bisa dipercaya daripada daftar yang punya bagian kosong permanen.
+Kosong. Tidak ada cacat yang menyentuh pengguna yang diketahui saat ini.
 
 ---
 
@@ -74,33 +24,189 @@ lebih bisa dipercaya daripada daftar yang punya bagian kosong permanen.
 
 | # | Hal | Catatan |
 |---|---|---|
+| T-18 | **Gudang kedua masih harus disisipkan manual** | Ditemukan & sebagian dilunasi 13 Agu 2026. `StockLocationController` hanya punya `@GetMapping`; tidak ada POST/PUT/DELETE. Sisi VAN sudah ditutup (`StockClient.findOrCreateVanForSales` membuat van saat trip dibuat), dan `CARGO_TITIP` memang lahir on-demand — tetapi **`WAREHOUSE` tetap tak bisa dibuat lewat aplikasi**. Instalasi sekarang satu gudang, jadi belum terasa; begitu gudang kedua dibuka, satu-satunya jalan adalah menyisipkan baris ke database atau menambahkannya di V008 lalu reset. Bila digarap: CRUD lokasi stok + izinnya sendiri, JANGAN menumpang `stock:movement`. |
 | T-1 | `POST /outlets/{id}/reject` | Layar sengaja tidak menampilkan tombolnya selama endpointnya belum ada. Bila dibuat: status → `INACTIVE`, `notes` WAJIB, non-`PENDING_APPROVAL` → 422. |
-| T-2 | Sisi TULIS modul penjualan | Quotation → invoice → receipt, check-in/checkout kunjungan. Sesi 10 Agu hanya membuka sisi BACA. Ini yang memblokir aplikasi mobile sales. **Sisa yang terlihat di layar:** KPI "Kas Belum Disetor" (§14.1) bernilai Rp 0 karena `sales.receipts` dan `trip.trip_closures` belum pernah terisi. Rumusnya sudah terpasang & ber-test (Σ kas diterima − Σ kas disetor), jadi angkanya hidup sendiri begitu penerimaan pembayaran bisa dicatat — tidak ada yang perlu diubah di reporting. **Zona pembuatan dokumen sudah disiapkan**: `createdTz` (`@NotBlank @ValidTimeZone`) sudah ada di `CreateQuotationRequest`, `CreateReceiptRequest`, `CreateActivityRequest`, `CreateRefundRequest`, `WalkInSaleRequest`, `CreateTripRequest`, `CreateExpenseRequest`, `CreateCargoShipmentRequest`, dan `CloseTripRequest`, dan kolomnya sudah ada di semua entity-nya — service tinggal `setCreatedTz(req.createdTz())`. Dokumen turunan MEWARISI zona induknya (invoice dari quotation, opname dari close-trip, movement dari dokumen sumbernya), JANGAN membaca zona server: server berjalan di UTC, jadi membacanya di sana membuat dokumen turunan tampil 7 jam meleset dari induknya. Polanya sudah terpasang & ber-test di `ProductionBatchServiceImpl`/`StockOpnameServiceImpl` lewat `MovementCommand.createdTz`. **Tiga koreksi rancangan 12 Agu 2026 menunggu di sini** (dipindahkan dari USE_CASES §10 yang dihapus; skema, katalog izin, dan enum-nya SUDAH ada — yang belum hanya endpointnya): **(a) `POST /receipts/{id}/void`** (UC-O-28, `receipt:void`, OWNER) — alasan wajib, membalik SELURUH alokasinya. Tanpa ini receipt yang salah input tidak punya jalan koreksi mana pun; memakai refund sebagai gantinya mengarang "pelanggan bayar lalu kami kembalikan" yang tak pernah terjadi. Kolom `receipts.status/voided_at/void_reason` + `RECEIPT_ALREADY_VOID` & `RECEIPT_SPANS_OTHER_INVOICES` sudah siap. **(b) `POST /walk-in-sales`** harus membuat activity `kind = WALK_IN` secara implisit — itulah yang membuat owner punya satu lini masa per trip dan membuat endpoint void walk-in tersendiri tidak perlu. Kolom `activities.kind` + CHECK pasangannya sudah ada; sisi BACA-nya sudah dilunasi (`GET /activities?tripId=`). **(c) check-in wajib menerima `serviceType`** (`NORMAL`/`CLOSED`): outlet tutup adalah kunjungan yang SAH, jadi `CLOSED` langsung `COMPLETED` tanpa transaksi — bukan `CANCELED`, yang artinya "catatan ini keliru". Kolom `activities.service_type` sudah ada. Konsekuensi yang mudah terlewat: satu outlet boleh punya BEBERAPA activity per trip (tutup saat pergi, buka saat pulang). |
-| T-3 | `GET /sync/pull` | DTO-nya sudah ada (`snack-platform/.../SyncPullResponse`), perakitnya belum. Mobile tidak bisa sinkron tanpa ini. |
-| T-4 | **Tidak ada daftar penjualan se-perusahaan** | `GET /invoices` & `/receivables` MEWAJIBKAN `outletId` (400 bila absen) — yang ada baru "invoice milik satu outlet", belum "seluruh invoice". Akibatnya layar `/owner/invoices` dan `/owner/receivables` belum bisa digarap jujur meski mock-nya sudah ada: di mode mock ia bisa dibuat menampilkan semuanya, di backend nyata tidak ada endpoint yang melayaninya. Yang dibutuhkan: `outletId` jadi opsional + filter `?status=`, `?tripId=`, `?dueBefore=`. Sengaja menunggu layar yang memakainya — tapi jangan mulai layarnya sebelum ini ada. **`/activities` dan `/invoices` SUDAH dikeluarkan dari utang ini (12 Agu 2026)** — bukan sebagai kenyamanan, melainkan karena keduanya menyimpan cacat yang lebih tajam: dokumen WALK-IN punya `outlet_id IS NULL`, sedangkan `NULL = ?` tidak pernah benar di SQL, jadi **tidak ada nilai `outletId` apa pun yang bisa mengembalikannya** — penjualan walk-in akan tercatat lalu hilang dari setiap layar begitu T-2 mendarat. Keduanya kini menerima `?tripId=` sebagai lingkup pengganti (`trip_id` NOT NULL termasuk untuk walk-in), `outletId` jadi opsional dengan aturan **salah satu wajib**, plus `?kind=`/`?status=` di `/activities`. Dijaga `SalesRepositoryIT` ke Postgres asli. Yang TERSISA di utang ini: daftar se-perusahaan yang benar-benar tanpa lingkup, `?dueBefore=`, dan `/receivables` — semuanya menunggu layar pemakainya. `receipts`/`quotations`/`foc_transactions` belum punya endpoint baca sama sekali; saat dibuat, **jangan ulangi `where x.outletId = :outletId`**. |
+| T-2 | Sisi TULIS modul penjualan | Quotation → invoice → receipt, check-in/checkout kunjungan. Sesi 10 Agu hanya membuka sisi BACA. Ini yang memblokir aplikasi mobile sales. **SUDAH MENDARAT 15 Agu 2026 — dua endpoint, keduanya jalur OWNER di web:** (1) **`POST /receipts/office`** (§8.5a, `receipt:create_office`) mencatat pembayaran yang masuk rekening/tangan owner tanpa trip, alokasi FIFO oldest-first + pemutakhiran `invoices.paid_amount`/`status`; `receipts.trip_id` jadi **nullable** untuk itu (V011 diedit langsung), dan NULL di situ berarti "tidak lahir dari trip". Ia lahir dari keadaan nyata: ~2 bulan tanpa trip sementara outlet tetap melunasi lewat transfer, sehingga `/owner/receivables` memajang tunggakan yang sudah dibayar. (2) **`POST /receipts/{id}/void`** (§8.8, UC-O-28) — lihat butir (a) di bawah, kini LUNAS. **YANG MASIH KOSONG:** `POST /quotations`, `POST /balance-stock` (penerbitan invoice), `POST /activities` + `/complete` + `/checkout`, `POST /walk-in-sales`, dan `POST /receipts` jalur sales lapangan (§8.5, `tripId` WAJIB — jalur kantor BUKAN penggantinya). Selama itu belum ada, **tidak ada invoice yang bisa lahir dari aplikasi**, jadi jalur pembayaran di atas hanya bisa dipakai atas invoice yang sudah ada di database. **Sisa yang terlihat di layar:** KPI "Kas Belum Disetor" (§14.1) tetap Rp 0 sampai `trip.trip_closures` dan kuitansi LAPANGAN terisi — kuitansi kantor sengaja tidak dihitung di sana (`sumCashAmount` menyaring `tripId IS NOT NULL`), sebab uangnya tak pernah singgah di tangan sales. Rumusnya sudah terpasang & ber-test (Σ kas diterima − Σ kas disetor), tidak ada yang perlu diubah di reporting. **Zona pembuatan dokumen sudah disiapkan**: `createdTz` (`@NotBlank @ValidTimeZone`) sudah ada di `CreateQuotationRequest`, `CreateReceiptRequest`, `CreateActivityRequest`, `WalkInSaleRequest`, `CreateTripRequest`, `CreateExpenseRequest`, `CreateCargoShipmentRequest`, dan `CloseTripRequest`, dan kolomnya sudah ada di semua entity-nya — service tinggal `setCreatedTz(req.createdTz())`. Dokumen turunan MEWARISI zona induknya (invoice dari quotation, opname dari close-trip, movement dari dokumen sumbernya), JANGAN membaca zona server: server berjalan di UTC, jadi membacanya di sana membuat dokumen turunan tampil 7 jam meleset dari induknya. Polanya sudah terpasang & ber-test di `ProductionBatchServiceImpl`/`StockOpnameServiceImpl` lewat `MovementCommand.createdTz`. **Tiga koreksi rancangan 12 Agu 2026 menunggu di sini** (dipindahkan dari USE_CASES §10 yang dihapus; skema, katalog izin, dan enum-nya SUDAH ada — yang belum hanya endpointnya): **~~(a) `POST /receipts/{id}/void`~~ — LUNAS 15 Agu 2026** (UC-O-28, `receipt:void`, OWNER): alasan wajib, membalik SELURUH alokasinya, invoice `VOID` tidak ikut dihitung ulang agar tak hidup lagi jadi `UNPAID`. Aturan status invoice hidup di SATU method yang dipakai jalur catat maupun void. `RECEIPT_SPANS_OTHER_INVOICES` masih menunggu pemakainya — pagar itu milik cancel activity (UC-S-08) yang belum ada. **(b) `POST /walk-in-sales`** harus membuat activity `kind = WALK_IN` secara implisit — itulah yang membuat owner punya satu lini masa per trip dan membuat endpoint void walk-in tersendiri tidak perlu. Kolom `activities.kind` + CHECK pasangannya sudah ada; sisi BACA-nya sudah dilunasi (`GET /activities?tripId=`). **(c) check-in wajib menerima `serviceType`** (`NORMAL`/`CLOSED`): outlet tutup adalah kunjungan yang SAH, jadi `CLOSED` langsung `COMPLETED` tanpa transaksi — bukan `CANCELED`, yang artinya "catatan ini keliru". Kolom `activities.service_type` sudah ada. Konsekuensi yang mudah terlewat: satu outlet boleh punya BEBERAPA activity per trip (tutup saat pergi, buka saat pulang). |
+| T-3 | `GET /sync/pull` | DTO-nya sudah ada (`snack-platform/.../SyncPullResponse`), perakitnya belum. Mobile tidak bisa sinkron tanpa ini. **Diperbarui 13 Agu 2026:** modul Trip di mobile TIDAK menunggu utang ini — layar §6/§12 membaca per-endpoint lewat `apps/mobile/src/features/trip/api` memakai izin yang memang sudah dipegang sales (`expense:read`, `topup:read`, `cargo:read`, `titip:read`) plus **`trip:read_own`** yang baru. Saat perakit `/sync/pull` akhirnya dibuat: (a) `activeTrip` WAJIB dirakit lewat `TripService.findCurrentForSales` yang sama, bukan definisi "trip aktif" kedua — kata "aktif" sudah dipakai dua arti berbeda di `TripClient` dan arti ketiga akan jadi jebakan; (b) `syncActiveTripSchema` boleh diperluas ke bentuk §6.1 penuh, dan bila itu terjadi `features/trip/api/refreshCurrentTrip` beserta `tripsDao.saveCurrent` bisa dihapus — tabel `trips` di mobile sudah menyimpan bentuk lengkapnya; (c) empat tabel dokumen lapangan (`trip_expenses`, `topup_requests`, `cargo_shipments`, `stock_titips`) bisa ikut diisi dari pull, tapi jalur baris optimistic (`insertPending` + `prunePending`) TETAP dibutuhkan — ia menjawab pertanyaan yang berbeda. |
+| T-17 | **Foto struk biaya (§12.1)** | `POST /expenses` JSON-only dan `ExpenseResponse.photoUrl` selalu null — backend belum punya infrastruktur penyimpanan berkas sama sekali. Karena itu layar biaya di mobile sengaja **tanpa tombol kamera** (13 Agu 2026): menawarkan pengambilan struk berarti menawarkan sesuatu yang pasti hilang, dan sales akan mengira sudah menyimpan bukti yang tak pernah terkirim. Satu keluarga dengan foto activity/FOC/swap — bila digarap, garap sekaligus; titik isolasinya sudah terpasang di `apps/mobile/src/services/camera`, dan `ACTIVITY_PHOTO` sudah ada di `OUTBOX_PUSH_ORDER`. |
+| T-4 | **Tidak ada daftar penjualan se-perusahaan** | `GET /invoices` & `/receivables` MEWAJIBKAN `outletId` (400 bila absen) — yang ada baru "invoice milik satu outlet", belum "seluruh invoice". Akibatnya layar `/owner/invoices` belum bisa digarap jujur meski mock-nya sudah ada: di mode mock ia bisa dibuat menampilkan semuanya, di backend nyata tidak ada endpoint yang melayaninya. Yang dibutuhkan: `outletId` jadi opsional + filter `?tripId=`, `?dueBefore=`. Sengaja menunggu layar yang memakainya — tapi jangan mulai layarnya sebelum ini ada. **`/activities` dan `/invoices` SUDAH dikeluarkan dari utang ini (12 Agu 2026)** — bukan sebagai kenyamanan, melainkan karena keduanya menyimpan cacat yang lebih tajam: dokumen WALK-IN punya `outlet_id IS NULL`, sedangkan `NULL = ?` tidak pernah benar di SQL, jadi **tidak ada nilai `outletId` apa pun yang bisa mengembalikannya** — penjualan walk-in akan tercatat lalu hilang dari setiap layar begitu T-2 mendarat. Keduanya kini menerima `?tripId=` sebagai lingkup pengganti (`trip_id` NOT NULL termasuk untuk walk-in), `outletId` jadi opsional dengan aturan **salah satu wajib**, plus `?kind=`/`?status=` di `/activities`. Dijaga `SalesRepositoryIT` ke Postgres asli. **`/receivables` KELUAR dari utang ini 14 Agu 2026** bersama UC-O-20: `GET /receivables/aging` (§13.1a) melayani daftar piutang se-perusahaan berikut sebaran umurnya, dan `GET /invoices` menerima `?status=` sehingga halaman detailnya bisa menanyakan "invoice mana yang masih beredar". Keduanya dibuat SESUDAH layarnya diputuskan, persis urutan yang diminta baris ini. `GET /receivables` (§13.1) sengaja TIDAK diubah — daftar barunya endpoint terpisah, sebab daftar itu membuang outlet yang lunas dan kartu piutang di `/owner/outlets/[id]` justru butuh baris nol itu. Yang TERSISA di utang ini: daftar INVOICE se-perusahaan yang benar-benar tanpa lingkup dan `?dueBefore=` pada `/invoices` — keduanya menunggu layar pemakainya. `receipts`/`quotations`/`foc_transactions` belum punya endpoint baca sama sekali; saat dibuat, **jangan ulangi `where x.outletId = :outletId`**. |
 | T-5 | Impor CSV harga (FR-PRICE-02) | Endpoint bulk lama dibuang bersama model harga per-outlet. Bila digarap, targetnya `price_code_items`. |
 | T-6 | Penjadwalan & riwayat harga | `price_code_items` sengaja tanpa dimensi waktu — invoice lama sudah menyimpan harganya sendiri. Jangan tambahkan `effective_from` "sekalian". |
 | T-7 | Nomor dokumen seed mulai `900001` | Akal-akalan agar `platform.document_sequences` tidak perlu di-seed (DB_SCHEMA §8.4 + `DocumentNumberServiceIT` menjaga barisnya lahir dari service). Bukan masalah sampai ada 900.000 dokumen. |
 | T-8 | Matriks izin per peran (`PUT /roles/{id}/permissions`) | Endpoint + `GET /permissions` sudah lengkap & ber-test, mock-nya pun ada — yang belum layarnya. Sengaja BUKAN bagian `/owner/users`: 40+ izin × 3 peran, dan pola drafnya lebih dekat ke `owner/pricing/[id]` (tahan perubahan lalu kirim sekali) daripada ke daftar pengguna. Bila digarap, buat `/owner/roles` terpisah. |
 | T-10 | **Sebab 409 email dijelaskan FE, seharusnya BE** | `PUT/POST /users` membalas `DUPLICATE_RESOURCE` + `"User dengan email 'x' sudah ada"`. Itu tidak menyebut sebab yang sebenarnya — email milik akun yang sudah DIHAPUS pun tetap terpakai (`users.email` UNIQUE global menembus soft-delete). Sekarang penjelasannya ditulis di `user-form.tsx`, padahal **datanya wewenang backend**: hanya BE yang tahu email itu milik akun aktif atau akun terhapus, dan FE menebak dengan menyamaratakan keduanya. Bila digarap: bedakan di `UserServiceImpl` (dua kode, mis. `DUPLICATE_RESOURCE` vs `EMAIL_RESERVED_BY_DELETED`) lalu petakan masing-masing di katalog §16.2 + `ERROR_MESSAGES`, dan hapus kalimat buatan tangan di form. Catatan: `messageForCode` sengaja mengabaikan `message` server untuk code yang dikenal, jadi menambah KODE — bukan memperbaiki kalimat backend — yang menyelesaikannya. |
 | T-11 | **`GET /dashboard/sales` (§14.3)** | `SalesDashboardResponse` lengkap di `snack-reporting/model`, dan sebagian besar bahannya sudah tersedia lewat kontrak yang dibuat 11 Agu. Sengaja TIDAK ikut digarap: ia butuh identitas sales yang sedang login (`SecurityContextHolder`, tidak ada helper `CurrentUser` di codebase ini) plus dua kontrak yang belum ada — "trip aktif MILIK user X" beserta nama rutenya (butuh `RouteClient`, juga belum ada) dan cacah outlet yang belum dikunjungi. Konsumennya aplikasi mobile, yang belum digarap; endpoint tanpa pemakai adalah kode yang tidak pernah dibuktikan benar. Bila digarap, ikuti pola `DashboardServiceImpl` dan tambahkan method ke `SalesDashboardClient`/`TripClient`, jangan buat jalur baca kedua. **Cacah "outlet dikunjungi" WAJIB `COUNT(DISTINCT outlet_id)`** yang punya ≥1 activity `NORMAL` + `COMPLETED` — bukan `COUNT(*)` baris activity. Sejak `service_type` ada, satu outlet bisa punya beberapa activity dalam satu trip (tutup saat pergi, buka saat pulang), sehingga `COUNT(*)` akan melaporkan kunjungan lebih banyak daripada outlet yang benar-benar dilayani. |
-| T-9 | Sesi web yang dibuat SEBELUM `web:user-sessions` ada tidak ter-index | Konsekuensinya: reset/ganti password tidak mencabutnya secara eksplisit. Bukan kebocoran permanen — refresh token-nya ikut di-revoke, jadi sesi itu mati saat access token-nya habis (≤1 jam) dan TTL-nya sendiri (30 hari) menghapus sisanya. Hilang sendiri setelah semua orang login ulang sekali. |
+| T-12 | **`GET /trips/{id}/live-monitor` (UC-O-18)** | SENGAJA di luar cakupan sesi modul trip (12 Agu 2026). Ia belum ada di API_CONTRACT sama sekali, dan isinya — posisi GPS kunjungan terakhir, outlet sudah/belum dikunjungi, dokumen baru terbit — hampir seluruhnya milik modul sales yang sisi tulisnya belum ada (T-2). Bila digarap sekarang ia hanya bisa membalas peta kosong, dan layar yang selalu kosong lebih buruk daripada menu yang belum ada. Bahan yang SUDAH tersedia bila kelak digarap: `RouteClient.getRouteOutlets` (urutan kunjungan) dan `TripClient.getTrip`. |
+| T-13 | **Infrastruktur penyimpanan berkas** | Backend belum punya satu pun jalur unggah/simpan file — tidak ada `MultipartFile`, tidak ada storage service, tidak ada konfigurasinya. Akibatnya `POST /expenses` hanya menerima JSON meski §12.1 menyebut varian multipart untuk foto struk; kolom `trip_expenses.photo_url` ada dan tetap null. Utang yang SAMA memblokir `POST /activities/{id}/photos` (§7.2), foto wajib di `/checkout` (§10.A.1), dan `/swaps` (§11.5) — jadi ini satu keputusan untuk empat fitur, bukan empat tambalan. Yang harus diputuskan lebih dulu adalah TEMPATNYA (disk lokal vs object storage), dan itu keputusan deployment, bukan detail modul mana pun. |
+| T-14 | **Listener notifikasi belum ada** | `NotificationEvent` sudah ada di `snack-common` 1.3.0 dan `POST /topup-requests` sudah memancarkan `TOPUP_PENDING` lewat `ApplicationEventPublisher` — tetapi modul notification baru sampai entity, jadi eventnya terpancar tanpa penyimpan. Tidak ada yang rusak: kotak masuk gudang membaca `GET /topup-requests?status=PENDING` langsung, bukan lewat lonceng. Yang belum: listener yang menyimpan ke `notification.notifications` (menerjemahkan `recipientRole` → daftar user lewat `UserClient`), `GET /notifications`, tandai-dibaca, dan retensi 30 hari. **Saat listener-nya dibuat, pakai `@TransactionalEventListener(phase = AFTER_COMMIT)`** — `publishEvent` sekarang dipanggil DI DALAM transaksi, jadi listener biasa akan menyimpan notifikasi untuk permintaan top-up yang transaksinya ternyata rollback: pemberitahuan tentang dokumen yang tidak pernah ada. Polanya sudah dipakai `RolePermissionCache.afterCommit`, dan ini TIDAK menuntut broker apa pun. |
+| T-16 | **Enam hal yang menahan modul jadi runtime terpisah** | Bukan cacat — modularnya sudah benar (audit di bawah). Ini daftar apa yang HARUS berubah bila salah satu modul dipisah, ditulis sekarang supaya keputusannya tidak diambil di tengah insiden. Rinciannya di bagian "Memisahkan modul jadi runtime sendiri". |
 
 ---
 
+## Memisahkan modul jadi runtime sendiri (T-16)
+
+Ditulis 12 Agu 2026 setelah **audit dependensi seluruh modul**, bukan dari asumsi.
+
+### Hasil audit: modularnya SUDAH benar
+
+Tiga hal ini diperiksa langsung ke kode dan hasilnya bersih:
+
+1. **Tidak ada satu pun impor lintas-modul ke implementasi.** Seluruh `import
+   com.anekasnack.*` di `src/main` tiap modul jatuh ke `*.client` (interface) atau
+   `common.*` (pustaka mandiri). Ditegakkan `ArchitectureTest`.
+2. **`snack-auth` & `snack-platform` ber-`scope=test`** di `snack-master`, `snack-stock`,
+   `snack-trip`, `snack-sales` — dipakai `@WebMvcTest` untuk merakit `SecurityConfig`,
+   bukan dependensi runtime. Yang compile-scope hanya `*-client` + `snack-common`.
+3. **NOL foreign key lintas-schema** — aturan `conventions.md` §5 ("FK lintas schema
+   **dilarang**") benar-benar ditegakkan, bukan sekadar tertulis. V002–V011 diperiksa: tiap
+   schema hanya mereferensi tabelnya sendiri. `trip.trips.sales_user_id` tidak ber-FK ke `auth.users`;
+   `trip_van_loading_items.product_id` tidak ber-FK ke `master.products`. Databasenya
+   **sudah** terpartisi di batas modul — memecahnya jadi 8 database tidak menabrak satu
+   constraint pun.
+
+`snack-notification` bahkan sudah sepenuhnya berdiri sendiri (hanya butuh
+`snack-notification-client` + `snack-platform-client`).
+
+### Yang TETAP harus berubah
+
+Kemandirian kode sumber tidak sama dengan kemandirian runtime. Enam hal berikut hari ini
+dijamin oleh satu proses Spring, dan jaminannya hilang begitu dipecah:
+
+| # | Yang hilang | Kenapa & rekomendasi |
+|---|---|---|
+| 1 | **Transaksi lintas modul** | `CargoServiceImpl.createShipment` ber-`@Transactional` menulis `trip.cargo_shipments` LALU `stockClient.moveAll()` menulis `stock.stock_movements`+`stock_balances` — atomik karena satu `DataSource`. Setelah dipecah, cargo bisa terbit sementara stoknya gagal berkurang. **Ini konsekuensi terberat, jauh di atas urusan security.** Rekomendasi: pola **outbox + saga** dengan kompensasi eksplisit per dokumen (van loading, cargo, pickup, titip). Jangan andalkan 2PC. Sebelum itu ada, jangan pisahkan `snack-stock` maupun `snack-trip`. |
+| 2 | **Sumber authority** | `RolePermissionCache` membaca `auth.users` & `auth.role_permissions` lewat **JPA repository langsung**. Modul yang dipisah tidak memiliki tabel itu. Menanam izin ke JWT sudah ditolak eksplisit di javadoc-nya (access token 1 jam — terlalu lama untuk pencabutan). Rekomendasi: **`snack-auth` jadi satu-satunya PENULIS cache Redis**, modul lain hanya membaca `auth:role-perms:*` & `auth:user-access:*`. Konsekuensi yang harus diterima: fallback-ke-DB hilang, Redis naik dari cache jadi dependensi keras. Alternatif introspeksi per-request ditolak — satu hop jaringan di setiap request dan auth jadi SPOF. |
+| 3 | **Kunci JWT simetris** | HS256 dengan `app.jwt.secret`. Secret yang sama di N runtime berarti setiap service bisa **MENCETAK** token, bukan sekadar memverifikasi. Rekomendasi: pindah ke RS256/EdDSA — private key hanya di `snack-auth`, sisanya ambil public key lewat JWKS. Perubahannya kecil (`JwtService` + konfigurasi decoder) dan **layak dikerjakan lebih dulu**, bahkan selagi masih monolit. |
+| 4 | **Filter chain keamanan** | `SecurityConfig` + `JwtAuthenticationFilter` hidup di `snack-auth` dan dirakit sekali di `snack-app`. Tiap runtime baru membutuhkannya, sementara `snack-auth` sekarang `scope=test`. Rekomendasi: pecah jadi artefak `snack-auth-starter` berisi HANYA sisi resource-server (decoder + filter + `@PreAuthorize` support), tanpa `UserService`/`AuthController`. Jangan naikkan `snack-auth` penuh ke compile-scope — itu menyeret seluruh tabel `auth.*` ke tiap service. |
+| 5 | **Nomor dokumen** | `DocumentNumberServiceImpl` mengalokasi `doc_no` dari `platform.document_sequences` — satu tabel, satu transaksi, dikunci baris. Setelah dipecah ia jadi panggilan jaringan **di dalam transaksi penulisan dokumen**, yakni titik gagal baru pada jalur paling kritis. Rekomendasi: alokasi **blok** (mis. 100 nomor sekali ambil) yang di-cache tiap service, bukan satu-per-satu. Nomor yang bolong saat service restart dapat diterima; `doc_no` tak pernah dijanjikan rapat. |
+| 6 | **`NotificationEvent` in-process** | `POST /topup-requests` memancarkannya lewat `ApplicationEventPublisher` — hanya sampai ke listener di JVM yang sama. **Tidak ada broker sama sekali hari ini: nol dependensi Kafka/Rabbit/AMQP di seluruh `pom.xml`.** Rekomendasi: **Redis Stream, bukan Kafka.** Redis sudah wajib (sesi, refresh token, cache izin, idempotency) dan Streams memberi durabilitas + consumer group yang cukup; Kafka membayar dirinya lewat replay, banyak consumer group, dan retensi panjang — tak satu pun dipakai di sini, sementara biayanya broker + KRaft + monitoring untuk SATU jenis pesan. Perpindahannya murah karena `NotificationEvent` sudah broker-agnostik (record berisi String & primitif, nol tipe domain, dijaga ArchUnit): yang berubah hanya satu baris `publishEvent`. Karena listenernya memang belum ada (T-14), **ini satu-satunya yang lebih murah dikerjakan SETELAH pemisahan** daripada sebelum. |
+
+### Opsi API Gateway — menyelesaikan (2), (3), (4) sekaligus
+
+Bila sebuah gateway dipakai, **bagi tugasnya begini: gateway MENGAUTENTIKASI, service
+tetap MENGOTORISASI.**
+
+Kuncinya `JwtAuthenticationFilter` hanya merakit
+`UsernamePasswordAuthenticationToken(jwt.getSubject(), null, authorities)`. Seluruh
+`@PreAuthorize` di 22 controller dan seluruh `authentication.getName()` di 22 endpoint
+pencatat pelaku bergantung HANYA pada objek itu — bukan pada JWT, Redis, maupun tabel
+`auth.*`. Jadi penggantinya di tiap service cukup satu filter yang membaca header
+identitas dari gateway dan merakit token yang sama. **Nol perubahan di controller,
+service, maupun test.**
+
+Yang terselesaikan: (2) `RolePermissionCache` tinggal di gateway sebagai satu-satunya
+yang menyentuh `auth.*` + Redis; (3) hanya gateway memegang secret, sehingga RS256 tak
+lagi mendesak; (4) `snack-auth-starter` menyusut jadi satu filter header tanpa DB.
+Bonus: cookie `asnack_sid` (`X-Client-Type: web`) ikut diterjemahkan di gateway,
+sehingga service tak perlu tahu ada dua jenis klien. **Yang TIDAK tersentuh: (1), (5),
+(6)** — gateway ortogonal terhadap ketiganya.
+
+**Yang JANGAN dilakukan: menaruh keputusan izin di gateway.** Peta
+`POST /api/trips → trip:create` di konfigurasi gateway adalah sumber kebenaran KEDUA
+yang pasti menyimpang dari anotasi di controller, dan `@PreAuthorize` yang tersisa jadi
+kode mati yang tetap terlihat benar saat dibaca. Ini kelas bug yang sudah dua kali
+ditambal di repo ini (`/owner/invoices`, `/owner/receivables`).
+
+**Jebakan yang wajib ditutup, bukan opsional.** Begitu identitas dibawa header, siapa
+pun yang bisa menjangkau service langsung bisa menyamar dengan mengirim `X-User-Id`
+sendiri. Dua syarat: (i) service hanya reachable lewat gateway — network policy/mTLS,
+bukan sekadar "tidak dipublikasikan"; (ii) filter di service MENOLAK header identitas
+yang tak disertai bukti dari gateway (mTLS client cert, atau JWT internal berumur
+pendek yang ditandatangani gateway). Tanpa (ii), gateway justru MENURUNKAN keamanan
+dibanding keadaan sekarang — hari ini setiap request masih diverifikasi tanda tangannya.
+
+### Service discovery (Eureka) — belum perlu, dan ada kendala versi
+
+Discovery menjawab pertanyaan yang BERBEDA dari gateway ("instance `snack-stock` di
+mana?", bukan "siapa pengguna ini?"), jadi keduanya melengkapi — tapi hanya satu yang
+dibutuhkan sistem ini.
+
+**Kendala yang harus diperiksa lebih dulu:** `pom.xml` memakai
+`spring-boot-starter-parent` **4.1.0**. Spring Cloud (Gateway + Netflix Eureka) dirilis
+per *release train* yang harus cocok dengan versi Boot, dan dukungan untuk Boot mayor
+baru selalu tertinggal. Bila belum ada train yang mendukung 4.1, pilihannya: turunkan
+Boot, atau pakai gateway non-Spring (Traefik/Envoy/Kong) yang tak peduli versi Boot.
+
+**Untuk deployment sekarang (`docker compose`, lima layanan tetap), Eureka belum
+perlu**: DNS compose sudah me-resolve `http://snack-stock:8080` sendiri. Yang
+ditambahkannya justru biaya — satu komponen lagi yang harus HA (registry mati saat
+service booting = tak ada yang menemukan siapa pun), lalu lintas heartbeat, dan mode
+kegagalan yang sulit dijelaskan: registry basi tetap menyodorkan instance mati sampai
+~90 detik (renewal + eviction interval), diperparah *self-preservation mode* yang menahan
+penghapusan saat jaringan bergejolak.
+
+Pilihan menurut target deploy: **Kubernetes → jangan Eureka** (K8s Service sudah
+discovery + LB lewat DNS; menambahkannya berarti dua sumber kebenaran yang bisa
+berselisih). **docker-compose/VM tetap → belum perlu.** **Instance naik-turun tak
+terduga tanpa orkestrator → baru di sini Eureka berguna.**
+
+Yang benar-benar berubah bila tetap dipakai: `StockClient` versi HTTP menembak nama
+logis `http://snack-stock/api/...` alih-alih host terkonfigurasi. Satu baris konfigurasi
+— bukan alasan yang cukup kuat sendirian.
+
+**Discovery adalah yang TERMUDAH dari enam hal di atas dan yang paling terakhir terasa
+sakit.** Bila energinya terbatas, habiskan di (1) saga/outbox — itu yang menentukan
+apakah cargo bisa terbit tanpa stoknya berkurang.
+
+### Urutan yang direkomendasikan
+
+Bila pemisahan benar-benar dilakukan, urutannya penting:
+
+1. **`snack-notification` duluan** — sudah berbasis event, tidak ikut transaksi siapa pun,
+   dan tidak ada yang memanggilnya secara sinkron. Risiko paling rendah, sekaligus
+   pembuktian jalur (3) & (4) tanpa mempertaruhkan uang atau stok.
+2. **`snack-reporting`** — baca-saja, hanya memanggil `*-client`. Tidak ada transaksi
+   tulis yang bisa pecah.
+3. **`snack-master`** — mayoritas master data, tulisnya berdiri sendiri.
+4. **`snack-stock` & `snack-trip` PALING AKHIR, dan sebagai pasangan.** Keduanya terikat
+   satu transaksi di setiap dokumen logistik; memisahkan salah satunya saja langsung
+   menagih (1).
+
+**Yang tidak boleh dilakukan:** memisahkan runtime sambil tetap berbagi satu database
+"supaya transaksinya aman". Itu menghapus satu-satunya keuntungan pemisahan (deploy &
+skala mandiri) sambil menambahkan seluruh biayanya, dan membuat `ddl-auto=validate` tiap
+service menjaga tabel yang bukan miliknya.
+
+---
+
+## Catatan struktur backend (14 Agu 2026)
+
+`OutletSalesController`/`Service`/`Impl` — satu kelas yang melayani ENAM domain sekaligus
+(823 baris) — **dipecah jadi enam pasang controller + service per dokumen**: Invoice,
+Receivable, Activity, Quotation, Receipt, Foc. Seluruh controller lain di repo sudah
+satu-domain sejak awal (`StockBalanceController`, `StockMovementController`,
+`TripExpenseController`, …); yang satu ini satu-satunya yang menyimpang, jadi memecahnya
+mengembalikannya ke konvensi yang sudah berlaku — bukan memperkenalkan pola baru.
+
+Dua kelas pendukung lahir dari pemecahan itu, dan keduanya menahan hal yang akan tersalin
+enam kali bila tidak ada: `service/support/SalesLabeler` (pelabelan lintas modul — nama
+outlet, pengguna, produk; SELALU batch, dan entitas terhapus tidak pernah menggagalkan
+pembacaan) dan `service/support/SalesScope` (validasi lingkup, dengan nama parameter
+dibawa bersama nilainya supaya pesan galat tak bisa menyimpang dari parameter yang
+benar-benar diterima endpoint).
+
+Akhiran `QueryService` **bukan** CQRS — alasannya lengkap di `docs/conventions.md` §3.2.
+
 ## Layar yang masih placeholder
 
-10 layar jadi, **15 placeholder** (`shared/ui/under-construction`). Yang backend-nya sudah
-siap dan tinggal layarnya:
+29 layar jadi, **3 placeholder utuh** + 1 layar SEBAGIAN (`/owner/reports`).
 
-- **Peran GUDANG — 7 layar, NOL yang jadi.** `snack-stock` lengkap & ber-test (saldo,
-  mutasi, opname, batch produksi); mock web sudah ada untuk saldo/mutasi/batch, belum untuk
-  opname. Satu peran penuh yang login lalu tidak menemukan apa pun.
-- `/warehouse/dashboard` — `GET /dashboard/warehouse` **sudah jadi & ber-test** sejak
-  11 Agu 2026 (§14.2), termasuk `dashboard:view_warehouse` yang dijaga terpisah dari izin
-  owner. Layarnya masih `under-construction` dan route mock-nya belum ada — begitu digarap,
-  keduanya lahir bersamaan supaya mode mock tidak berbeda perilaku dari backend nyata.
-- `/owner/forecast` — `ForecastController` lengkap.
+- **Peran GUDANG — 9 dari 9 layar jadi (13 Agu 2026).** Peran PERTAMA yang lengkap: tidak
+  ada lagi menu gudang yang berujung "sedang dibangun". Tak ada utang tersisa di sini.
+- **Peran OWNER — 3 placeholder utuh, dan semuanya MENUNGGU BACKEND**, bukan menunggu
+  layar: `invoices` (T-4), `audit-logs`, `settings`. (`refunds` turun dari daftar
+  14 Agu 2026 — layarnya DIHAPUS, bukan selesai: refund dicabut seluruhnya beserta
+  tabel, izin, dan endpointnya. `receivables` turun hari yang sama karena SELESAI —
+  UC-O-20, layar daftar + detail per outlet, dilayani §13.1a yang dibuat bersamanya.)
+- **`/owner/reports` kini SEBAGIAN hidup** (14 Agu 2026), dan itu bentuk yang memang
+  dituju — bukan keadaan setengah jadi yang perlu diluruskan. Bagian **Laporan FOC**
+  (UC-O-22) berjalan penuh terhadap `GET /foc-transactions`; penjualan, aging piutang,
+  trip closure, dan ekspor PDF/Excel masih menunggu modul reporting. Halamannya
+  MENYEBUTKAN yang belum ada alih-alih diam: laporan yang hilang tanpa keterangan tak
+  bisa dibedakan dari laporan yang dihapus dari rencana. Sengaja TIDAK memakai
+  `shared/ui/under-construction` — kalimat bakunya ("tampilannya belum dibuat") kini
+  keliru dan akan membuat laporan FOC di atasnya ikut terbaca belum selesai. **Tidak ada lagi layar yang backend-nya siap
+  tetapi layarnya belum ada.**
 
-Sisanya (`invoices`, `receivables`, `refunds`, `reports`, `trips`, `audit-logs`,
-`settings`) menunggu modul backendnya.
+Layar yang dibangun sejak 13 Agu 2026 **tidak punya mode mock** — dengan `API_BASE_URL`
+kosong ia merender keadaan gagal-muat, bukan data palsu.

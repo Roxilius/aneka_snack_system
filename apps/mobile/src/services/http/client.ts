@@ -109,11 +109,24 @@ export async function apiFetch<TSchema extends z.ZodTypeAny>(
     throw new ApiError("Respons server tidak valid", res.status, envParsed.error.issues);
   }
   const envelope = envParsed.data;
-  if (!envelope.success || envelope.data === null || envelope.data === undefined) {
+  if (!envelope.success) {
     throw new ApiError(envelope.message || "Permintaan gagal", res.status, envelope.errors);
   }
+
   const dataParsed = dataSchema.safeParse(envelope.data);
   if (!dataParsed.success) {
+    /**
+     * `data: null` pada respons SUKSES bukan selalu kegagalan.
+     *
+     * Sebagian endpoint memang menjawab "tidak ada", dan itu keadaan normal — mis.
+     * `GET /trips/current` saat sales sedang antar-trip. Yang memutuskan bukan client ini
+     * melainkan SKEMA PEMANGGIL: bila skemanya menerima null, ia sudah lolos di baris atas
+     * dan tak pernah sampai ke sini. Bila tidak, null memang kekosongan yang tak diduga —
+     * dan pesan server lebih berguna daripada "bentuk data tidak sesuai".
+     */
+    if (envelope.data === null || envelope.data === undefined) {
+      throw new ApiError(envelope.message || "Permintaan gagal", res.status, envelope.errors);
+    }
     throw new ApiError("Bentuk data tidak sesuai", res.status, dataParsed.error.issues);
   }
   return dataParsed.data;

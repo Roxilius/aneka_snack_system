@@ -21,6 +21,5 @@ export const syncCache: SyncCachePort = {
   setActiveTrip: (trip) => tripsDao.setActive(trip),
   upsertInvoices: (items) => invoicesDao.upsertMany(items),
   upsertReceivables: (items) => receivablesDao.upsertMany(items),
-  upsertCreditBalances: (items) => receivablesDao.upsertCreditBalances(items),
   setSyncedAt: (value) => syncMetaDao.setSyncedAt(value),
 };

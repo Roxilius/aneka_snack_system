@@ -5,7 +5,6 @@ import { AlertCircle, Loader2, TrendingDown, TrendingUp } from "lucide-react";
 import type { PriceCode, Product } from "@anekasnack/types";
 import { formatCurrency, groupDigits } from "@anekasnack/format";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   Table,
   TableBody,
@@ -14,6 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { NumericInput } from "@/shared/ui/numeric-input";
 import { cn } from "@/shared/lib/cn";
 import { savePriceCodeItemsAction } from "../../actions";
 import { countChanges, initialDraft, toItemsPayload, toPriceRows } from "../../selectors";
@@ -189,27 +189,19 @@ function PriceInput({
   className?: string;
 }) {
   return (
-    <div
-      className={cn(
-        "flex items-center gap-2 rounded-md border border-border pl-3 focus-within:ring-2 focus-within:ring-ring",
-        disabled && "opacity-60",
-        className,
-      )}
-    >
-      <span className="text-sm text-muted-foreground">Rp</span>
-      <Input
-        inputMode="numeric"
-        autoComplete="off"
-        value={value}
-        disabled={disabled}
-        // Placeholder MENYEBUTKAN harga dasar: isian kosong bukan "belum diisi"
-        // melainkan "pakai angka ini", dan itu harus terbaca tanpa membaca petunjuk.
-        placeholder={groupDigits(row.basePrice)}
-        aria-label={`Harga ${row.name}`}
-        onChange={(e) => onChange(row.productId, e.target.value)}
-        className="border-0 pl-0 text-right tabular focus-visible:ring-0"
-      />
-    </div>
+    <NumericInput
+      mode="integer"
+      prefix="Rp"
+      value={value}
+      disabled={disabled}
+      // Placeholder MENYEBUTKAN harga dasar: isian kosong bukan "belum diisi"
+      // melainkan "pakai angka ini", dan itu harus terbaca tanpa membaca petunjuk.
+      placeholder={groupDigits(row.basePrice)}
+      aria-label={`Harga ${row.name}`}
+      onValueChange={(raw) => onChange(row.productId, raw)}
+      className={cn("text-right", disabled && "opacity-60")}
+      wrapperClassName={className}
+    />
   );
 }
 

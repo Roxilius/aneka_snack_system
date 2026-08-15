@@ -45,6 +45,10 @@ CREATE TABLE trip.trip_van_loadings (
     loaded_at       TIMESTAMP NOT NULL DEFAULT NOW(),
     notes           TEXT,
     created_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
+    -- Zona pembuatan (lihat catatan di trips). Muat van dicatat DI GUDANG, yang belum
+    -- tentu sezona dengan pembuat tripnya — dan setiap pergerakan stok yang lahir dari
+    -- dokumen ini mewarisi zona di sini, bukan zona server (yang selalu UTC).
+    created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
     created_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
@@ -145,7 +149,10 @@ CREATE TABLE trip.cargo_pickups (
     shipment_id     UUID NOT NULL REFERENCES trip.cargo_shipments(id),
     picked_at       TIMESTAMP NOT NULL DEFAULT NOW(),
     notes           TEXT,
-    created_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */
+    created_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
+    -- Zona pembuatan (lihat catatan di trips). Pengambilan terjadi di loket kota tujuan
+    -- — justru kejadian yang paling mungkin berbeda zona dari pengirimannya.
+    created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta'
 );
 
 -- =====================================================================
@@ -165,6 +172,9 @@ CREATE TABLE trip.stock_titips (
     notes              TEXT,
     status             VARCHAR(20) NOT NULL DEFAULT 'OPEN'
                        CHECK (status IN ('OPEN', 'PICKED_UP')),        -- PICKED_UP saat semua item terambil
+    -- Zona pembuatan (lihat catatan di trips). Titip dilakukan sales di tempat arbitrer
+    -- sepanjang rute; movement OUT van → lokasi titip mewarisi zona dari sini.
+    created_tz         VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
     created_at         TIMESTAMP NOT NULL DEFAULT NOW(),
     updated_at         TIMESTAMP NOT NULL DEFAULT NOW()
 );
@@ -199,6 +209,10 @@ CREATE TABLE trip.topup_requests (
                          CHECK (status IN ('PENDING', 'FULFILLED', 'PARTIALLY_FULFILLED', 'REJECTED')),
     reject_reason        TEXT,
     cargo_shipment_id    UUID REFERENCES trip.cargo_shipments(id),         -- diisi saat WH memenuhi
+    -- Zona pembuatan (lihat catatan di trips). Permintaan diajukan sales dari lapangan;
+    -- meski tidak menggerakkan stok, waktunya tetap ditampilkan ulang memakai jam
+    -- dinding pengaju — gudang perlu tahu "diminta jam berapa di sana".
+    created_tz           VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
     created_at           TIMESTAMP NOT NULL DEFAULT NOW(),
     updated_at           TIMESTAMP NOT NULL DEFAULT NOW()
 );

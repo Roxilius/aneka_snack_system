@@ -35,7 +35,6 @@ export async function pullDelta(deps: PullDeltaDeps): Promise<PullDeltaResult> {
   cache.setActiveTrip(data.activeTrip);
   cache.upsertInvoices(data.outstandingInvoices);
   cache.upsertReceivables(data.receivables);
-  cache.upsertCreditBalances(data.customerCreditBalances);
 
   // Terakhir — lihat invarian 1 di atas.
   cache.setSyncedAt(data.syncedAt);

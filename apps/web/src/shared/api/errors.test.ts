@@ -54,6 +54,44 @@ describe("messageFor", () => {
     // Envelope tanpa message tidak boleh membuat UI menampilkan string kosong.
     expect(messageFor(res({ errors: null, message: "" }))).toBe("Terjadi kesalahan, coba lagi.");
   });
+
+  /**
+   * `VALIDATION_FAILED` dipakai backend untuk DUA hal berbeda, dan hanya yang ber-`fields`
+   * benar-benar soal isian. Penolakan bisnis di bawah ini datang dari
+   * `POST /trips/{id}/close` — dialog yang seluruh isiannya sudah benar dulu menampilkan
+   * "Ada isian yang belum benar", sehingga satu-satunya keterangan yang bisa menolong
+   * owner (berapa pcs yang masih di van) tak pernah sampai.
+   */
+  it("VALIDATION_FAILED tanpa peta field → pakai pesan server", () => {
+    expect(
+      messageFor(
+        res({
+          errors: { code: "VALIDATION_FAILED" },
+          message: "Van masih berisi 4 pcs; kosongkan lewat opname sebelum trip ditutup.",
+          status: 422,
+        }),
+      ),
+    ).toBe("Van masih berisi 4 pcs; kosongkan lewat opname sebelum trip ditutup.");
+  });
+
+  it("VALIDATION_FAILED BER-peta field → tetap pesan katalog", () => {
+    // Di sini sorotan per-field yang menerangkan, jadi kalimat ringkas justru lebih baik
+    // daripada "Periksa kembali setoran" yang mengulang apa yang sudah terlihat.
+    expect(
+      messageFor(
+        res({
+          errors: { code: "VALIDATION_FAILED", fields: { cashDeposited: "Wajib diisi." } },
+          message: "Periksa kembali setoran",
+        }),
+      ),
+    ).toBe("Ada isian yang belum benar");
+  });
+
+  it("VALIDATION_FAILED tanpa field DAN tanpa pesan server → pesan katalog", () => {
+    expect(messageFor(res({ errors: { code: "VALIDATION_FAILED" }, message: "  " }))).toBe(
+      "Ada isian yang belum benar",
+    );
+  });
 });
 
 describe("messageForCode — jalur BACA (serverApiGet)", () => {

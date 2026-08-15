@@ -10,7 +10,11 @@ CREATE TABLE notification.notifications (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     recipient_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
     type            VARCHAR(50) NOT NULL
-                    CHECK (type IN ('OUTLET_PENDING', 'REFUND_PENDING', 'LOW_STOCK',
+                    -- 'REFUND_PENDING' DICABUT 14 Agu 2026 bersama seluruh fitur refund
+                    -- (V011 §3.9). Nilai enum yang tak punya penerbit tetap lolos CHECK,
+                    -- jadi ia hanya menunggu ada yang mengirim notifikasi ke halaman yang
+                    -- sudah tidak ada.
+                    CHECK (type IN ('OUTLET_PENDING', 'LOW_STOCK',
                                     'TRIP_SYNC_ERROR', 'OVERDUE_RECEIVABLE', 'TOPUP_PENDING', 'GENERIC')),
     title           VARCHAR(200) NOT NULL,
     body            VARCHAR(500),

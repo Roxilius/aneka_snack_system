@@ -184,7 +184,17 @@ CREATE TABLE sales.receipts (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- OR-MMyy-NNNNNN
     outlet_id       UUID /* -> master.outlets (FK lintas modul dilepas) */,                  -- nullable jika walk-in
-    trip_id         UUID NOT NULL /* -> trip.trips (FK lintas modul dilepas) */,
+    -- NULLABLE sejak 15 Agu 2026: NULL berarti penerimaan ini TIDAK LAHIR DARI TRIP —
+    -- outlet mentransfer ke rekening owner dan owner mencatatnya di kantor
+    -- (`POST /receipts/office`, API_CONTRACT §8.5a). Kolomnya dulu NOT NULL karena satu-
+    -- satunya jalur uang masuk yang terbayang adalah sales menagih di lapangan; selama
+    -- ~2 bulan tanpa trip, pembayaran yang benar-benar terjadi tak punya baris yang sah
+    -- untuk ditempati, dan invoice-nya tak pernah berpindah ke PARTIAL/PAID.
+    --
+    -- Rekonsiliasi setoran trip tetap benar TANPA perubahan apa pun: `sumByTrips`
+    -- menyaring `r.tripId in :tripIds`, dan baris ber-NULL tak pernah cocok dengan IN
+    -- mana pun. Yang justru perlu disesuaikan adalah KPI kas — lihat `sumCashAmount`.
+    trip_id         UUID /* -> trip.trips (FK lintas modul dilepas) */,
     is_walk_in      BOOLEAN NOT NULL DEFAULT FALSE,
     total_amount    BIGINT NOT NULL CHECK (total_amount > 0),
     cash_amount     BIGINT NOT NULL DEFAULT 0 CHECK (cash_amount >= 0),
@@ -298,65 +308,34 @@ CREATE TABLE sales.foc_photos (
 CREATE INDEX idx_foc_photos_foc ON sales.foc_photos(foc_transaction_id);
 
 -- =====================================================================
--- §3.9 Refund
+-- §3.9 Refund & Saldo Kredit Outlet — DIHAPUS 14 Agu 2026
 -- =====================================================================
-
-CREATE TABLE sales.refunds (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- RF-MMyy-NNNNNN
-    invoice_id      UUID NOT NULL REFERENCES sales.invoices(id),
-    outlet_id       UUID NOT NULL /* -> master.outlets (FK lintas modul dilepas) */,
-    trip_id         UUID /* -> trip.trips (FK lintas modul dilepas) */,                    -- nullable jika refund di luar trip
-    refund_method   VARCHAR(10) NOT NULL
-                    CHECK (refund_method IN ('CASH', 'CREDIT')),
-    total_amount    BIGINT NOT NULL CHECK (total_amount > 0),
-    status          VARCHAR(30) NOT NULL DEFAULT 'PENDING_APPROVAL'
-                    CHECK (status IN ('PENDING_APPROVAL', 'APPROVED', 'REJECTED')),
-    reason          TEXT NOT NULL,
-    requested_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
-    -- Zona pembuatan (lihat catatan di activities) — zona PENGAJU di lapangan, bukan
-    -- zona owner yang menyetujui belakangan dari kantor.
-    created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
-    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
-    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX idx_refunds_status ON sales.refunds(status);
-CREATE INDEX idx_refunds_outlet ON sales.refunds(outlet_id);
-
-CREATE TABLE sales.refund_items (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    refund_id       UUID NOT NULL REFERENCES sales.refunds(id) ON DELETE CASCADE,
-    product_id      UUID NOT NULL /* -> master.products (FK lintas modul dilepas) */,
-    qty             INTEGER NOT NULL CHECK (qty > 0),
-    unit_price      BIGINT NOT NULL CHECK (unit_price >= 0),
-    condition       VARCHAR(20) NOT NULL DEFAULT 'SPOILED'
-                    CHECK (condition IN ('GOOD', 'OBBF', 'SPOILED')),
-    subtotal        BIGINT GENERATED ALWAYS AS (qty * unit_price) STORED
-);
-
-CREATE TABLE sales.refund_approvals (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    refund_id       UUID NOT NULL UNIQUE REFERENCES sales.refunds(id),
-    decision        VARCHAR(10) NOT NULL
-                    CHECK (decision IN ('APPROVED', 'REJECTED')),
-    decided_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
-    decided_at      TIMESTAMP NOT NULL DEFAULT NOW(),
-    notes           TEXT,
-    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
-);
+--
+-- Empat tabel dibuang di sini: `refunds`, `refund_items`, `refund_approvals`, dan
+-- `customer_credit_balances`. Alasannya satu rangkaian, bukan empat keputusan terpisah:
+--
+--   1. Refund DIKELUARKAN dari cakupan 12 Agu 2026 — retur penjualan langsung
+--      diselesaikan lewat SWAP (tukar barang), yang tidak menyentuh uang sama sekali.
+--   2. Sistem ini tidak mengenal deposit/penitipan uang dari outlet.
+--   3. Satu-satunya penulis `customer_credit_balances` adalah approve refund ber-metode
+--      CREDIT (FR-REFUND-02). Dengan (1) dan (2) benar, saldo kredit tak punya jalan
+--      lahir — ia selamanya nol.
+--
+-- Dulu tabel-tabel ini dibiarkan berdiri sebagai kerangka. Yang membuatnya harus dibuang
+-- bukan kebersihan melainkan ANGKA YANG SALAH: `ReceivableRepository` mengurangkan saldo
+-- kredit dari piutang, sehingga sebaris data yang mustahil ada tetap sanggup memperkecil
+-- piutang di layar. Skema yang menyimpan keadaan tak tercapai bukan kerangka — ia
+-- undangan bagi data yang tak bisa dijelaskan.
+--
+-- Bila refund kelak kembali: hidupkan lagi blok ini beserta `refund:create`/`refund:approve`
+-- di V003, `RefundStatus`/`RefundMethod`/`RefundDecision`, dan `ReceivableResponse`
+-- (`creditBalance`, `netReceivable`).
 
 -- =====================================================================
--- §3.10 Receivable & Customer Credit
--- (view `receivables` dibuat terpisah di V004__create_receivables_view.sql)
+-- §3.10 Receivable
+-- (dihitung langsung dari `sales.invoices` di ReceivableRepository — tidak ada view
+--  agregat di sistem ini sejak 10 Agu 2026)
 -- =====================================================================
-
-CREATE TABLE sales.customer_credit_balances (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    outlet_id       UUID NOT NULL UNIQUE /* -> master.outlets (FK lintas modul dilepas) */,
-    balance         BIGINT NOT NULL DEFAULT 0,
-    last_updated_at TIMESTAMP NOT NULL DEFAULT NOW()
-);
 
 -- Swap (tukar barang) atas retur direct-sale yang sudah dibayar — 1:1, nol uang, foto wajib.
 CREATE TABLE sales.swaps (
@@ -400,6 +379,4 @@ FOR EACH ROW EXECUTE FUNCTION trg_set_updated_at();
 CREATE TRIGGER set_updated_at BEFORE UPDATE ON sales.invoices
 FOR EACH ROW EXECUTE FUNCTION trg_set_updated_at();
 CREATE TRIGGER set_updated_at BEFORE UPDATE ON sales.foc_transactions
-FOR EACH ROW EXECUTE FUNCTION trg_set_updated_at();
-CREATE TRIGGER set_updated_at BEFORE UPDATE ON sales.refunds
 FOR EACH ROW EXECUTE FUNCTION trg_set_updated_at();

@@ -5,7 +5,6 @@
  */
 import type { ISODate, ISODateString, Rupiah, UUID } from "./primitives";
 import type {
-  CustomerCreditBalance,
   Invoice,
   Outlet,
   Product,
@@ -51,7 +50,6 @@ export interface SyncPullResponse {
   activeTrip: SyncActiveTrip | null;
   outstandingInvoices: Invoice[];
   receivables: Receivable[];
-  customerCreditBalances: CustomerCreditBalance[];
 }
 
 /** Query incremental sync (opsional). */
@@ -63,6 +61,5 @@ export interface SyncPullQuery {
 export interface TripDepositSummary {
   totalCashSales: Rupiah;
   totalExpense: Rupiah;
-  totalCashRefund: Rupiah;
   expectedDeposit: Rupiah;
 }

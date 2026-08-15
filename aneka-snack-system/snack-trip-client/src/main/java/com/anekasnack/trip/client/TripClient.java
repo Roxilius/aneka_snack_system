@@ -2,6 +2,7 @@ package com.anekasnack.trip.client;
 
 import java.util.Collection;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -68,4 +69,34 @@ public interface TripClient {
      * tulisnya belum ada (TECH_DEBT T-2).</p>
      */
     long totalCashDeposited();
+
+    /**
+     * Trip ini sedang BERJALAN? — guard yang akan dipakai setiap mutasi lapangan modul
+     * sales ({@code activities.trip_id} dan {@code invoices.trip_id} keduanya NOT NULL,
+     * jadi tidak ada dokumen penjualan yang boleh lahir di trip yang belum berangkat
+     * atau sudah ditutup).
+     *
+     * <p>Sengaja mengembalikan {@code boolean}, bukan status: pemanggil hanya perlu
+     * memutuskan boleh atau tidak, dan mengembalikan {@code TripStatus} berarti enum
+     * milik modul trip bocor ke seluruh pemanggilnya.</p>
+     *
+     * <p>Trip yang tidak ada juga {@code false} — "tidak ada" dan "tidak berjalan"
+     * sama-sama berarti dokumen itu tidak boleh terbit.</p>
+     */
+    boolean isInProgress(UUID tripId);
+
+    /**
+     * Ringkasan satu trip untuk modul lain — dipakai layar & laporan yang menampilkan
+     * "invoice ini dari trip mana".
+     *
+     * <p>{@link Optional#empty()} bila tidak ada; pemanggil yang memutuskan apakah itu
+     * 404 (pola {@code UserClient.getUser}).</p>
+     */
+    Optional<TripClientResponse> getTrip(UUID tripId);
+
+    /**
+     * Versi BATCH — WAJIB dipakai saat melabeli DAFTAR (kolom "trip" pada daftar
+     * invoice/kunjungan). Trip yang tidak ditemukan cukup ABSEN dari hasil.
+     */
+    Map<UUID, TripClientResponse> getTrips(Collection<UUID> tripIds);
 }

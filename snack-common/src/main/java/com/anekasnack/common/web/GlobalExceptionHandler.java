@@ -62,13 +62,70 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.validationError(fieldErrors, request.getRequestURI()));
     }
 
-    /** Body absen/JSON rusak → 400 dengan envelope yang sama (bukan error page Boot). */
+    /**
+     * Body absen/JSON rusak → 400 dengan envelope yang sama (bukan error page Boot).
+     *
+     * <p><b>Sebabnya kini DISEBUT, tidak lagi dibuang</b> (13 Agu 2026). Dulu handler ini
+     * bahkan tidak menerima exception-nya, sehingga setiap kegagalan deserialisasi
+     * berbunyi sama: "Request body wajib dan harus JSON valid". Nilai enum yang keliru —
+     * kesalahan paling lazim pada API ini, sebab enumnya banyak dan mirip-mirip — jadi tak
+     * bisa dibedakan dari body yang benar-benar rusak, dan satu-satunya cara menemukannya
+     * adalah membaca DTO-nya di kode. Itu bukan hipotesis: menguji `POST /stock/titips`
+     * dengan `type: "WARUNG"` (yang sah: LOKET/OUTLET/OTHER) menghabiskan beberapa
+     * percobaan buta sebelum sebabnya ketemu.</p>
+     *
+     * <p>Yang disebutkan hanya NAMA FIELD dan nilai yang diterima — keduanya memang sudah
+     * ada di API_CONTRACT, jadi tidak ada yang bocor. Pesan Jackson mentah TIDAK
+     * diteruskan ke klien (ia memuat nama kelas Java); itu masuk log.</p>
+     */
     @ExceptionHandler(HttpMessageNotReadableException.class)
-    public ResponseEntity<ApiResponse<Void>> handleUnreadableBody(HttpServletRequest request) {
+    public ResponseEntity<ApiResponse<Void>> handleUnreadableBody(HttpMessageNotReadableException ex,
+                                                                 HttpServletRequest request) {
+        log.debug("Body tak terbaca di {}: {}", request.getRequestURI(), ex.getMessage());
         return ResponseEntity.badRequest()
                 .body(ApiResponse.validationError(
-                        Map.of("body", "Request body wajib dan harus JSON valid"),
+                        Map.of("body", unreadableBodyMessage(ex)),
                         request.getRequestURI()));
+    }
+
+    /**
+     * Kalimat yang menunjuk penyebabnya bila bisa dikenali, generik bila tidak.
+     *
+     * <p>Dibaca dari TEKS pesannya, bukan dari tipe exception Jackson: project ini sudah
+     * sekali berpindah pustaka JSON ({@code com.fasterxml} → {@code tools.jackson}), dan
+     * handler yang meng-import kelas internalnya akan patah diam-diam saat itu terulang.
+     * Bila polanya suatu saat tak cocok lagi, yang terjadi hanyalah kembali ke kalimat
+     * generik — bukan error baru.</p>
+     *
+     * <p>Nama kelas Java pada pesan asli sengaja TIDAK diteruskan ke klien; yang keluar
+     * hanya nilai yang salah dan daftar yang diterima, keduanya sudah ada di
+     * API_CONTRACT.</p>
+     */
+    private static String unreadableBodyMessage(HttpMessageNotReadableException ex) {
+        String raw = ex.getMessage();
+        if (raw == null) {
+            return GENERIC_UNREADABLE_BODY;
+        }
+        String value = between(raw, "from String \"", "\"");
+        String allowed = between(raw, "Enum class: [", "]");
+        if (value == null || allowed == null) {
+            return GENERIC_UNREADABLE_BODY;
+        }
+        return "Nilai '" + value + "' tidak dikenal; yang diterima: " + allowed;
+    }
+
+    private static final String GENERIC_UNREADABLE_BODY =
+            "Request body wajib dan harus JSON valid";
+
+    /** Potongan di antara dua penanda, atau null bila salah satunya tak ada. */
+    private static String between(String text, String open, String close) {
+        int start = text.indexOf(open);
+        if (start < 0) {
+            return null;
+        }
+        int from = start + open.length();
+        int end = text.indexOf(close, from);
+        return end < 0 ? null : text.substring(from, end);
     }
 
     /**

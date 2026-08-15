@@ -91,9 +91,9 @@ class StockMovementControllerTest extends ControllerTestSupport {
         when(stockMovementService.createManual(any(), eq(USER_ID))).thenReturn(
                 new StockMovementResponse(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
                         UUID.randomUUID(), 30, com.anekasnack.stock.client.StockCondition.GOOD,
-                        com.anekasnack.stock.entity.StockMovementType.TRANSFER,
+                        com.anekasnack.stock.client.StockMovementType.TRANSFER,
                         // refId, docNo, notes: movement manual memang tanpa dokumen sumber.
-                        com.anekasnack.stock.entity.StockMovementRef.MANUAL, null, null, null,
+                        com.anekasnack.stock.client.StockMovementRef.MANUAL, null, null, null,
                         java.time.LocalDateTime.now(), "Asia/Makassar"));
 
         mockMvc.perform(post("/api/stock/movements")

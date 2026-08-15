@@ -18,7 +18,18 @@ import java.util.UUID;
 public record CreateTripRequest(
         @NotNull UUID routeId,
         @NotNull UUID salesUserId,
-        @NotNull UUID vanLocationId,
+        /**
+         * OPSIONAL sejak 13 Agu 2026. Dikosongkan → dipakai van MILIK sales itu, dan
+         * dibuatkan bila ia belum punya ({@code StockClient.findOrCreateVanForSales}).
+         *
+         * <p>Dulu {@code @NotNull}, dan itu jalan buntu bagi sales baru: tidak ada satu
+         * pun endpoint yang bisa membuat lokasi bertipe VAN, sehingga satu-satunya cara
+         * menyelesaikan form adalah memilih van milik orang lain — yang mencampur saldo
+         * dua sales di satu baris lokasi, tanpa cara memisahkannya kembali.</p>
+         *
+         * <p>Bila diisi, nilainya menang — tetapi ditolak bila van itu milik sales lain.</p>
+         */
+        UUID vanLocationId,
         @NotNull LocalDate plannedStartDate,
         LocalDate plannedEndDate,
         String notes,

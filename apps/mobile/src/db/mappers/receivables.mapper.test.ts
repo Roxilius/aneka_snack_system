@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { CreditBalanceRow, ReceivableRow } from "../schema/receivables";
+import type { ReceivableRow } from "../schema/receivables";
 import {
-  creditBalanceToDomain,
-  creditBalanceToRow,
   receivableToDomain,
   receivableToRow,
   receivablesToDomain,
@@ -14,8 +12,6 @@ function makeRow(over: Partial<ReceivableRow> = {}): ReceivableRow {
     outletName: "Toko Sederhana",
     outstandingInvoiceCount: 3,
     outstandingAmount: 450_000,
-    creditBalance: 50_000,
-    netReceivable: 400_000,
     oldestDueDate: "2026-08-01",
     status: "PARTIAL",
     ...over,
@@ -29,17 +25,16 @@ describe("receivableToDomain", () => {
       outletName: "Toko Sederhana",
       outstandingInvoiceCount: 3,
       outstandingAmount: 450_000,
-      creditBalance: 50_000,
-      netReceivable: 400_000,
       oldestDueDate: "2026-08-01",
       status: "PARTIAL",
     });
   });
 
-  it("tidak menghitung ulang netReceivable di klien", () => {
-    // Angka agregat SELALU dari BE — mapper hanya menyalin, meski tampak tak konsisten.
-    const domain = receivableToDomain(makeRow({ netReceivable: 999 }));
-    expect(domain.netReceivable).toBe(999);
+  it("tidak menghitung ulang outstandingAmount di klien", () => {
+    // Angka agregat SELALU dari BE — mapper hanya menyalin, meski tampak tak konsisten
+    // dengan `outstandingInvoiceCount`.
+    const domain = receivableToDomain(makeRow({ outstandingAmount: 999 }));
+    expect(domain.outstandingAmount).toBe(999);
   });
 
   it("outletName null → undefined, tapi oldestDueDate null TETAP null", () => {
@@ -63,20 +58,3 @@ describe("receivableToDomain", () => {
   });
 });
 
-describe("creditBalance", () => {
-  const row: CreditBalanceRow = {
-    outletId: "O1",
-    balance: 75_000,
-    lastUpdatedAt: "2026-07-29T10:00:00Z",
-  };
-
-  it("memetakan row ⇄ domain tanpa kehilangan field", () => {
-    expect(creditBalanceToRow(creditBalanceToDomain(row))).toEqual(row);
-  });
-
-  it("lastUpdatedAt null → undefined di domain, kembali null di row", () => {
-    const domain = creditBalanceToDomain({ ...row, lastUpdatedAt: null });
-    expect(domain.lastUpdatedAt).toBeUndefined();
-    expect(creditBalanceToRow(domain).lastUpdatedAt).toBeNull();
-  });
-});

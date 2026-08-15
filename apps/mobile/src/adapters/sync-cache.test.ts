@@ -14,7 +14,7 @@ vi.mock("@/src/db/dao", () => ({
   outletsDao: { upsertMany: vi.fn(), upsertPrices: vi.fn() },
   tripsDao: { setActive: vi.fn() },
   invoicesDao: { upsertMany: vi.fn() },
-  receivablesDao: { upsertMany: vi.fn(), upsertCreditBalances: vi.fn() },
+  receivablesDao: { upsertMany: vi.fn() },
   syncMetaDao: { getSyncedAt: vi.fn(() => "2026-07-30T00:00:00Z"), setSyncedAt: vi.fn() },
 }));
 
@@ -34,7 +34,6 @@ const prices = [{ outletId: "O1", productId: "P1" }] as unknown as SyncPullData[
 const trip = { id: "T1", routeId: "R1", outletsInRoute: [] };
 const invoices = [{ id: "I1" }] as unknown as SyncPullData["outstandingInvoices"];
 const receivables = [{ outletId: "O1" }] as unknown as SyncPullData["receivables"];
-const credits = [{ outletId: "O1" }] as unknown as SyncPullData["customerCreditBalances"];
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -48,7 +47,6 @@ describe("syncCache — pemetaan port → DAO", () => {
     syncCache.setActiveTrip(trip);
     syncCache.upsertInvoices(invoices);
     syncCache.upsertReceivables(receivables);
-    syncCache.upsertCreditBalances(credits);
 
     expect(catalogDao.upsertProducts).toHaveBeenCalledWith(products);
     expect(outletsDao.upsertMany).toHaveBeenCalledWith(outlets);
@@ -56,7 +54,6 @@ describe("syncCache — pemetaan port → DAO", () => {
     expect(tripsDao.setActive).toHaveBeenCalledWith(trip);
     expect(invoicesDao.upsertMany).toHaveBeenCalledWith(invoices);
     expect(receivablesDao.upsertMany).toHaveBeenCalledWith(receivables);
-    expect(receivablesDao.upsertCreditBalances).toHaveBeenCalledWith(credits);
   });
 
   it("outlet & harga tidak tertukar (keduanya milik outletsDao)", () => {
@@ -66,15 +63,6 @@ describe("syncCache — pemetaan port → DAO", () => {
     vi.clearAllMocks();
     syncCache.upsertPrices(prices);
     expect(outletsDao.upsertMany).not.toHaveBeenCalled();
-  });
-
-  it("piutang & saldo kredit tidak tertukar (keduanya milik receivablesDao)", () => {
-    syncCache.upsertReceivables(receivables);
-    expect(receivablesDao.upsertCreditBalances).not.toHaveBeenCalled();
-
-    vi.clearAllMocks();
-    syncCache.upsertCreditBalances(credits);
-    expect(receivablesDao.upsertMany).not.toHaveBeenCalled();
   });
 
   it("trip aktif null diteruskan apa adanya (kondisi antar-trip)", () => {

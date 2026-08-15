@@ -28,10 +28,15 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.UUID;
 
 /**
- * Endpoint kategori (API_CONTRACT §4.3). GET terbuka untuk semua user
- * ber-token; mutasi dijaga izin product:* (kontrak §4.3 memakai keluarga
- * permission product). Tanpa try-catch: exception dipetakan terpusat oleh
- * GlobalExceptionHandler (snack-platform).
+ * Endpoint kategori (API_CONTRACT §4.3). Tanpa try-catch: exception dipetakan
+ * terpusat oleh GlobalExceptionHandler (snack-platform).
+ *
+ * <p>Dijaga keluarga {@code category:*} SENDIRI sejak V003 §9.11. Sebelumnya mutasinya
+ * menumpang {@code product:*} sementara kedua endpoint BACA-nya tidak dijaga sama sekali —
+ * satu-satunya master data dalam keadaan itu. Alasan pemisahannya sama persis dengan yang
+ * sudah membuat {@code price_code:*} berdiri sendiri: kategori memasok awalan kode SKU dan
+ * menentukan pengelompokan katalog, jadi siapa yang boleh mengubahnya adalah pertanyaan
+ * tersendiri, bukan akibat sampingan dari izin produk.</p>
  */
 @Slf4j
 @RestController
@@ -42,6 +47,7 @@ public class CategoryController {
     private final CategoryService categoryService;
 
     @GetMapping
+    @PreAuthorize("hasAuthority('category:read')")
     public ApiResponse<PageResponse<CategoryResponse>> list(
             @RequestParam(required = false) String search,
             @ParameterObject @PageableDefault(size = 20) Pageable pageable, HttpServletRequest http) {
@@ -51,12 +57,13 @@ public class CategoryController {
 
     /** Melabeli filter kategori yang URL-nya hanya menyimpan id (dropdown cari-di-server). */
     @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('category:read')")
     public ApiResponse<CategoryResponse> get(@PathVariable UUID id, HttpServletRequest http) {
         return ApiResponse.ok(categoryService.get(id), "Operation successful", http.getRequestURI());
     }
 
     @PostMapping
-    @PreAuthorize("hasAuthority('product:create')")
+    @PreAuthorize("hasAuthority('category:create')")
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<CategoryResponse> create(@Valid @RequestBody CategoryRequest request,
                                                 HttpServletRequest http) {
@@ -65,7 +72,7 @@ public class CategoryController {
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasAuthority('product:update')")
+    @PreAuthorize("hasAuthority('category:update')")
     public ApiResponse<CategoryResponse> update(@PathVariable UUID id,
                                                 @Valid @RequestBody CategoryRequest request,
                                                 HttpServletRequest http) {
@@ -74,7 +81,7 @@ public class CategoryController {
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAuthority('product:delete')")
+    @PreAuthorize("hasAuthority('category:delete')")
     public ApiResponse<Void> delete(@PathVariable UUID id, HttpServletRequest http) {
         categoryService.delete(id);
         return ApiResponse.ok(null, "Kategori berhasil dihapus", http.getRequestURI());

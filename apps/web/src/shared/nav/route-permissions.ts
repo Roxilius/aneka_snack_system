@@ -50,6 +50,44 @@ const UNLISTED_ROUTE_PERMISSIONS: Record<string, string> = {
    * tetap bisa membaca urutannya tanpa tombol naik/turun.
    */
   "/owner/routes/[id]": PERMISSIONS.ROUTE_READ,
+  /**
+   * Detail trip — tujuan tautan dari setiap baris daftar Trip (§6.1). `trip:read`,
+   * sama dengan daftarnya: tombol "Tutup trip" di dalamnya dijaga `trip:close`
+   * tersendiri, jadi pengguna yang hanya boleh memantau tetap bisa membukanya.
+   */
+  "/owner/trips/[id]": PERMISSIONS.TRIP_READ,
+  /**
+   * Daftar & detail kunjungan satu trip (UC-O-18a) — `activity:read`, BUKAN `trip:read`.
+   *
+   * Keluarga izin yang berbeda dengan sengaja: kunjungan memuat lokasi GPS sales, catatan
+   * lapangan, dan foto bukti — hak melihatnya harus bisa dicabut tanpa mencabut hak
+   * membaca daftar trip. Nilai UANG dokumen di dalamnya digating `invoice:read` lagi,
+   * terpisah, DI DALAM halaman detail.
+   */
+  "/owner/trips/[id]/activities": PERMISSIONS.ACTIVITY_READ,
+  "/owner/trips/[id]/activities/[activityId]": PERMISSIONS.ACTIVITY_READ,
+  /**
+   * Detail piutang satu outlet (UC-O-20) — tujuan tautan dari setiap baris daftar
+   * Piutang.
+   *
+   * `invoice:read`, izin yang SAMA dengan daftarnya: kedua sumber halaman ini
+   * (`GET /receivables?outletId=` §13.1 dan `GET /invoices?outletId=&status=` §8.4)
+   * dijaga izin itu. Gate menu yang lebih longgar daripada gate endpoint hanya
+   * memindahkan penolakan dari tempat yang bisa dijelaskan (`/403`) ke tempat yang tidak
+   * (dua kartu gagal-muat di halaman yang seolah terbuka). Tautan ke profil outlet DI
+   * DALAM halaman digating `outlet:read` tersendiri.
+   */
+  "/owner/receivables/[outletId]": PERMISSIONS.INVOICE_READ,
+  /**
+   * Penyusun packing list muat van (§6.1) — tujuan tautan dari setiap baris
+   * `/warehouse/trips`. Sengaja tak muncul di menu: ia selalu tentang SATU trip, dan
+   * entri menu tanpa id hanya bisa membawa pengguna ke halaman yang tak tahu trip mana.
+   *
+   * `van_loading:create`, bukan `stock:movement` (V003 §9.11) — izin lama itu juga
+   * membuka mutasi manual tanpa dokumen, sehingga gate menu akan menjanjikan lebih
+   * banyak daripada yang dikerjakan layarnya.
+   */
+  "/warehouse/trips/[id]/van-loadings": PERMISSIONS.VAN_LOADING_CREATE,
 };
 
 export const ROUTE_PERMISSIONS: Readonly<Record<string, string>> = Object.freeze({

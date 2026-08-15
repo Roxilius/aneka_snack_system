@@ -19,7 +19,17 @@ public record UserResponse(
         LocalDateTime createdAt
 ) {
 
-    /** Ringkasan role + izin efektif dalam format {@code resource:action}. */
-    public record RoleSummary(String name, List<String> permissions) {
+    /**
+     * Ringkasan role + izin efektif dalam format {@code resource:action}.
+     *
+     * <p><b>{@code id} ditambahkan 13 Agu 2026.</b> Tanpanya panel "Ubah pengguna" tidak
+     * bisa memilih ulang peran yang sedang dipakai: pemilih peran mencari DI SERVER
+     * (`GET /roles`) dan mencocokkan berdasarkan id, sedangkan respons ini hanya membawa
+     * nama — sehingga form terbuka dengan isian Peran KOSONG, dan menyimpannya tanpa
+     * menyentuh isian itu akan mengirim `roleId` kosong. Nama tidak bisa dipakai
+     * sebagai gantinya: ia bukan kunci, dan mencocokkan lewat nama melahirkan
+     * pemetaan kedua yang menyimpang begitu ada peran yang di-rename.</p>
+     */
+    public record RoleSummary(UUID id, String name, List<String> permissions) {
     }
 }

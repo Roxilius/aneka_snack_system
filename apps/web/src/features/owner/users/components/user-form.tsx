@@ -73,7 +73,7 @@ export function UserForm({
     setValue,
     setError,
     watch,
-    formState: { errors },
+    formState: { errors, isDirty },
   } = useForm<UserFormValues>({
     defaultValues: user ? userToForm(user) : emptyUserForm(),
   });
@@ -162,11 +162,23 @@ export function UserForm({
           error={errors.email?.message}
           required
           hint={
+            /**
+             * Kalimat mode UBAH sempat berbunyi "alamat lamanya tidak bisa dipakai akun
+             * lain" — dan itu KELIRU. Diverifikasi langsung ke backend 13 Agu 2026:
+             * mengubah email menimpa barisnya di tempat, sehingga alamat lama BEBAS dan
+             * akun baru dengan alamat itu berhasil dibuat (201). Yang benar-benar
+             * terkunci adalah alamat milik akun yang DIHAPUS — soft delete menyisakan
+             * barisnya, dan `users.email` UNIQUE global menembusnya (409).
+             *
+             * Dua hal yang berbeda itu tertukar, dan akibatnya bukan sekadar kalimat
+             * yang salah: owner yang percaya alamat lama terkunci akan menghindari
+             * memakainya kembali untuk staf pengganti, padahal itu justru boleh.
+             */
             editing
               ? isSelf
-                ? "Dipakai untuk login. Setelah diubah, Anda harus masuk dengan alamat BARU — dan alamat lama Anda tidak bisa dipakai akun lain."
-                : "Dipakai untuk login. Setelah diubah, ia harus masuk dengan alamat BARU — dan alamat lamanya tidak bisa dipakai akun lain."
-              : "Dipakai untuk login. Alamat ini tidak bisa dipakai akun lain, bahkan setelah akunnya dihapus."
+                ? "Dipakai untuk login. Setelah diubah, Anda harus masuk dengan alamat BARU. Alamat lama menjadi bebas dan boleh dipakai akun lain."
+                : "Dipakai untuk login. Setelah diubah, ia harus masuk dengan alamat BARU. Alamat lamanya menjadi bebas dan boleh dipakai akun lain."
+              : "Dipakai untuk login. Alamat yang pernah dipakai akun TERHAPUS tetap tidak bisa dipakai lagi."
           }
         >
           <Input
@@ -313,7 +325,7 @@ export function UserForm({
         >
           Batal
         </Button>
-        <Button type="submit" className="flex-1" disabled={pending}>
+        <Button type="submit" className="flex-1" disabled={pending || !isDirty}>
           {pending ? (
             <>
               <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />

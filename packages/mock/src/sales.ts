@@ -1,10 +1,14 @@
 /** Fixtures transaksional, kunjungan & receivable BASE. */
 import type {
   Activity,
-  CustomerCreditBalance,
+  CargoShipment,
+  Expense,
   Invoice,
   Receivable,
+  StockTitip,
+  TopupRequest,
   Trip,
+  VanLoading,
 } from "@anekasnack/types";
 import { IDS } from "./ids";
 
@@ -28,15 +32,61 @@ const dateAt = (days: number): string => shiftDays(days).toISOString().slice(0, 
 /** `YYYY-MM-DDTHH:mm:ss` — bentuk `ISODateString` (naif, bermakna UTC). */
 const timeAt = (days: number): string => shiftDays(days).toISOString().slice(0, 19);
 
+/**
+ * Nomor dokumen `PREFIX-MMyy-NNNNNN` — bentuk `DocumentNumberServiceImpl`.
+ *
+ * Urutannya mulai dari 900000 mengikuti akal-akalan seed backend (TECH_DEBT T-7):
+ * dengan begitu `platform.document_sequences` tidak perlu di-seed, dan nomor yang
+ * terbit dari service (mulai 000001) tak pernah bentrok dengan nomor fixture.
+ *
+ * Bulannya diturunkan dari tanggal dokumen yang RELATIF, bukan ditulis tetap —
+ * fixture bertanggal relatif dengan nomor bulan tetap akan berselisih dengan dirinya
+ * sendiri setiap pergantian bulan.
+ */
+const docNoAt = (prefix: string, days: number, seq: number): string => {
+  const d = shiftDays(days);
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const yy = String(d.getUTCFullYear() % 100).padStart(2, "0");
+  return `${prefix}-${mm}${yy}-${String(900_000 + seq).padStart(6, "0")}`;
+};
+
 export const mockActiveTrip: Trip = {
   id: IDS.tripAceh,
   routeId: IDS.routeAceh,
+  routeName: "Rute Aceh",
   salesUserId: IDS.userSales,
+  salesUserName: "Fajri Khairan Masti",
   vanLocationId: IDS.locVan,
   status: "IN_PROGRESS",
   plannedStartDate: dateAt(-20),
   plannedEndDate: dateAt(5),
+  // Terisi karena vannya SUDAH dimuat — bukan karena ada aksi "Mulai trip".
+  actualStartAt: timeAt(-20),
+  actualEndAt: null,
   notes: "Trip Aceh berjalan",
+  createdTz: "Asia/Jakarta",
+};
+
+/**
+ * Trip `PLANNED` — vannya belum dimuat, karena itu `actualStartAt` null.
+ *
+ * Ada supaya transisi "muat van mengubah status SENDIRI ke IN_PROGRESS" (UC-O-16 Alt-A)
+ * bisa dibuktikan di mode mock. Dengan satu trip yang sudah berjalan saja, satu-satunya
+ * efek samping paling khas modul ini tak pernah bisa dicoba sebelum rilis.
+ */
+export const mockPlannedTrip: Trip = {
+  id: IDS.tripSumbar,
+  routeId: IDS.routeSumbar,
+  routeName: "Rute Sumbar",
+  salesUserId: IDS.userSales,
+  salesUserName: "Fajri Khairan Masti",
+  vanLocationId: IDS.locVan,
+  status: "PLANNED",
+  plannedStartDate: dateAt(7),
+  plannedEndDate: dateAt(14),
+  actualStartAt: null,
+  actualEndAt: null,
+  notes: null,
   createdTz: "Asia/Jakarta",
 };
 
@@ -44,11 +94,170 @@ export const mockActiveTrip: Trip = {
  * SELURUH trip, seperti seed V010 — sumber angka "Dipakai trip" pada daftar rute dan
  * dasar guard hapus di klaster mock.
  *
- * Sengaja berupa daftar meski isinya baru satu: layar menghitung BERAPA trip berjalan
- * memakai sebuah rute, dan menjawabnya dengan satu objek tunggal akan memaksa mock-store
- * mengarang aturan sendiri begitu trip kedua muncul.
+ * Keduanya milik sales yang SAMA dan itu disengaja: aturannya "satu sales satu trip
+ * BERJALAN" (UC-O-16 E1), bukan "satu trip". Menjadwalkan trip berikutnya tetap boleh,
+ * dan fixture yang melarangnya akan membuat guard-nya tampak lebih ketat dari kenyataan.
  */
-export const mockTrips: Trip[] = [mockActiveTrip];
+export const mockTrips: Trip[] = [mockActiveTrip, mockPlannedTrip];
+
+/**
+ * Muat van yang MELAHIRKAN `mockActiveTrip.actualStartAt`.
+ *
+ * Dua baris untuk produk yang SAMA (sanjai 100 + 78) — sengaja, sebab itulah bentuk
+ * paling lazim di gudang dan sekaligus kasus yang harus menghasilkan SATU movement
+ * agregat 178 pcs. Fixture berisi satu kardus per produk tak pernah bisa membuktikannya.
+ */
+export const mockVanLoadings: VanLoading[] = [
+  {
+    id: IDS.vanLoadingAceh,
+    tripId: IDS.tripAceh,
+    tripStatus: "IN_PROGRESS",
+    sourceLocationId: IDS.locWarehouse,
+    vanLocationId: IDS.locVan,
+    loadedAt: timeAt(-20),
+    notes: null,
+    items: [
+      { id: "72000000-0000-4000-8000-000000000001", packageLabel: "K-01", packageType: "KARDUS", productId: IDS.prodSanjai, condition: "GOOD", qty: 100, weightKg: 12.5 },
+      { id: "72000000-0000-4000-8000-000000000002", packageLabel: "K-02", packageType: "KARDUS", productId: IDS.prodSanjai, condition: "GOOD", qty: 78, weightKg: 9.75 },
+      { id: "72000000-0000-4000-8000-000000000003", packageLabel: "K-03", packageType: "KARDUS", productId: IDS.prodKarak, condition: "GOOD", qty: 60, weightKg: 8 },
+    ],
+    createdTz: "Asia/Jakarta",
+  },
+];
+
+/**
+ * Kiriman TANPA `topupRequestId` — cargo memang boleh dikirim tanpa diminta.
+ *
+ * Sengaja begitu supaya keadaan awal mode mock tidak menyiratkan bahwa cargo selalu
+ * lahir dari permintaan top-up; `topupPending` di bawah dibiarkan belum terjawab agar
+ * alur "buat cargo → status permintaan bergerak sendiri" bisa dicoba dari nol.
+ */
+export const mockCargoShipments: CargoShipment[] = [
+  {
+    id: IDS.cargoAceh,
+    docNo: docNoAt("CG", -6, 1),
+    tripId: IDS.tripAceh,
+    topupRequestId: null,
+    expedition: "Sentral Cargo",
+    trackingNo: "SC-99812",
+    destinationCity: "Banda Aceh",
+    destinationLoket: "Loket Simpang Lima",
+    shippedAt: timeAt(-6),
+    estimatedArrivalAt: timeAt(-4),
+    totalWeightKg: 21.25,
+    status: "IN_TRANSIT",
+    notes: null,
+    items: [
+      { id: "75000000-0000-4000-8000-000000000001", packageLabel: "C-01", packageType: "KARDUS", productId: IDS.prodKarak, condition: "GOOD", qty: 60, weightKg: 21.25 },
+    ],
+    createdTz: "Asia/Jakarta",
+  },
+];
+
+/**
+ * Kotak masuk gudang. Dua baris dengan status berbeda, dan keduanya perlu:
+ * `PENDING` memasok banner antrean, `REJECTED` membuktikan alasan penolakan benar-benar
+ * ditampilkan — bukan sekadar label status yang tak menjelaskan apa pun kepada sales.
+ */
+export const mockTopupRequests: TopupRequest[] = [
+  {
+    id: IDS.topupPending,
+    tripId: IDS.tripAceh,
+    requestedByUserId: IDS.userSales,
+    requestedByUserName: "Fajri Khairan Masti",
+    destination: "Loket Simpang Lima, Banda Aceh",
+    notes: "Sanjai habis di outlet ketiga",
+    status: "PENDING",
+    rejectReason: null,
+    cargoShipmentId: null,
+    requestedAt: timeAt(-2),
+    items: [
+      { id: "77000000-0000-4000-8000-000000000001", productId: IDS.prodSanjai, productName: "Keripik Sanjai Balado 250g", qty: 120, fulfilledQty: 0 },
+      { id: "77000000-0000-4000-8000-000000000002", productId: IDS.prodRendang, productName: "Rendang Kering 200g", qty: 40, fulfilledQty: 0 },
+    ],
+    createdTz: "Asia/Jakarta",
+  },
+  {
+    id: IDS.topupRejected,
+    tripId: IDS.tripAceh,
+    requestedByUserId: IDS.userSales,
+    requestedByUserName: "Fajri Khairan Masti",
+    destination: "Loket Bireuen",
+    notes: null,
+    status: "REJECTED",
+    rejectReason: "Stok gudang kosong, tunggu batch produksi Kamis",
+    cargoShipmentId: null,
+    requestedAt: timeAt(-9),
+    items: [
+      { id: "77000000-0000-4000-8000-000000000003", productId: IDS.prodTalas, productName: "Keripik Talas 250g", qty: 80, fulfilledQty: 0 },
+    ],
+    createdTz: "Asia/Jakarta",
+  },
+];
+
+/**
+ * Titipan yang terambil SEBAGIAN — 40 dari 100 — sehingga statusnya tetap `OPEN`.
+ *
+ * Keadaan inilah yang paling mudah dirender salah (dikira sudah selesai karena "ada
+ * pengambilan"), dan yang harus tetap terlihat setelah tripnya ditutup (UC-O-17 Alt-A).
+ */
+export const mockStockTitips: StockTitip[] = [
+  {
+    id: IDS.titipLoket,
+    tripId: IDS.tripAceh,
+    sourceLocationId: IDS.locVan,
+    titipLocationId: IDS.locTitipLoket,
+    titipPlaceName: "Loket Sentral Bireuen",
+    titipedAt: timeAt(-7),
+    notes: "Van penuh, sisanya dititip",
+    status: "OPEN",
+    items: [
+      { id: "79000000-0000-4000-8000-000000000001", packageLabel: "T-01", packageType: "PLASTIK", productId: IDS.prodRendang, productName: "Rendang Kering 200g", condition: "GOOD", qty: 100, pickedQty: 40, weightKg: 8 },
+    ],
+    createdTz: "Asia/Jakarta",
+  },
+];
+
+/**
+ * Biaya trip — TIGA kategori berbeda, supaya rekap `summary.byCategory` benar-benar
+ * punya sesuatu untuk dipecah. Satu kategori saja membuat rekapnya terlihat benar
+ * meski penjumlahannya salah.
+ */
+export const mockExpenses: Expense[] = [
+  {
+    id: IDS.expenseFuel,
+    docNo: docNoAt("EX", -18, 1),
+    tripId: IDS.tripAceh,
+    category: "FUEL",
+    amount: 250_000,
+    photoUrl: null,
+    spentAt: timeAt(-18),
+    notes: "Isi solar di Bireuen",
+    createdTz: "Asia/Jakarta",
+  },
+  {
+    id: IDS.expenseFood,
+    docNo: docNoAt("EX", -17, 2),
+    tripId: IDS.tripAceh,
+    category: "FOOD",
+    amount: 85_000,
+    photoUrl: null,
+    spentAt: timeAt(-17),
+    notes: null,
+    createdTz: "Asia/Jakarta",
+  },
+  {
+    id: IDS.expenseLodging,
+    docNo: docNoAt("EX", -16, 3),
+    tripId: IDS.tripAceh,
+    category: "LODGING",
+    amount: 180_000,
+    photoUrl: null,
+    spentAt: timeAt(-16),
+    notes: "Penginapan 2 malam",
+    createdTz: "Asia/Jakarta",
+  },
+];
 
 /**
  * Sebarannya SENGAJA mencerminkan seed SQL §9.10 supaya kedua mode menunjukkan
@@ -56,7 +265,7 @@ export const mockTrips: Trip[] = [mockActiveTrip];
  *
  *   outletSumber : lunas + sebagian(lewat tempo) + 2 belum bayar → OVERDUE
  *   outletGrosir : 1 belum bayar, belum jatuh tempo              → PENDING
- *   outletAmbun  : tanpa invoice, hanya saldo kredit             → PAID
+ *   outletAmbun  : tanpa invoice (kunjungan tutup, tanpa dokumen)  → PAID
  *   outletMaju   : tanpa transaksi apa pun                       → keadaan kosong
  *
  * Angkanya pun sama dengan seed SQL, sehingga selisih apa pun antara mode mock dan
@@ -242,8 +451,8 @@ export const mockActivities: Activity[] = [
 ];
 
 /**
- * Nilai AWAL saja — route mock menghitung ulang piutang dari daftar invoice + saldo
- * kredit, persis seperti `ReceivableRepository.summarize`. Membaca angka tersimpan
+ * Nilai AWAL saja — route mock menghitung ulang piutang dari daftar invoice, persis
+ * seperti `ReceivableRepository.summarize`. Membaca angka tersimpan
  * akan membuat pembayaran di mode mock tidak mengubah apa pun, dan bug perhitungannya
  * baru terlihat setelah pindah ke backend.
  */
@@ -253,14 +462,12 @@ export const mockReceivables: Receivable[] = [
     outletName: "Toko Sumber Rejeki",
     outstandingInvoiceCount: 3,
     outstandingAmount: 401000,
-    creditBalance: 0,
-    netReceivable: 401000,
     oldestDueDate: dateAt(-36),
     status: "OVERDUE",
   },
 ];
 
-/** Kios Ambun Pagi: kelebihan bayar TANPA satu pun invoice — cabang saldo-kredit-saja. */
-export const mockCreditBalances: CustomerCreditBalance[] = [
-  { outletId: IDS.outletAmbun, balance: 50000, lastUpdatedAt: timeAt(-15) },
-];
+// `mockCreditBalances` DIHAPUS 14 Agu 2026 bersama seluruh saldo kredit outlet.
+// Fixture-nya dulu memperagakan "kelebihan bayar tanpa satu pun invoice" — keadaan yang
+// tak punya jalan lahir setelah refund dicabut, dan yang membuat piutang di layar
+// menyusut sebesar uang yang tak pernah ada.

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { MovementRefType, StockLocation, StockMovement } from "@anekasnack/types";
+import type { StockLocation, StockMovement } from "@anekasnack/types";
 import { formatDate, formatNumber } from "@anekasnack/format";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -11,6 +11,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { cn } from "@/shared/lib/cn";
+import { REF_TYPE_LABEL } from "@/shared/lib/stock-labels";
 
 /**
  * Riwayat pergerakan stok — kolom "kenapa stoknya begitu".
@@ -152,16 +153,3 @@ function Qty({ qty, direction }: { qty: number; direction: "in" | "out" | "move"
   );
 }
 
-const REF_TYPE_LABEL: Record<MovementRefType, string> = {
-  PRODUCTION: "Batch produksi",
-  VAN_LOADING: "Muat van",
-  CARGO_SHIPMENT: "Kiriman cargo",
-  CARGO_PICKUP: "Ambil cargo",
-  CARGO_TITIP: "Titip barang",
-  QUOTATION: "Penjualan",
-  RETURN: "Retur outlet",
-  OPNAME_ADJUSTMENT: "Opname",
-  FOC: "Barang gratis (FOC)",
-  SWAP: "Tukar barang",
-  MANUAL: "Penyesuaian manual",
-};

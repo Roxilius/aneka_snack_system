@@ -1,6 +1,7 @@
 import {
   apiBadRequest,
   apiConflict,
+  apiForbidden,
   apiNoContent,
   apiNotFound,
   apiSuccess,
@@ -15,10 +16,14 @@ import {
   findCategory,
   updateCategoryRow,
 } from "@/server/mock-store";
-import { readSessionId } from "@/app/api/_lib/cookies";
+import { can, currentUser } from "@/app/api/_lib/session";
+import { PERMISSIONS } from "@anekasnack/constants";
 import type { Category } from "@anekasnack/types";
 
-// KLASTER MOCK. Meniru §4.3: GET satuan + PUT update + DELETE soft-delete.
+/**
+ * KLASTER MOCK. Meniru §4.3: GET satuan (`category:read`) + PUT (`category:update`)
+ * + DELETE soft-delete (`category:delete`) — keluarga izin sendiri sejak V003 §9.11.
+ */
 
 /**
  * Melabeli filter kategori. Toolbar hanya menyimpan `categoryId` di URL, sedangkan
@@ -26,7 +31,11 @@ import type { Category } from "@anekasnack/types";
  * bisa menampilkan UUID sampai pengguna membuka daftarnya.
  */
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
-  if (!readSessionId(req)) return apiUnauthorized("Sesi tidak valid", "AUTH_TOKEN_INVALID", req);
+  const user = currentUser(req);
+  if (!user) return apiUnauthorized("Sesi tidak valid", "AUTH_TOKEN_INVALID", req);
+  if (!can(user, PERMISSIONS.CATEGORY_READ)) {
+    return apiForbidden("Tidak punya izin melihat kategori", req);
+  }
   const { id } = await ctx.params;
   const category = findCategory(id);
   if (!category) return apiNotFound("Kategori tidak ditemukan", req);
@@ -34,7 +43,11 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
 }
 
 export async function PUT(req: Request, ctx: { params: Promise<{ id: string }> }) {
-  if (!readSessionId(req)) return apiUnauthorized("Sesi tidak valid", "AUTH_TOKEN_INVALID", req);
+  const user = currentUser(req);
+  if (!user) return apiUnauthorized("Sesi tidak valid", "AUTH_TOKEN_INVALID", req);
+  if (!can(user, PERMISSIONS.CATEGORY_UPDATE)) {
+    return apiForbidden("Tidak punya izin mengubah kategori", req);
+  }
   const { id } = await ctx.params;
   if (!findCategory(id)) return apiNotFound("Kategori tidak ditemukan", req);
 
@@ -62,7 +75,11 @@ export async function PUT(req: Request, ctx: { params: Promise<{ id: string }> }
 }
 
 export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }) {
-  if (!readSessionId(req)) return apiUnauthorized("Sesi tidak valid", "AUTH_TOKEN_INVALID", req);
+  const user = currentUser(req);
+  if (!user) return apiUnauthorized("Sesi tidak valid", "AUTH_TOKEN_INVALID", req);
+  if (!can(user, PERMISSIONS.CATEGORY_DELETE)) {
+    return apiForbidden("Tidak punya izin menghapus kategori", req);
+  }
   const { id } = await ctx.params;
   if (!findCategory(id)) return apiNotFound("Kategori tidak ditemukan", req);
 

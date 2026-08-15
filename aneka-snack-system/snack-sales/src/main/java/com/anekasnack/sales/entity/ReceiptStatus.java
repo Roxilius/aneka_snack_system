@@ -6,7 +6,8 @@ package com.anekasnack.sales.entity;
  * <p>Ditambahkan 12 Agu 2026. Sebelumnya {@code receipts} sama sekali tidak punya status:
  * sekali tertulis ia permanen, sehingga receipt yang SALAH INPUT tidak punya jalan koreksi
  * mana pun. Memakai refund sebagai gantinya keliru — ia mengarang kejadian "pelanggan bayar
- * lalu kami kembalikan" yang tak pernah terjadi, sekaligus mencemari laporan refund.</p>
+ * lalu kami kembalikan" yang tak pernah terjadi. (Refund sendiri dicabut 14 Agu 2026;
+ * VOID inilah satu-satunya jalan koreksi uang masuk yang tersisa.)</p>
  */
 public enum ReceiptStatus {
 

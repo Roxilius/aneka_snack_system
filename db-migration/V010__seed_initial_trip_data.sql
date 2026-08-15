@@ -26,7 +26,13 @@
 -- KKL 9.000; B -> KKL 11.500 / RDK 27.500; sisanya harga dasar produk.
 -- ---------------------------------------------------------------------
 
--- Trip berjalan: Rute Aceh, dibawa sales, memakai Van Sales A.
+-- Trip berjalan: Rute Aceh, dibawa sales Fajri, memakai VANNYA SENDIRI.
+--
+-- Vannya dipilih lewat `owner_user_id`, bukan lewat nama ('Van Sales A' dulu ditulis
+-- literal di sini). Nama van boleh berubah kapan saja, dan ketika itu terjadi klausa
+-- `l.name = '…'` tidak melempar error — ia hanya berhenti cocok, `INSERT … SELECT`
+-- menghasilkan NOL baris, dan seluruh seed trip lenyap tanpa satu pun pesan. Sejak tiap
+-- sales punya vannya sendiri (V008), kepemilikan adalah kunci yang benar.
 -- `created_tz` ditulis eksplisit, bukan mengandalkan DEFAULT kolomnya, supaya baris
 -- seed tetap terbaca sebagai gambaran utuh. 'Asia/Jakarta' bukan tebakan: Rute Aceh
 -- (dan seluruh rute yang ada) berada di WIB.
@@ -41,5 +47,6 @@ CROSS JOIN stock.stock_locations l
 CROSS JOIN auth.users o
 WHERE r.name = 'Rute Aceh'
   AND s.email = 'sales@anekasnack.com'
-  AND l.name = 'Van Sales A'
+  AND l.type = 'VAN'
+  AND l.owner_user_id = s.id
   AND o.email = 'owner@anekasnack.com';

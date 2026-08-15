@@ -1,6 +1,6 @@
 package com.anekasnack.stock.repository.projection;
 
-import com.anekasnack.stock.entity.StockMovementType;
+import com.anekasnack.stock.client.StockMovementType;
 
 /**
  * Hasil {@code group by movement_type} (constructor expression JPQL).

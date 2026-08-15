@@ -127,6 +127,7 @@ com.anekasnack.<domain>.client
 |---|---|---|
 | Controller | `<Noun>Controller` | `OutletProductPriceController` |
 | Service | interface `<Noun>Service` + `<Noun>ServiceImpl` | `ProductService` / `ProductServiceImpl` |
+| Service BACA-saja | `<Noun>QueryService` — lihat catatan di bawah tabel | `InvoiceQueryService` |
 | Repository | `<Noun>Repository` | `CategoryRepository` |
 | Entity | `<Noun>` tunggal | `Outlet`, `StockMovement` |
 | **DTO request** | `<Verb><Noun>Request` | `ApproveOutletRequest`, `UpsertOutletProductPriceRequest` |
@@ -143,6 +144,58 @@ dan tidak butuh Lombok.
 
 **Service selalu interface + impl.** Interface di `service/`, implementasi di `service/impl/`.
 Ini bukan seremoni kosong — interface-lah yang di-mock pada unit test controller slice.
+
+#### Akhiran `QueryService` — dan kenapa ini BUKAN CQRS
+
+Sebagian service memakai akhiran `QueryService` (`InvoiceQueryService`,
+`ActivityQueryService`, `ReceiptQueryService`, `FocQueryService`, `QuotationQueryService`,
+`ReceivableQueryService`, `SalesDashboardQueryService`).
+
+**Artinya cuma satu: kelas itu HARI INI hanya membaca.** Seluruh method-nya
+`@Transactional(readOnly = true)` dan tak satu pun mengubah data.
+
+**Alasannya bukan pola arsitektur, melainkan perebutan nama.** Sisi TULIS modul penjualan
+belum ada (TECH_DEBT T-2): tidak ada `POST /quotations`, `POST /receipts`, maupun
+`POST /checkout`. Nama `QuotationService`, `ReceiptService`, `ActivityService` adalah nama
+yang berhak dimiliki sisi tulis itu. Kalau kelas baca mengambilnya sekarang, saat sisi
+tulis akhirnya dibuat hanya tersisa dua pilihan yang sama-sama buruk: menamai yang baru
+`QuotationWriteService` (canggung, dan yang salah justru yang dinamai), atau mengganti nama
+kelas baca — perubahan yang menyentuh setiap controller pemakainya. Menyisakan namanya
+lebih murah daripada merebut lalu mengembalikan.
+
+**INI BUKAN CQRS, dan jangan dijadikan alasan untuk menjadikannya CQRS.** CQRS berarti
+model baca dan model tulis yang BERBEDA — entity terpisah, kerap penyimpanan terpisah yang
+sudah didenormalisasi, perintah lewat pipeline sendiri, dan sisi baca yang boleh tertinggal
+(*eventually consistent*). Di sini tak satu pun berlaku: entity JPA sama, repository sama,
+database sama, transaksi sama. Yang berbeda hanya nama kelasnya.
+
+**Kenapa TIDAK memakai CQRS** — empat sebab, dan yang pertama yang menentukan:
+
+1. **Sistem ini butuh baca-setelah-tulis yang seketika.** Sales mencatat pembayaran lalu
+   langsung menatap layar untuk memastikannya masuk; gudang mencatat opname lalu membaca
+   saldo barunya. Read model yang *eventually consistent* melahirkan tepat kelas bug
+   "sudah saya simpan kok belum muncul" — dan di aplikasi lapangan yang jaringannya
+   memang sudah tidak bisa dipercaya, pengguna akan menyimpulkan datanya hilang lalu
+   mencatat ulang. Sisi mobile SUDAH membawa satu lapis ketidakpastian sendiri (outbox
+   offline); menambahkan lapis kedua di server melipatgandakannya.
+2. **Tidak ada masalah skala yang dijawabnya.** CQRS membayar dirinya ketika beban baca
+   dan tulis harus diskalakan terpisah. Di sini keduanya menyentuh tabel yang sama dengan
+   volume UMKM — ratusan baris per bulan, bukan jutaan.
+3. **Manfaat nyatanya sudah didapat lewat cara yang jauh lebih murah.** Yang benar-benar
+   berguna dari CQRS adalah "bentuk baca tidak dipaksa mengikuti bentuk tulis" — dan itu
+   sudah dilakukan: DTO respons tak pernah sama dengan entity (`InvoiceResponse` ≠
+   `Invoice`), dan agregat dihitung DI DATABASE lewat query native
+   (`ReceivableRepository.summarize`, `FocTransactionRepository.sumByReason`). Itu read
+   model dalam arti yang murah, tanpa penyimpanan kedua yang harus dijaga tetap sinkron.
+4. **Ongkosnya nyata dan berulang.** Dua model berarti setiap perubahan skema menyentuh
+   dua tempat, dan projection/event handler menuntut infrastruktur pesan yang belum ada di
+   monolit modular ini. Dikerjakan satu orang menjelang tenggat, itu ongkos yang dibayar
+   setiap minggu demi manfaat yang tidak dibutuhkan.
+
+**Saat sisi tulis sebuah domain akhirnya dibuat**, putuskan PER DOMAIN: gabungkan ke satu
+service bila logikanya memang satu, atau biarkan terpisah bila memang berbeda. Jangan
+pernah membuat model baca terpisah tanpa hasil pengukuran yang menunjukkan query bacanya
+benar-benar tak tertolong lagi oleh indeks dan query native.
 
 ### 3.3 Controller wajib tipis
 
@@ -598,11 +651,14 @@ persis pelanggaran yang dicegah rule ESLint di atas.
   beserta cerminan token `packages/theme`. Nama khas shadcn (`popover`, `accent`, `secondary`,
   `destructive`) sudah tersedia di `globals.css` sebagai **alias** ke token brand.
 
-> **Status fase desain (8 Agu 2026):** blok ini dulu berbunyi "UI/UX sengaja netral, layar
-> adalah placeholder". Sudah tidak berlaku untuk layar yang digarap. Dua acuannya berbeda peran:
-> `owner/dashboard` untuk layar **ringkasan** (KPI, grafik, pemilih periode) dan `owner/products`
-> untuk layar **kerja** (daftar padat, filter di URL, panel geser). Layar yang belum digarap
-> tetap memakai `shared/ui/under-construction` dan komposisinya belum boleh dikunci.
+> **Status fase desain (8 Agu 2026, diperbarui 12 Agu 2026):** blok ini dulu berbunyi "UI/UX
+> sengaja netral, layar adalah placeholder". Sudah tidak berlaku untuk layar yang digarap.
+> Acuannya berbeda per PERAN layar: `owner/dashboard` untuk layar **ringkasan** (KPI, grafik,
+> pemilih periode), `owner/products` untuk layar **kerja** (daftar padat, filter di URL, panel
+> geser), `owner/outlets` untuk layar ber-**alur** & detail ber-agregat, `owner/pricing/[id]`
+> untuk layar **draf**, dan `owner/trips` untuk layar ber-**akibat** (status berpindah karena
+> hal lain terjadi, bukan karena tombol). Daftar lengkapnya di CLAUDE.md. Layar yang belum
+> digarap tetap memakai `shared/ui/under-construction` dan komposisinya belum boleh dikunci.
 
 ---
 
@@ -687,6 +743,26 @@ Respons berhalaman memakai `PageResponse<T>` (`content` + `metadata`), dengan qu
 ---
 
 ## 7. Testing
+
+> ## ⛔ Pekerjaan BARU tidak menulis test (13 Agustus 2026)
+>
+> Deadline mendekat dan kecepatan implementasi didahulukan. Seluruh bagian §7 di bawah
+> menggambarkan **test yang SUDAH ada dan aturan yang berlaku saat ditulis** — ia tetap
+> berguna dibaca untuk memahami suite yang berjalan hari ini, tetapi **bukan lagi kewajiban
+> bagi fitur berikutnya**.
+>
+> Yang berhenti: unit test service BE, slice `@WebMvcTest`, integration test `*IT` ke
+> Postgres, unit test fitur web, dan test mobile (usecase `core/`, `db/mappers/*`, adapter).
+>
+> Yang TETAP: **TDD `packages/calc` dan `packages/contracts`** (golden fixtures) — keduanya
+> menentukan kebenaran uang dan bentuk data, yang salahnya tidak muncul di layar mana pun.
+> Dan seluruh test yang sudah ada **harus tetap hijau**: `pnpm test` / `mvn test` tetap
+> bagian gate. Penjaga arsitektur (`ArchitectureTest`, `SchemaValidationIT`,
+> `SchemaBoundaryIT`, `route-permissions.test.ts`) tidak boleh dibongkar — ia menegakkan
+> batas, bukan memverifikasi fitur.
+>
+> Verifikasi fitur baru pindah ke pemakaian langsung: jalankan layar/endpoint terhadap
+> backend yang menyala. Aturan lengkapnya di `CLAUDE.md`.
 
 ### Backend
 

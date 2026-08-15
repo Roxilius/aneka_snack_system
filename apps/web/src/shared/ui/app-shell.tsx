@@ -28,12 +28,26 @@ export function AppShell({
   sections,
   areaLabel,
   logoutSlot,
+  areaSwitchSlot,
   children,
 }: {
   user: User;
   sections: NavSection[];
   areaLabel: string;
   logoutSlot: React.ReactNode;
+  /**
+   * Tautan ke area LAIN (Owner ⇄ Gudang), dirakit layout — pola yang sama dengan
+   * `logoutSlot`, sebab `shared/` tak boleh tahu tentang izin milik feature mana pun.
+   *
+   * Ada karena akses lintas-area itu SAH tapi tak punya pintu: seed memberi OWNER
+   * seluruh izin (V003 `roles CROSS JOIN permissions`), sehingga `/warehouse/*` memang
+   * terbuka untuknya — hanya saja satu-satunya cara ke sana adalah mengetik URL, dan
+   * halaman yang cuma bisa dicapai dengan mengetik URL terbaca sebagai kebocoran.
+   *
+   * `undefined` bila pengguna tak memegang izin area seberang (staf gudang), jadi
+   * ketiadaannya BUKAN kondisi khusus yang harus ditangani di sini.
+   */
+  areaSwitchSlot?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const visible = visibleSections(sections, permissionStrings(user.role));
@@ -45,6 +59,11 @@ export function AppShell({
 
         <div className="min-h-0 flex-1 overflow-y-auto">
           <SidebarNav sections={visible} />
+          {/* Di BAWAH menu, bukan di atasnya: berpindah area adalah tindakan sesekali,
+              sedangkan menu adalah yang dicari setiap kali. */}
+          {areaSwitchSlot ? (
+            <div className="border-t border-border px-3 py-3">{areaSwitchSlot}</div>
+          ) : null}
         </div>
 
         <div className="flex items-center gap-2 border-t border-border px-3 py-3">

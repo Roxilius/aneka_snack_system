@@ -42,6 +42,16 @@ public class TripVanLoading {
     @Column(name = "created_by_user_id", nullable = false)
     private UUID createdByUserId;
 
+    /**
+     * Zona (id IANA, mis. {@code Asia/Makassar}) tempat muat van ini DICATAT — dikirim
+     * klien gudang. {@code loadedAt} tetap UTC. Setiap movement TRANSFER yang lahir dari
+     * dokumen ini MEWARISI zona di sini, bukan membacanya dari server: server berjalan
+     * di UTC, sehingga membacanya di sana membuat mutasi tampil meleset dari packing
+     * list yang melahirkannya.
+     */
+    @Column(name = "created_tz", nullable = false, length = 64)
+    private String createdTz;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

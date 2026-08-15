@@ -1,7 +1,7 @@
 package com.anekasnack.stock.repository;
 
 import com.anekasnack.stock.entity.StockMovement;
-import com.anekasnack.stock.entity.StockMovementRef;
+import com.anekasnack.stock.client.StockMovementRef;
 import com.anekasnack.stock.repository.projection.MovementTypeCount;
 import com.anekasnack.stock.repository.projection.ProductQty;
 import org.springframework.data.domain.Page;
@@ -31,9 +31,9 @@ public interface StockMovementRepository extends JpaRepository<StockMovement, UU
             select new com.anekasnack.stock.repository.projection.ProductQty(m.productId, sum(m.qty))
             from StockMovement m
             where m.productId in :productIds
-              and m.movementType = com.anekasnack.stock.entity.StockMovementType.OUT
-              and m.refType in (com.anekasnack.stock.entity.StockMovementRef.QUOTATION,
-                                com.anekasnack.stock.entity.StockMovementRef.FOC)
+              and m.movementType = com.anekasnack.stock.client.StockMovementType.OUT
+              and m.refType in (com.anekasnack.stock.client.StockMovementRef.QUOTATION,
+                                com.anekasnack.stock.client.StockMovementRef.FOC)
               and m.createdAt >= :since
             group by m.productId
             """)

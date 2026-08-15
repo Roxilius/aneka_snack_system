@@ -31,7 +31,7 @@ export function CategoryForm({
     handleSubmit,
     setError,
     watch,
-    formState: { errors },
+    formState: { errors, isDirty },
   } = useForm<CategoryFormValues>({
     defaultValues: category ? categoryToForm(category) : emptyCategoryForm(),
   });
@@ -170,7 +170,7 @@ export function CategoryForm({
         >
           Batal
         </Button>
-        <Button type="submit" className="flex-1" disabled={pending}>
+        <Button type="submit" className="flex-1" disabled={pending || !isDirty}>
           {pending ? (
             <>
               <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />

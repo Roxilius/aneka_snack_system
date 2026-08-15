@@ -115,6 +115,20 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <!-- `spring-boot:run` mem-FORK JVM baru, jadi -Duser.timezone=UTC di
+                         baris perintah `mvn` hanya kena JVM Maven-nya dan aplikasi tetap
+                         boot di zona mesin. Di mesin WIB itu berarti UtcTimeZoneVerifier
+                         MENOLAK boot setiap kali — jalur run lokal adalah satu-satunya
+                         dari tiga jalur yang belum diamankan (surefire punya argLine di
+                         parent pom, container punya TZ=UTC di Dockerfile).
+
+                         Ditaruh di sini, bukan diserahkan ke perintah yang harus diketik:
+                         verifier itu ada justru karena pergeseran zona TIDAK memunculkan
+                         error, dan menambal kegagalan boot dengan flag hafalan mengundang
+                         orang mematikan verifiernya alih-alih menyamakan zonanya. -->
+                    <jvmArguments>-Duser.timezone=UTC</jvmArguments>
+                </configuration>
             </plugin>
             <plugin>
                 <!-- Default surefire hanya *Test; SchemaValidationIT ikut

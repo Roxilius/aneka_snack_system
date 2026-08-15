@@ -26,11 +26,38 @@
             <artifactId>snack-platform-client</artifactId>
             <version>${project.version}</version>
         </dependency>
-        <!-- StockCondition (GOOD/OBBF/SPOILED) dipakai di van loading & opname akhir trip -->
         <dependency>
+            <!-- StockCondition + StockClient: muat van, cargo, dan titip semuanya
+                 memindahkan stok, dan modul ini DILARANG mengimpor snack-stock. -->
             <groupId>com.anekasnack</groupId>
             <artifactId>snack-stock-client</artifactId>
             <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <!-- RouteClient (nama rute + guard rute tanpa outlet) & ProductClient
+                 (validasi produk di packing list). -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-master-client</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <!-- UserClient: mengubah sales_user_id jadi nama di daftar trip. -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-auth-client</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <!-- SalesTripClient: angka penjualan/kas/piutang per trip untuk
+                 TripDetailResponse.Summary dan rekonsiliasi setoran saat close. -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-sales-client</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <!-- Envelope ApiResponse/PageResponse, BusinessException, PageResponses,
+                 dan NotificationEvent (top-up memancarkan TOPUP_PENDING). -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-common</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -45,9 +72,82 @@
             <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
         <dependency>
+            <!-- Anotasi @PreAuthorize di controller; filter chain-nya milik snack-auth. -->
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+        <dependency>
+            <!-- @ParameterObject: Pageable tampil sebagai query param di Swagger. -->
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-common</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
             <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <!-- Test-only: slice test meng-@Import SecurityConfig +
+                 JwtAuthenticationFilter snack-auth agar rantai otorisasi
+                 @PreAuthorize teruji nyata. -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-auth</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- ControllerTestSupport bersama (mint JWT + mock otorisasi). -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-auth</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- Basis PostgresIT bersama (container singleton). -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-platform</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- Boot 4: slice @WebMvcTest pindah ke modul test terpisah -->
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- IT alur trip: penguncian saldo FOR UPDATE dan CHECK
+                 (picked_qty <= qty) hanya jujur teruji di PostgreSQL nyata. -->
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-testcontainers</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 </project>

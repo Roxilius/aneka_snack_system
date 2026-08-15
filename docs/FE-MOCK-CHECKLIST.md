@@ -3,6 +3,31 @@
 Prinsip: **"BE ready = cukup isi env."** Isi env dulu → app langsung pakai backend tanpa ubah kode layar.
 Penghapusan file mock di bawah bersifat OPSIONAL (kebersihan), dilakukan setelah backend stabil.
 
+> ## ⛔ Daftar ini BEKU sejak 13 Agustus 2026
+>
+> **Jangan menambahkan apa pun ke checklist ini.** Fitur baru — web maupun mobile — dibangun
+> langsung di atas backend nyata: tidak ada route mock baru di `apps/web/src/app/api/**`,
+> tidak ada fixture baru di `packages/mock`, tidak ada blok `if (env.useMock)` atau
+> `*.mock.ts` baru di mobile. Alasannya deadline; aturan lengkapnya di `CLAUDE.md` bagian
+> "Fitur baru: langsung ke backend nyata, tanpa mock, tanpa test".
+>
+> Yang ada di bawah tetap berlaku apa adanya: mock lama masih hidup, `server-client` tetap
+> env-switchable, dan penghapusannya tetap opsional. Daftar ini hanya **menyusut**, tidak
+> bertambah.
+>
+> Konsekuensi yang harus diketahui saat menjalankan app: layar yang dibangun setelah
+> tanggal ini **tidak punya mode mock**. Dengan `API_BASE_URL` kosong ia 404 dan merender
+> keadaan gagal-muat — mis. `/warehouse/dashboard` (13 Agu 2026), layar pertama yang lahir
+> di bawah aturan ini. Untuk mencobanya: isi env dan nyalakan backend.
+>
+> **`/owner/receivables` (+ `[outletId]`, 14 Agu 2026) adalah kasus yang paling mudah
+> disalahpahami di daftar ini.** Route mock `api/receivables/` yang ada di bawah melayani
+> `GET /receivables?outletId=` (kartu piutang di halaman detail outlet) — ia TIDAK melayani
+> `GET /receivables/aging` yang dipakai layar piutang, dan tidak akan ditambahkan. Jadi
+> dengan env kosong: kartu di `/owner/outlets/[id]` tetap hidup, sementara `/owner/receivables`
+> merender gagal-muat. Itu bukan mock yang rusak — itu satu path yang ber-mock bersebelahan
+> dengan satu path yang memang tidak.
+
 ## Aktifkan backend (tanpa hapus apa pun)
 | App | Env | Nilai |
 |---|---|---|
@@ -50,6 +75,28 @@ Setelah env terisi: web BFF forward ke Spring Boot; mobile sync engine pull `/sy
   akun sendiri, dan 401 saat password lama salah. `roles`/`permissions` sengaja
   mengembalikan **List polos**, bukan `PageResponse` — persis `RoleController`, supaya
   layar tidak merakit paginasi yang tak ada di backend.
+  Ditambahkan untuk modul Trip (§6, §12, 12 Agu): `trips/` (GET+POST), `trips/[id]/`,
+  `trips/[id]/van-loadings/`, `trips/[id]/close/`, `cargo/shipments/` (GET+POST),
+  `topup-requests/`, `topup-requests/[id]/reject/`, `expenses/`, `stock/titips/`, dan
+  `stock/locations/`. Yang ditiru bukan hanya bentuk responsnya melainkan **efek
+  sampingnya**: muat van memindahkan saldo gudang→van sebagai movement AGREGAT per
+  (produk, kondisi) DAN menaikkan trip ke `IN_PROGRESS` sendiri; cargo ber-`topupRequestId`
+  menggerakkan status permintaan sendiri ke `FULFILLED`/`PARTIALLY_FULFILLED`; `close`
+  menolak bila saldo van belum nol dan membalas 422 `TRIP_NOT_ACTIVE` pada percobaan
+  kedua.
+  Ditambahkan bersama modul Trip di MOBILE (13 Agu 2026), enam route milik SALES:
+  `trips/current/`, `POST` pada `expenses/`, `POST` pada `topup-requests/`,
+  `cargo/shipments/[id]/pickup/`, `POST` pada `stock/titips/`, dan `stock/titip-pickups/`.
+  Keenamnya **tidak dipakai layar web mana pun** — pemakainya outbox mobile, dan itu
+  memang cara membuktikannya: arahkan `EXPO_PUBLIC_API_BASE_URL` mobile ke server Next ini
+  (lihat "Mode ROUTE MOCK WEB" di bagian Verifikasi berkas ini). Tanpa langkah itu keenamnya
+  adalah kode yang tak pernah dibuktikan benar — persis yang dihindari komentar aslinya
+  ketika keempat di antaranya sengaja ditunda sampai Bagian 3.
+  **`X-Idempotency-Key` TIDAK disimulasikan** oleh route mock mana pun (tak satu pun
+  memilikinya hari ini), jadi anti-duplikat hanya bisa dibuktikan melawan Spring Boot nyata.
+  Gate izin `categories/` ikut disesuaikan ke keluarga `category:*` (V003 §9.11); GET-nya
+  dulu tak dijaga sama sekali.
+
 - `apps/web/src/server/mock-store.ts` — state mock persisten + password seed hardcode.
   Berisi juga `deletedSkus` + `nextSku()` yang meniru perilaku backend: SKU unik global
   termasuk baris ter-soft-delete (§4.4), dan penomoran otomatis dari `sku_prefix` kategori.
@@ -64,6 +111,25 @@ Setelah env terisi: web BFF forward ke Spring Boot; mobile sync engine pull `/sy
   sehingga "sesi" tak punya wujud dan konsekuensi terpenting dari ganti/reset password —
   sesi lama mati — mustahil dibuktikan sebelum rilis. Ikut berubah karenanya:
   `api/auth/login`, `api/auth/logout`, `api/auth/me`, dan `_lib/session.ts`.
+  Sejak 12 Agu ia juga **menurunkan forecast** (`listProductForecasts(period)`) dari
+  produk aktif + saldo + `mockProductOutflows`, memakai rumus `ForecastServiceImpl`
+  (rata-rata dibulatkan ke ATAS, `SPOILED` tidak dihitung layak jual, cover dibatasi 999).
+  Dulu `mockProductForecasts` menyimpan hasil yang sudah dihitung, dan baris tersimpan
+  tidak bisa menjawab `?period=` — pemilih periode di `/owner/forecast` akan tampak mati
+  di mode mock lalu hidup sendiri begitu env diisi. Fixture-nya kini beroffset RELATIF
+  (`daysAgo`), bukan tanggal absolut, supaya ia tidak menua keluar dari jendela 30 hari
+  dan menjatuhkan seluruh layar ke keadaan "belum ada penjualan" tanpa ada yang menyentuh
+  kode.
+  Sejak 12 Agu (modul trip) ia memegang **enam kunci state baru** — `stockLocations`,
+  `vanLoadings`, `cargoShipments`, `topupRequests`, `stockTitips`, `expenses` — plus
+  `docSequences` (padanan `platform.document_sequences`, grain per prefix+TAHUN persis
+  `DocumentNumberServiceImpl`). `trips` naik dari BACA-SAJA menjadi bisa ditulis. Seluruh
+  agregatnya DITURUNKAN, tak satu pun disimpan: `tripSummaryOf()` menjumlahkan biaya dari
+  state, dan **empat angka penjualannya hardcode 0 dengan sengaja** — backend nyata pun
+  membalas nol selama sisi tulis modul penjualan belum ada (T-2), jadi mengarang angka di
+  sini akan membuat keterangan "pencatatan penjualan belum tersedia" di layar terbaca
+  bohong. `moveAll()` memeriksa stok untuk SELURUH perintah sebelum menyentuh satu pun
+  saldo, meniru jaminan "satu transaksi" backend.
 - (Import `@anekasnack/mock` HANYA muncul di dua file di atas.)
 
 ### Mobile
@@ -74,6 +140,15 @@ Setelah env terisi: web BFF forward ke Spring Boot; mobile sync engine pull `/sy
   (Dulu berupa blok `if (env.useMock)` di dalam loop push; kini adapter, jadi menghapusnya
   cukup mengganti satu baris — tanpa bedah di tengah logic.)
 - Baris `if (env.useMock) return;` pada `pullDelta()` di `apps/mobile/src/sync/engine.ts`.
+- Baris `if (env.useMock) return;` pada SETIAP fungsi di
+  `apps/mobile/src/features/trip/api/index.ts` (6 fungsi) — pola yang sama dengan
+  `pullDelta`. Berkasnya sendiri PERMANEN: ia jalur baca nyata modul Trip selama
+  `/sync/pull` belum ada (TECH_DEBT T-3).
+- Blok seed modul Trip di `apps/mobile/src/bootstrap/seed.ts` — `tripsDao.saveCurrent(
+  mockActiveTrip)` + keempat `upsertMany` dokumen lapangan. **`tripsDao.setActive` di
+  atasnya JANGAN ikut dihapus** selama seed masih ada: `saveCurrent` mempertahankan
+  `outletsInRoute` dari baris yang sudah ada, jadi tanpa `setActive` lebih dulu daftar
+  outletnya kosong dan mutasi lapangan offline kehilangan rutenya.
 - `packages/mock` — dependency-nya boleh dilepas dari kedua app setelah semua di atas dihapus.
   Ikut terhapus: `packages/mock/src/sync.test.ts` beserta devDependency `@anekasnack/contracts`
   yang hanya ada untuk test itu. **Selama `packages/mock` masih dipakai, jangan hapus test-nya** —
@@ -103,10 +178,29 @@ Setelah env terisi: web BFF forward ke Spring Boot; mobile sync engine pull `/sy
   Catatan: `API_BASE_URL` **wajib menyertakan `/api`** (`http://localhost:8080/api`) —
   `server-client` men-strip prefix `/api` dari path sebelum meneruskan.
 
-  Catatan kedua: backend **wajib dijalankan dengan `TZ=UTC`** (`-Duser.timezone=UTC` bila
-  menjalankan jar langsung). Tanpa itu ia menolak boot — disengaja, lihat conventions §3.8.
-  Kalau dilewati, setiap jam di layar akan meleset sebesar offset zona server tanpa satu
-  pun pesan error.
+  Catatan kedua: backend **wajib dijalankan dengan JVM ber-zona UTC**. Tanpa itu ia menolak
+  boot — disengaja, lihat conventions §3.8. Kalau penjaganya dilewati, setiap jam di layar
+  akan meleset sebesar offset zona server tanpa satu pun pesan error.
+
+  **Di Windows, `TZ=UTC` TIDAK berpengaruh** (terverifikasi 12 Agu 2026): `TZ` adalah
+  variabel lingkungan Unix, dan JVM di Windows membaca setelan zona Windows — sehingga
+  `UtcTimeZoneVerifier` tetap menolak boot dengan *"Zona waktu JVM harus UTC, sekarang
+  'Asia/Jakarta'"*. Yang berlaku di semua sistem operasi adalah properti sistem JVM:
+
+  ```bash
+  # Linux/macOS
+  TZ=UTC DB_PORT=6433 mvn -o -pl snack-app spring-boot:run
+  # Windows (dan aman di mana pun)
+  DB_PORT=5433 mvn -o -pl snack-app spring-boot:run -Dspring-boot.run.jvmArguments="-Duser.timezone=UTC"
+  ```
+
+  Test tidak pernah terkena ini karena `pom.xml` induk sudah memasang `-Duser.timezone=UTC`
+  di `argLine` surefire.
+
+  Catatan ketiga: `spring-boot:run -pl snack-app` mengambil modul lain dari `~/.m2`, BUKAN
+  dari sumber. Setelah mengubah modul mana pun, jalankan `mvn -o install -DskipTests` lebih
+  dulu — kalau tidak, aplikasi menyala memakai jar lama dan endpoint baru membalas 404
+  sementara yang lama tetap 200. Gejalanya menyesatkan: aplikasinya benar-benar hidup.
 - Web: `/owner/dashboard` harus merender kartu KPI, **bukan** keadaan gagal-muat
   (`DashboardError`). Sampai 11 Agu 2026 layar inilah yang paling terlihat rusak begitu
   `API_BASE_URL` diisi — endpointnya belum ada dan membalas 404 (TECH_DEBT D-1, sudah
@@ -121,3 +215,54 @@ Setelah env terisi: web BFF forward ke Spring Boot; mobile sync engine pull `/sy
   4. Login sebagai staf gudang → menu Dashboard owner tidak muncul, dan mengetik URL-nya
      langsung berujung `/403`.
 - Mobile: login sales real → daftar produk dari `/sync/pull`; mutasi masuk outbox → ter-push per §15.3.
+
+### Mode ROUTE MOCK WEB — satu-satunya cara enam route sales terbukti
+
+Dipindahkan dari `docs/TRIP_PROMPT.md` saat berkas itu dihapus (13 Agu 2026), sebab modul
+trip sudah selesai dan brief-nya tak punya alasan hidup lagi.
+
+Enam route mock milik SALES (`trips/current/`, `POST expenses/`, `POST topup-requests/`,
+`cargo/shipments/[id]/pickup/`, `POST stock/titips/`, `stock/titip-pickups/`) **tidak
+dipakai layar web mana pun** — pemakainya outbox mobile. Mode mock bawaan mobile juga tidak
+menyentuhnya (`mockTransport` no-op + jalur baca di-short-circuit), jadi tanpa langkah di
+bawah keenamnya adalah kode yang tak pernah dibuktikan benar.
+
+1. `pnpm --filter web dev` (biarkan `API_BASE_URL` kosong — route mock yang melayani).
+2. `apps/mobile/.env` → `EXPO_PUBLIC_API_BASE_URL=http://<ip-lan>:3000/api`.
+   **IP LAN, bukan `localhost`**: emulator/perangkat punya `localhost` sendiri.
+3. Login `sales@anekasnack.com` / `password123`, lalu buktikan alur penuhnya:
+   `GET /trips/current` mengisi tab Trip → catat biaya → ajukan top-up → di web, gudang
+   menerbitkan cargo yang menyebut `topupRequestId` → status permintaan bergerak **sendiri**
+   → sales mengambil cargo → stok `CARGO_IN_TRANSIT` pindah ke van.
+
+**Batasnya:** `X-Idempotency-Key` TIDAK disimulasikan route mock mana pun, jadi anti-duplikat
+hanya bisa dibuktikan melawan Spring Boot nyata.
+
+### Yang harus dibuktikan pada MODUL TRIP di kedua mode
+
+Daftar penerimaan modul §6 + §12, dipindahkan dari `docs/TRIP_PROMPT.md`. Berguna sebagai
+pemeriksaan regresi bila modulnya disentuh lagi.
+
+1. Buat trip → `PLANNED`. Buat trip kedua untuk sales yang sama → **ditolak**.
+2. Muat van → stok gudang turun, stok van naik, trip **berubah sendiri** ke `IN_PROGRESS`,
+   dan **2 baris kardus produk sama menghasilkan SATU movement agregat**.
+3. Muat van melebihi stok gudang → **422 `STOCK_INSUFFICIENT`**, bukan 500.
+4. Sales ajukan top-up → gudang melihatnya di kotak masuk **tanpa harus membuka tab**.
+   Tolak tanpa alasan → **400**. Buat cargo yang menyebut `topupRequestId` → status
+   permintaan bergerak **sendiri**.
+5. Cargo → pickup: stok berpindah `CARGO_IN_TRANSIT` → van, shipment `PICKED_UP`.
+   Tidak ada status `ARRIVED` di mana pun.
+6. Titip sebagian lalu ambil sebagian → `pickedQty` naik, sisanya **tetap `OPEN`**, dan
+   titip itu **masih terlihat setelah tripnya ditutup**.
+7. Catat biaya → `summary.byCategory` benar, dan **`/owner/trips/[id]` menampilkan
+   `totalExpense` yang hidup** meski KPI penjualan di sebelahnya masih Rp 0.
+8. Tutup trip saat van belum kosong → **ditolak**. Kosongkan van lewat opname + movement,
+   lalu tutup → `trip_closures` terbit ber-`TR-...`, trip `CLOSED`. Tutup lagi → **422
+   `TRIP_NOT_ACTIVE`**.
+9. Kartu ringkasan yang bernilai 0 **menjelaskan sebabnya**, tidak memajang Rp 0 telanjang.
+10. Mobile: catat biaya **dalam keadaan pesawat**, lalu nyalakan jaringan → terkirim
+    sendiri **tanpa duplikat**, dan titip terkirim SEBELUM ambil-titip.
+11. Mobile: `GET /trips/current` sebagai sales membalas tripnya sendiri **tanpa `summary`**;
+    `GET /trips` dan `GET /trips/{id}` sebagai sales → **403** (`trip:read` tetap tidak
+    diberikan). Owner memanggil `/trips/current` → `data: null`.
+12. Tidak ada scroll horizontal di 390px pada seluruh layar baru.

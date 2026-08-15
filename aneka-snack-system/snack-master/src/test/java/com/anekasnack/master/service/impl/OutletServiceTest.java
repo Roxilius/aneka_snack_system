@@ -10,10 +10,13 @@ import com.anekasnack.master.model.OutletResponse;
 import com.anekasnack.master.repository.OutletRepository;
 import com.anekasnack.master.repository.PriceCodeRepository;
 import com.anekasnack.master.repository.ProvinceRepository;
+import com.anekasnack.master.repository.RouteOutletRepository;
 import com.anekasnack.master.service.cache.MasterDataCache;
 import com.anekasnack.common.exception.BusinessException;
 import com.anekasnack.common.exception.ResourceNotFoundException;
 import com.anekasnack.platform.client.ErrorCode;
+import com.anekasnack.sales.client.SalesReceivableClient;
+import com.anekasnack.trip.client.TripClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -45,6 +48,19 @@ class OutletServiceTest {
     private ProvinceRepository provinceRepository;
     @Mock
     private PriceCodeRepository priceCodeRepository;
+    /*
+     * Ketiga mock di bawah tidak di-stub satu pun test, tapi WAJIB ada: @InjectMocks
+     * memilih konstruktor terbesar dan mengisi dependency tanpa mock padanan dengan
+     * null, sehingga deleteSoftDeleteBumpDanEvict() NPE sebelum sampai ke assertion-nya.
+     * Jawaban default Mockito (false / List kosong) berarti kedua guard hapus lolos —
+     * persis keadaan yang dipotret test itu.
+     */
+    @Mock
+    private RouteOutletRepository routeOutletRepository;
+    @Mock
+    private SalesReceivableClient salesReceivableClient;
+    @Mock
+    private TripClient tripClient;
     @Mock
     private MasterDataCache cache;
 

@@ -15,7 +15,6 @@ import {
   Tags,
   Truck,
   TrendingUp,
-  Undo2,
   Users,
   Warehouse,
 } from "lucide-react";
@@ -30,7 +29,6 @@ export const NAV_ICONS: Record<NavIcon, LucideIcon> = {
   pricing: Tags,
   route: Route,
   trip: Truck,
-  refund: Undo2,
   receivable: Receipt,
   report: FileText,
   forecast: TrendingUp,

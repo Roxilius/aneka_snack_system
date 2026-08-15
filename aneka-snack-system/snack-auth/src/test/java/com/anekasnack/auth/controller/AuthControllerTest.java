@@ -98,7 +98,7 @@ class AuthControllerTest {
 
     private UserResponse sampleUser() {
         return new UserResponse(USER_ID, "owner@anekasnack.com", "Bapak Hasan", "+628123456789",
-                new UserResponse.RoleSummary("OWNER", List.of("outlet:approve", "refund:approve")),
+                new UserResponse.RoleSummary(UUID.randomUUID(), "OWNER", List.of("outlet:approve", "receipt:void")),
                 true, LocalDateTime.now(), LocalDateTime.now());
     }
 

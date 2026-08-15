@@ -154,3 +154,42 @@ export const groupDigits = (text: string | number | null | undefined): string =>
 /** Parse teks currency ber-grup kembali ke integer Rupiah. */
 export const parseCurrency = (text: string | number | null | undefined): Rupiah =>
   parseInt(String(text ?? "").replace(/\D/g, ""), 10) || 0;
+
+/**
+ * Topeng isian DESIMAL non-uang: berat kemasan (kg).
+ *
+ * `groupDigits` tidak bisa dipakai untuk ini — ia membuang SEMUA non-digit, sehingga
+ * "12,5" jadi 125. Beratnya sepuluh kali lipat tanpa satu pun tanda bahwa ada yang salah.
+ *
+ * Aturannya sengaja sempit dan tak menghakimi isi:
+ * - hanya digit dan SATU pemisah desimal; koma maupun titik diterima saat mengetik dan
+ *   dinormalkan jadi koma (papan-ketik numerik ponsel mengirim titik, sedangkan yang
+ *   dibaca orang Indonesia adalah koma);
+ * - pemisah di AWAL dipertahankan sebagai "0," — mengetik ",5" adalah cara yang lazim;
+ * - pemisah di AKHIR dipertahankan apa adanya, sebab "12," adalah keadaan SAH di tengah
+ *   pengetikan "12,5". Membuangnya membuat pemisah mustahil diketik sama sekali.
+ *
+ * Uang TIDAK memakai ini: Rupiah tak punya pecahan (conventions.md §37).
+ */
+export const groupDecimal = (text: string | number | null | undefined): string => {
+  const raw = String(text ?? "").replace(/[^\d.,]/g, "");
+  if (!raw) return "";
+  // Pemisah PERTAMA yang menang; sisanya dibuang — "1,2,3" adalah salah ketik, dan
+  // menolaknya diam-diam lebih baik daripada mengirim angka yang tak bisa di-parse.
+  const [head = "", ...rest] = raw.split(/[.,]/);
+  if (rest.length === 0) return head;
+  return `${head || "0"},${rest.join("").replace(/\D/g, "")}`;
+};
+
+/**
+ * Parse teks desimal ber-topeng → number. `null` bila kosong atau tak masuk akal.
+ *
+ * `null`, bukan 0: berat memang OPSIONAL pada packing list, dan "tidak ditimbang"
+ * berbeda dari "0 kg". Menyamakannya membuat tarif ekspedisi dihitung dari berat nol.
+ */
+export const parseDecimal = (text: string | number | null | undefined): number | null => {
+  const normal = String(text ?? "").trim().replace(",", ".");
+  if (!normal) return null;
+  const value = Number(normal);
+  return Number.isFinite(value) ? value : null;
+};

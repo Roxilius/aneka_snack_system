@@ -95,9 +95,18 @@ describe("productToForm", () => {
     expect(productToForm(product).skuMode).toBe("manual");
   });
 
-  it("angka menjadi string agar cocok dengan input bertopeng", () => {
+  /**
+   * Angka masuk form SUDAH bertopeng titik-ribuan, bukan sekadar jadi string.
+   *
+   * Versi sebelumnya memakai `String(product.basePrice)` dan test ini mengunci "15000"
+   * — padahal isiannya menampilkan "15.000" begitu pengguna mengetik. Akibatnya produk
+   * lama dan produk yang baru diketik terlihat berbeda di form yang sama, dan topengnya
+   * baru menyala setelah isian disentuh. `owner/pricing/selectors.ts` sudah benar sejak
+   * awal; berkas ini yang tertinggal.
+   */
+  it("angka masuk form sudah bertopeng titik-ribuan", () => {
     const form = productToForm(product);
-    expect(form.basePrice).toBe("15000");
+    expect(form.basePrice).toBe("15.000");
     expect(form.lowStockThreshold).toBe("30");
   });
 

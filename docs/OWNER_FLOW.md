@@ -16,9 +16,9 @@
 | 1.0 | 27 Mei 2026 | Initial draft — 22 fitur owner (15 eksisting + 7 baru) |
 | 1.1 | 19 Juli 2026 | Penyesuaian mengikuti pendalaman alur bisnis — lihat [PRD.md](PRD.md), [DB_SCHEMA.md](DB_SCHEMA.md), [API_CONTRACT.md](API_CONTRACT.md) |
 
-Beberapa catatan dari pendalaman alur bisnis (Juli 2026) yang menyangkut sisi owner. Saat trip ditutup, sisi stok (opname van, pengembalian barang, pencatatan barang rusak) dikerjakan gudang, sedangkan owner yang menutup trip dan mencocokkan setoran — angka yang seharusnya disetor dihitung sistem dari tunai penjualan dikurangi biaya dan refund tunai, lalu dibandingkan dengan uang fisik.
+Beberapa catatan dari pendalaman alur bisnis (Juli 2026) yang menyangkut sisi owner. Saat trip ditutup, sisi stok (opname van, pengembalian barang, pencatatan barang rusak) dikerjakan gudang, sedangkan owner yang menutup trip dan mencocokkan setoran — angka yang seharusnya disetor dihitung sistem dari tunai penjualan dikurangi biaya, lalu dibandingkan dengan uang fisik. (Komponen refund dicabut 14 Agu 2026 bersama seluruh fiturnya.)
 
-Untuk refund tunai, uangnya keluar saat sales memberikannya di tempat; persetujuan owner sifatnya sebagai catatan. Refund kredit baru berlaku setelah disetujui. Keputusan produksi tetap di tangan owner berdasarkan peringatan stok menipis, dan gudang yang mengeksekusi. Persetujuan outlet maupun refund jarang terjadi dan bisa didelegasikan lewat pengaturan hak akses.
+Refund **dicabut seluruhnya 14 Agu 2026** (PRD §10.15): retur diselesaikan lewat swap barang, dan penerimaan uang yang salah dicatat dibatalkan lewat void receipt. Keputusan produksi tetap di tangan owner berdasarkan peringatan stok menipis, dan gudang yang mengeksekusi. Persetujuan outlet jarang terjadi dan bisa didelegasikan lewat pengaturan hak akses.
 
 Cakupan MVP juga bertambah: cargo, titip barang, biaya trip, dan setoran kini termasuk di dalamnya. Perlu dicatat bahwa "konsinyasi" berbeda dari "titip barang" (lihat PRD). Status `IN_PROGRESS` yang muncul di dokumen ini mengacu pada status trip, dan itu tetap berlaku.
 
@@ -63,6 +63,13 @@ Dokumen ini melengkapi [PRD.md](PRD.md), [PDD.md](PDD.md), [DB_SCHEMA.md](DB_SCH
 - [DB_SCHEMA.md](DB_SCHEMA.md) — tabel `audit_logs`, `system_settings`, `notifications`, `bulk_imports`.
 - [API_CONTRACT.md](API_CONTRACT.md) — endpoint `/audit-logs/*`, `/system-settings/*`, `/performance/*`, `/notifications/*`, `/reports/*/export`, `/bulk-imports/*`, `/trips/{id}/live-monitor`.
 
+> **Koreksi 12 Agu 2026.** Peta rute di bawah ditulis sebelum layar dibuat, dan dua hal
+> ternyata berbeda dari rancangannya. Pertama, **tak ada `/trips/create`**: membuat trip
+> adalah PANEL di atas daftar (`?new=1`), sama seperti seluruh layar master data — halaman
+> tersendiri memaksa owner kehilangan daftar yang sedang dilihatnya. Kedua, seluruh rute
+> owner berawalan `/owner/*` (grup shell App Router), bukan telanjang seperti tertulis di
+> sini.
+
 ---
 
 ## 2. Persona Owner Recap
@@ -101,18 +108,6 @@ flowchart TD
     InputPrice --> ApproveOnly
     ApproveOnly --> AuditLog1[Log ke audit_logs]
     AuditLog1 --> Dashboard
-
-    NotifType -- Refund pending --> ReviewRefund[Buka detail refund + foto bukti]
-    ReviewRefund --> RefundDecision{Approve / Reject?}
-    RefundDecision -- Approve --> RefundApproved[Update status APPROVED]
-    RefundApproved --> SideEffect{Method?}
-    SideEffect -- CASH --> CashOutflow[Catat outflow di trip closure]
-    SideEffect -- CREDIT --> AddCreditBalance[Tambah customer_credit_balances]
-    CashOutflow --> AuditLog2[Log audit]
-    AddCreditBalance --> AuditLog2
-    RefundDecision -- Reject --> RefundRejected[Update status REJECTED]
-    RefundRejected --> AuditLog2
-    AuditLog2 --> Dashboard
 
     NotifType -- Low stock --> ViewLowStock[Lihat list low-stock items]
     ViewLowStock --> ContactWH[Koordinasi dengan Warehouse<br/>off-system]
@@ -180,9 +175,9 @@ flowchart TD
 | Waktu | Aktivitas | Fitur Terkait |
 |---|---|---|
 | 08:00 | Buka browser, login | F-01 |
-| 08:05 | Lihat badge: "3 outlet pending, 1 refund pending, 5 low-stock" | F-19 |
+| 08:05 | Lihat badge: "3 outlet pending, 5 low-stock, 2 top-up menunggu" | F-19 |
 | 08:10 | Approve 2 outlet baru, sambil set harga produk untuk masing-masing | F-06, F-08 |
-| 08:25 | Review 1 refund Rp 240k (foto bukti), approve dengan method CREDIT | F-11 |
+| 08:25 | Batalkan 1 receipt yang salah dicatat sales (alasan wajib) | F-11 |
 | 08:40 | Buka dashboard, lihat sales kemarin (Rp 28.5jt), top product, low-stock list | F-02 |
 | 09:00 | Buka monitor Trip Aceh (Uda Budi), lihat lokasi GPS, dokumen baru terbit | F-22 |
 | 10:00 | Koordinasi dengan Warehouse via WA tentang low-stock karak kaliang | (off-system) |
@@ -212,7 +207,7 @@ flowchart TD
 | F-08 | Set Outlet-Product Pricing (per-pair) | Sidebar Pricing | FR-PRICE-01, FR-PRICE-03 |
 | F-09 | Bulk update Pricing (CSV) | Sidebar Pricing | FR-PRICE-02 (elaborasi di F-21) |
 | F-10 | Create Trip + assign sales | Sidebar Trip | FR-TRIP-01 |
-| F-11 | Approve / Reject Refund | Sidebar Refund | FR-REFUND-02 |
+| F-11 | Batalkan Receipt Salah Catat (`receipt:void`) | Detail Invoice / Receipt | FR-PAY-09 |
 | F-12 | Forecast + Reorder Suggestion | Sidebar Forecast | FR-FCST-* |
 | F-13 | Lihat Receivable & Outstanding Invoice | Sidebar Receivable | FR-AR-* |
 | F-14 | Lihat FOC Report | Sidebar Laporan | FR-FOC-08 |
@@ -239,11 +234,11 @@ flowchart TD
 ### F-16 Audit Log Viewer
 
 #### Deskripsi
-Owner dapat melihat history modifikasi data sensitif (outlet, harga, user, refund, system settings) dengan filter periode, user, dan tipe action. Setiap entry menampilkan snapshot **before** dan **after** dalam format JSON yang mudah dibaca.
+Owner dapat melihat history modifikasi data sensitif (outlet, harga, user, receipt, system settings) dengan filter periode, user, dan tipe action. Setiap entry menampilkan snapshot **before** dan **after** dalam format JSON yang mudah dibaca.
 
 #### Acceptance Criteria
 - AC-1: Owner dapat akses halaman Audit Log dari sidebar.
-- AC-2: Filter tersedia: tanggal range, user (siapa modify), entity type (outlet/refund/dll), action (CREATE/UPDATE/DELETE/APPROVE).
+- AC-2: Filter tersedia: tanggal range, user (siapa modify), entity type (outlet/receipt/dll), action (CREATE/UPDATE/DELETE/APPROVE).
 - AC-3: Setiap row tampilkan: timestamp, user, action, entity_type + entity_id, ringkasan perubahan (1-line summary).
 - AC-4: Click row → modal tampil before & after JSON side-by-side dengan highlight perbedaan.
 - AC-5: Paginated 50 row per page; sort by timestamp DESC default.
@@ -279,7 +274,7 @@ flowchart LR
 │ 📜   │ ─────────────────────────────────────────────────────────────  │
 │ Audit│  TIMESTAMP         USER       ACTION    ENTITY        SUMMARY  │
 │      │ ─────────────────────────────────────────────────────────────  │
-│      │  2026-05-27 14:30  Hasan      APPROVE   refund RF-0526-001     │
+│      │  2026-05-27 14:30  Hasan      VOID      receipt OR-0526-001    │
 │      │                                          method CASH → APPROVED│
 │      │  2026-05-27 11:15  Hasan      UPDATE    outlet OL-005          │
 │      │                                          price KSB 12k → 13k   │
@@ -443,14 +438,13 @@ Owner melihat ranking sales berdasarkan KPI tertentu untuk periode tertentu. Ber
 ### F-19 Notifikasi In-App
 
 #### Deskripsi
-Owner mendapat notifikasi badge di topbar (bell icon) untuk events: outlet pending approval, refund pending, low stock alert, dan trip sync error. Notifikasi di-pull via polling REST tiap 30 detik (interval konfigurable di System Settings).
+Owner mendapat notifikasi badge di topbar (bell icon) untuk events: outlet pending approval, low stock alert, top-up pending, dan trip sync error. Notifikasi di-pull via polling REST tiap 30 detik (interval konfigurable di System Settings).
 
 #### Tipe Notifikasi
 
 | Type | Trigger | Body Example | Link |
 |---|---|---|---|
 | `OUTLET_PENDING` | Sales create outlet baru | "Outlet baru: Toko Maju Jaya, Medan" | `/outlets/{id}` |
-| `REFUND_PENDING` | Sales submit refund | "Refund Rp 240k untuk Toko Sumber Rejeki" | `/refunds/{id}` |
 | `LOW_STOCK` | qty good < threshold per produk | "Karak Kaliang 100g tinggal 12 (threshold 30)" | `/products/{id}` |
 | `TRIP_SYNC_ERROR` | Sales pending sync >24 jam | "Trip Aceh: 3 transaksi gagal sync" | `/trips/{id}/live-monitor` |
 | `OVERDUE_RECEIVABLE` | Receivable status berubah ke OVERDUE | "Toko ABC: piutang Rp 500k overdue 35 hari" | `/receivables?outletId=...` |
@@ -483,8 +477,8 @@ Owner mendapat notifikasi badge di topbar (bell icon) untuk events: outlet pendi
 │ │ 2 menit lalu                │ │
 │ └─────────────────────────────┘ │
 │ ┌─────────────────────────────┐ │
-│ │ ↩️ Refund Rp 240k pending   │ │
-│ │ Toko Sumber Rejeki          │ │
+│ │ 📦 Top-up menunggu          │ │
+│ │ Trip Aceh — Uda Budi        │ │
 │ │ 15 menit lalu               │ │
 │ └─────────────────────────────┘ │
 │ ┌─────────────────────────────┐ │
@@ -734,43 +728,19 @@ sequenceDiagram
     Web-->>Owner: Snackbar "Outlet disetujui" + redirect ke list
 ```
 
-### 6.2 Owner Approve Refund
+### 6.2 ~~Owner Approve Refund~~ — **DICABUT (14 Agu 2026)**
 
-```mermaid
-sequenceDiagram
-    actor Owner
-    participant Web
-    participant API
-    participant RefundSvc as RefundService
-    participant CreditSvc as CustomerCreditService
-    participant Audit as AuditService
-    participant DB
+Diagram urutannya dihapus, bukan disimpan sebagai rencana. Refund dicabut seluruhnya —
+tabel, izin, endpoint, dan notifikasinya (PRD §10.15). Use case-nya pun sudah dihapus dari
+katalog USE_CASES, bukan disimpan sebagai baris bertanda cabut. Owner tidak punya alur
+persetujuan pengembalian uang sama sekali.
 
-    Owner->>Web: Click notif "Refund Rp 240k pending"
-    Web->>API: GET /refunds/{id}
-    API-->>Web: Refund detail + items + reason + photo
-    Web-->>Owner: Tampil halaman refund detail
-
-    Owner->>Owner: Review foto bukti & reason
-    Owner->>Web: Click "Approve dengan CREDIT"
-    Web->>API: POST /refunds/{id}/approve {notes: "Disetujui"}
-    API->>RefundSvc: approve(refundId, ownerId)
-    RefundSvc->>DB: UPDATE refunds SET status='APPROVED'
-    RefundSvc->>DB: INSERT refund_approvals (decision=APPROVED, decided_by, decided_at)
-    
-    alt method = CREDIT
-        RefundSvc->>CreditSvc: addBalance(outletId, amount=240000)
-        CreditSvc->>DB: UPSERT customer_credit_balances (balance += 240000)
-    else method = CASH
-        Note over RefundSvc: Kas keluar saat sales memberi tunai di tempat, mengurangi kas trip;<br/>persetujuan owner sifatnya catatan/audit
-    end
-    
-    RefundSvc->>Audit: log(entityType='refunds', action='APPROVE', before, after)
-    Audit->>DB: INSERT audit_logs
-    RefundSvc-->>API: RefundDto (status APPROVED)
-    API-->>Web: 200 success
-    Web-->>Owner: Snackbar "Refund disetujui"
-```
+Alur owner yang menyentuh uang kini **tiga**: **menutup trip & mencocokkan setoran**
+(§6.4), **mencatat pembayaran yang masuk rekening owner** (UC-O-29, `receipt:create_office`
+— lahir dari ~2 bulan tanpa trip sementara outlet tetap melunasi lewat transfer), dan
+**membatalkan receipt yang salah dicatat** (UC-O-28, `receipt:void`). Retur barang
+diselesaikan sales di lapangan lewat **swap** — nol uang, jadi tak ada yang perlu
+disetujui owner.
 
 ### 6.3 Owner Monitor Trip Aktif
 
@@ -827,13 +797,11 @@ Sidebar Menu:
 │    └── Bulk Import (→ F-21)                 → /bulk-import/products
 ├── 🛣 Routes                                  → /routes
 │    └── Detail + assign outlets & sales      → /routes/{id}
-├── 🚐 Trips                                  → /trips
-│    ├── Create Trip                          → /trips/create
-│    ├── List (planned/in-progress/closed)    → /trips
-│    └── Live Monitor (→ F-22)                → /trips/{id}/live-monitor
-├── ↩️  Refunds                                → /refunds
-│    ├── Pending Approval                     → /refunds?status=PENDING_APPROVAL
-│    └── Detail                               → /refunds/{id}
+├── 🚐 Trips                                  → /owner/trips
+│    ├── List (planned/in-progress/closed)    → /owner/trips
+│    ├── Create Trip (PANEL, bukan halaman)   → /owner/trips?new=1
+│    ├── Detail + ringkasan & tutup trip      → /owner/trips/{id}
+│    └── Live Monitor (→ F-22, ⏳ T-12)       → /owner/trips/{id}/live-monitor
 ├── 💸 Receivables                            → /receivables
 ├── 📈 Reports & Performance                  → /reports
 │    ├── Sales Report                         → /reports/sales
@@ -880,7 +848,7 @@ Topbar:
 | quotation | read | Lihat quotation |
 | invoice | read | Lihat invoice |
 | receipt | read | Lihat receipt |
-| refund | read, approve | Approve / reject refund |
+| receipt | void | Batalkan receipt yang salah dicatat |
 | expense | read | Lihat expense trip |
 | receivable | read | Lihat piutang |
 | foc | read | Lihat laporan FOC |
@@ -946,8 +914,7 @@ Sebelum sistem go-live, owner UAT minimal:
 - [ ] Bisa login dengan kredensial sendiri
 - [ ] Dashboard tampil data dengan benar
 - [ ] Approve 1 outlet baru → outlet menjadi ACTIVE, audit log tercatat
-- [ ] Approve 1 refund CREDIT → customer_credit_balances bertambah
-- [ ] Approve 1 refund CASH → tercatat di trip closure
+- [ ] Void 1 receipt salah catat → alokasinya dibalik, status invoice dihitung ulang
 - [ ] Set harga outlet-product → harga ter-update untuk sales mobile
 - [ ] Bulk import CSV outlets (10 row) → 8 valid + 2 error, terlihat di preview
 - [ ] Export sales report PDF → file ter-download dengan benar
@@ -955,5 +922,5 @@ Sebelum sistem go-live, owner UAT minimal:
 - [ ] Buka trip live monitor → map & feed tampil
 - [ ] Update system setting `umkm_address` → struk thermal baru pakai alamat baru
 - [ ] Lihat audit log → entry update outlet tercatat dengan benar
-- [ ] Notifikasi badge muncul saat outlet baru / refund pending
+- [ ] Notifikasi badge muncul saat outlet baru / top-up pending
 - [ ] Logout → session berakhir

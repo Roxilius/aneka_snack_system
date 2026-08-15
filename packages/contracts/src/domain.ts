@@ -7,16 +7,28 @@ import {
   ACTIVITY_KINDS,
   ACTIVITY_SERVICE_TYPES,
   ACTIVITY_STATUSES,
+  CARGO_STATUSES,
+  EXPENSE_CATEGORIES,
+  FOC_REASONS,
   INVOICE_STATUSES,
   MOVEMENT_REF_TYPES,
   MOVEMENT_TYPES,
   NOTIFICATION_TYPES,
+  OPNAME_STATUSES,
   OUTLET_STATUSES,
+  PACKAGE_TYPES,
+  QUOTATION_STATUSES,
+  RECEIPT_STATUSES,
+  RECEIVABLE_AGING_STATUSES,
   STOCK_CONDITIONS,
   STOCK_LOCATION_TYPES,
+  TITIP_PLACE_TYPES,
+  TITIP_STATUSES,
+  TOPUP_STATUSES,
   TREND_DIRECTIONS,
+  TRIP_STATUSES,
 } from "@anekasnack/constants";
-import { positiveIntSchema, rupiahSchema, uuidSchema } from "./common";
+import { pageResponseSchema, positiveIntSchema, rupiahSchema, uuidSchema } from "./common";
 
 // z.enum atas const array closed-enum → infer union literal (mis. OutletStatus), bukan string,
 // agar cocok dengan tipe BASE saat di-upsert ke DAO.
@@ -99,6 +111,67 @@ export const receiptCreateSchema = z
   });
 export type ReceiptCreate = z.infer<typeof receiptCreateSchema>;
 
+/**
+ * `POST /receipts/office` (§8.5a, 15 Agu 2026) — outlet membayar LANGSUNG ke rekening
+ * owner, lalu owner mencatatnya di kantor. Mirror `CreateOfficeReceiptRequest.java`.
+ *
+ * **Skema BERDIRI SENDIRI, bukan `receiptCreateSchema` yang dilonggarkan** — dan alasannya
+ * bukan kerapian, melainkan bahwa keduanya menjaga hal yang berlawanan:
+ *
+ * - **Jalur sales (§8.5)** lahir dari TRIP dan WAJIB berbukti: uang berpindah tangan di
+ *   lapangan lalu ikut rekonsiliasi setoran, jadi transfer di sana menuntut `transferRef`
+ *   DAN minimal satu `evidenceUrls`. Melonggarkan aturan itu supaya jalur kantor muat
+ *   berarti jalur sales — yang layarnya belum dibangun — lahir tanpa penjaganya, dan tak
+ *   ada yang akan menyadarinya sampai ada setoran yang tak bisa dicocokkan.
+ * - **Jalur kantor** tak punya trip dan sengaja TANPA bukti unggahan: backend belum punya
+ *   penyimpanan berkas sama sekali (TECH_DEBT T-13), jadi meminta unggahan di sini berarti
+ *   menjanjikan sesuatu yang pasti hilang. `transferRef` adalah SATU-SATUNYA jejak yang
+ *   bisa dijanjikan hari ini, dan ia justru jejak yang bisa dicocokkan ke mutasi rekening.
+ *
+ * **`tripId` sengaja TIDAK ADA di sini — bukan opsional.** Kalau kedua jalur berbagi satu
+ * skema ber-`tripId` opsional, permintaan sales yang KEHILANGAN `tripId` (bug klien, entri
+ * outbox yang rusak) tidak akan ditolak: ia diam-diam berubah jadi kuitansi kantor, dan
+ * uangnya hilang dari rekonsiliasi setoran trip yang seharusnya memuatnya.
+ *
+ * `isWalkIn` juga absen: walk-in selalu terjadi di dalam trip, jadi ia mustahil lahir dari
+ * jalur ini. Batas atas nominal (≤ Σ sisa tagihan invoice terpilih) TIDAK dijaga di sini —
+ * ia baru diketahui setelah invoice-nya dibaca, jadi itu wewenang service.
+ */
+export const officeReceiptCreateSchema = z
+  .object({
+    outletId: uuidSchema,
+    selectedInvoiceIds: z.array(uuidSchema).min(1),
+    cashAmount: rupiahSchema.default(0),
+    transferAmount: rupiahSchema.default(0),
+    transferRef: z.string().optional(),
+    notes: z.string().optional(),
+    /**
+     * Zona (id IANA) tempat pencatatan dilakukan — diisi KLIEN dari perangkatnya, bukan
+     * dibaca server: server berjalan UTC, jadi membacanya di sana membuat setiap kuitansi
+     * mengaku dibuat di UTC.
+     */
+    createdTz: createdTzSchema,
+  })
+  .superRefine((v, ctx) => {
+    if (v.cashAmount + v.transferAmount <= 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Total bayar harus > 0",
+        path: ["cashAmount"],
+      });
+    }
+    // Sengaja `trim()`: kolom terisi spasi lolos `!!v.transferRef` tapi tak merujuk apa pun,
+    // dan itu persis bentuk yang lahir dari isian form yang tersentuh lalu dikosongkan lagi.
+    if (v.transferAmount > 0 && !v.transferRef?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "transferRef wajib bila ada transfer",
+        path: ["transferRef"],
+      });
+    }
+  });
+export type OfficeReceiptCreate = z.infer<typeof officeReceiptCreateSchema>;
+
 // ── Walk-in sale (§10.1) ─────────────────────────────────────────────────────
 export const walkInSaleCreateSchema = z
   .object({
@@ -120,14 +193,6 @@ export const walkInSaleCreateSchema = z
     { message: "Walk-in wajib full payment", path: ["cashAmount"] },
   );
 export type WalkInSaleCreate = z.infer<typeof walkInSaleCreateSchema>;
-
-// ── Refund item (dipakai outbox) ─────────────────────────────────────────────
-export const refundItemSchema = z.object({
-  productId: uuidSchema,
-  qty: positiveIntSchema,
-  unitPrice: rupiahSchema,
-  condition: conditionSchema,
-});
 
 // ── Koleksi read (dipakai validasi /sync/pull, §15.1) ────────────────────────
 /** Data referensi baca-saja — lihat catatan pada `Province` (@anekasnack/types). */
@@ -320,18 +385,73 @@ export const receivableSchema = z.object({
   outletName: z.string().optional(),
   outstandingInvoiceCount: z.number().int(),
   outstandingAmount: rupiahSchema,
-  creditBalance: rupiahSchema,
-  netReceivable: rupiahSchema,
   oldestDueDate: isoDate.nullish(),
   // `PAID` IKUT — outlet lunas maupun yang belum pernah bertransaksi membalas status
   // itu. Tanpanya, setiap outlet sehat gagal validasi kontrak.
   status: z.enum(["PENDING", "PARTIAL", "OVERDUE", "PAID"]),
 });
 
-export const customerCreditBalanceSchema = z.object({
+// ── Umur piutang `GET /receivables/aging` (FR-AR-04) ─────────────────────────
+//
+// Embernya dihitung sejak `invoices.issued_at`, BUKAN sejak jatuh tempo. Σ keempatnya
+// selalu sama dengan `outstandingAmount` — invarian yang dijaga backend, jadi kontrak ini
+// tidak menghitungnya ulang; ia hanya menolak nilai yang mustahil.
+export const receivableAgingBucketsSchema = z.object({
+  days0To30: rupiahSchema,
+  days31To60: rupiahSchema,
+  days61To90: rupiahSchema,
+  over90: rupiahSchema,
+});
+
+/**
+ * Baris daftar umur piutang. Skema TERSENDIRI, bukan `receivableSchema` yang ditambahi
+ * ember — dua perbedaan yang justru menjadi alasannya ada:
+ *
+ * 1. `status` TANPA `PAID`. Daftar ini daftar PEKERJAAN: outlet tanpa piutang tidak
+ *    menjadi baris, sehingga `PAID` mustahil terbit dari sini. Menerimanya "biar aman"
+ *    akan meloloskan daftar-semua-outlet yang diam-diam menggantikannya.
+ * 2. `outletId` WAJIB. Penjualan walk-in tak pernah berutang (quotation → invoice →
+ *    receipt sekali jalan), jadi baris tanpa outlet tidak bisa lahir di sini.
+ *
+ * `outletName` `.nullish()`: outlet yang sudah dihapus tetap punya piutang — yang hilang
+ * hanya namanya, bukan barisnya. `daysOverdue` datang dari backend (jam server memutuskan
+ * ambang 30 hari), dan `.int()` saja tanpa `.nonnegative()` sebab invoice yang belum
+ * jatuh tempo wajar dikirim sebagai null ATAU angka ≤ 0.
+ */
+export const receivableAgingSchema = z.object({
   outletId: uuidSchema,
-  balance: rupiahSchema,
-  lastUpdatedAt: z.string().optional(),
+  outletName: z.string().nullish(),
+  outstandingInvoiceCount: z.number().int().nonnegative(),
+  outstandingAmount: rupiahSchema,
+  oldestDueDate: isoDate.nullish(),
+  daysOverdue: z.number().int().nullish(),
+  status: z.enum(RECEIVABLE_AGING_STATUSES),
+  aging: receivableAgingBucketsSchema,
+});
+
+/**
+ * Rekap dihitung DI DATABASE atas SELURUH hasil filter, bukan atas halaman yang tampil.
+ * Semua nilai uang lewat `rupiahSchema` (nonnegative): `total_amount - paid_amount` pada
+ * invoice `UNPAID`/`PARTIAL` tak pernah negatif, jadi angka negatif di sini menandakan
+ * hitungan backend yang rusak — dan itu memang harus gagal validasi, bukan tampil.
+ */
+export const receivableAgingSummarySchema = z.object({
+  outletCount: z.number().int().nonnegative(),
+  totalOutstanding: rupiahSchema,
+  days0To30: rupiahSchema,
+  days31To60: rupiahSchema,
+  days61To90: rupiahSchema,
+  over90: rupiahSchema,
+});
+
+/**
+ * Amplop `{ content, summary }` — pola yang sama dengan `expenseListSchema`. Bukan
+ * `PageResponse` polos: rekap yang diambil terpisah membuat layar bisa memajang halaman
+ * dan total dari dua keadaan yang berbeda.
+ */
+export const receivableAgingPageSchema = z.object({
+  content: pageResponseSchema(receivableAgingSchema),
+  summary: receivableAgingSummarySchema,
 });
 
 // ── Dashboard owner (§14.1) ──────────────────────────────────────────────────
@@ -389,6 +509,96 @@ export const ownerDashboardSchema = z.object({
   recentOrders: z.array(recentOrderSchema),
 });
 
+/**
+ * Quotation / Stock In Slip (§8.1) — sisi BACA dibuka 14 Agu 2026 bersama halaman detail
+ * kunjungan.
+ *
+ * **`invoice` adalah RINGKASAN, bukan invoice penuh.** Backend mengirim empat field
+ * (`QuotationResponse.InvoiceSummary`); memakai `invoiceSchema` di sini akan menolak
+ * SETIAP quotation ber-invoice, dan kegagalannya baru terlihat saat env diarahkan ke
+ * backend nyata.
+ *
+ * **Item tanpa `productName`**, berbeda dari baris invoice — `QuotationResponse.Item`
+ * memang tak membawanya. Kontrak yang menjanjikannya membuat layar merender "undefined".
+ */
+export const quotationInvoiceSummarySchema = z.object({
+  id: uuidSchema,
+  docNo: z.string(),
+  totalAmount: rupiahSchema,
+  status: invoiceStatusSchema,
+});
+
+export const quotationSchema = z.object({
+  id: uuidSchema,
+  docNo: z.string(),
+  /** Null untuk quotation yang tak lahir dari kunjungan (mis. trip lama). */
+  activityId: uuidSchema.nullish(),
+  outletId: uuidSchema.nullish(),
+  tripId: uuidSchema.nullish(),
+  isWalkIn: z.boolean().optional(),
+  status: z.enum(QUOTATION_STATUSES),
+  isReturned: z.boolean().optional(),
+  subtotal: rupiahSchema,
+  notes: z.string().nullish(),
+  createdAt: z.string().optional(),
+  /**
+   * Baris SEKARANG membawa `productName` (14 Agu 2026) — sebelumnya sengaja tidak, dengan
+   * alasan "layar bisa membacanya dari baris invoice".
+   *
+   * Alasan itu KELIRU tepat pada dokumen yang paling membutuhkannya: quotation
+   * **konsinyasi** berstatus `PENDING` belum punya invoice sama sekali (invoice-nya baru
+   * terbit lewat balance stock, §8.1), sehingga tak ada baris invoice untuk dibaca dan
+   * barangnya cuma tampil sebagai "5 × Rp 27.500". Padahal konsinyasi berarti barang itu
+   * FISIK berada di outlet, dan "apa yang kita titipkan di sana" justru satu-satunya
+   * pertanyaan yang dijawab dokumen ini.
+   */
+  items: z.array(lineItemSchema).optional(),
+  invoice: quotationInvoiceSummarySchema.nullish(),
+  createdTz: createdTzSchema,
+});
+
+// ── Dashboard gudang (§14.2) ─────────────────────────────────────────────────
+
+/**
+ * Satu baris `recentMovements` §14.2.
+ *
+ * SENGAJA bukan `stockMovementSchema`: backend mengirim bentuk yang lebih ramping di
+ * sini (tanpa `docNo`, lokasi asal/tujuan, kondisi, maupun catatan). Memakai skema
+ * penuh akan membuat kontrak menuntut field yang memang tidak pernah datang, sehingga
+ * SELURUH dashboard gagal validasi karena kartu yang paling tidak penting.
+ *
+ * `qty` tanpa `nonnegative()`: penyesuaian opname memang bisa mengurangi.
+ */
+export const warehouseRecentMovementSchema = z.object({
+  id: uuidSchema,
+  productId: uuidSchema,
+  productName: z.string(),
+  qty: z.number().int(),
+  movementType: z.enum(MOVEMENT_TYPES),
+  refType: z.enum(MOVEMENT_REF_TYPES),
+  createdAt: z.string(),
+  createdTz: createdTzSchema,
+});
+
+/**
+ * `todayMovements` menghitung BANYAKNYA KEJADIAN, bukan jumlah barang — karena itu
+ * ketiganya `nonnegative()`, berbeda dari `qty` di atas. Batas "hari ini" ditentukan
+ * backend di zona WIB (`DashboardPeriodRange.ZONE`), bukan di zona pembaca maupun
+ * `createdTz` masing-masing baris: sebuah cacahan butuh SATU jendela, dan batas
+ * per-baris membuat dua mutasi pada detik yang sama jatuh ke hari yang berbeda.
+ */
+export const warehouseDashboardSchema = z.object({
+  totalProducts: z.number().int().nonnegative(),
+  totalStockValue: rupiahSchema,
+  todayMovements: z.object({
+    in: z.number().int().nonnegative(),
+    out: z.number().int().nonnegative(),
+    adjustment: z.number().int().nonnegative(),
+  }),
+  lowStockItems: z.array(lowStockItemSchema),
+  recentMovements: z.array(warehouseRecentMovementSchema),
+});
+
 // ── Stock & Produksi (§9, §11) ───────────────────────────────────────────────
 export const stockBalanceSchema = z.object({
   productId: uuidSchema,
@@ -420,6 +630,40 @@ export const stockMovementSchema = z.object({
   createdTz: createdTzSchema,
 });
 
+/**
+ * Stock opname (§5.4) — hasil hitung fisik satu lokasi.
+ *
+ * `systemQty` ditetapkan SERVER saat opname dibuat (dibaca dari `stock_balances`), bukan
+ * dikirim klien; `discrepancy` kolom generated di DB. Ketiganya ikut di response karena
+ * layar riwayat harus bisa memperlihatkan dasar koreksinya tanpa menghitung ulang —
+ * saldo hari ini sudah berubah oleh koreksi itu sendiri.
+ *
+ * `discrepancy` tanpa `nonnegative()`: selisih KURANG justru temuan yang paling penting.
+ *
+ * `tripId` & `notes` `.nullish()` — keduanya ada di request dan di tabel, tetapi
+ * `StockOpnameResponse` backend TIDAK mengembalikannya. Ditulis longgar supaya kontrak
+ * tidak pecah bila kelak ditambahkan, dan supaya layar tidak menjanjikan keduanya ada.
+ */
+export const stockOpnameItemSchema = z.object({
+  productId: uuidSchema,
+  condition: conditionSchema,
+  systemQty: z.number().int(),
+  actualQty: z.number().int().nonnegative(),
+  discrepancy: z.number().int(),
+});
+
+export const stockOpnameSchema = z.object({
+  id: uuidSchema,
+  docNo: z.string(),
+  locationId: uuidSchema,
+  opnameDate: isoDate,
+  tripId: uuidSchema.nullish(),
+  status: z.enum(OPNAME_STATUSES),
+  notes: z.string().nullish(),
+  items: z.array(stockOpnameItemSchema),
+  createdTz: createdTzSchema,
+});
+
 export const productionBatchSchema = z.object({
   id: uuidSchema,
   docNo: z.string(),
@@ -433,12 +677,26 @@ export const productionBatchSchema = z.object({
 });
 
 // ── Forecast produk (§14.4) ──────────────────────────────────────────────────
+/**
+ * `movingAverage30` dan `estimatedDaysCover` INTEGER, meski keduanya rata-rata.
+ *
+ * Dulu keduanya `z.number()` longgar dengan alasan "rata-rata bukan uang, memaksakan
+ * integer akan membulatkan 0,3 hari jadi 0 hari". Alasan itu gugur: `ForecastServiceImpl`
+ * sudah membulatkan DI SUMBERNYA — `Math.ceil` untuk rata-rata (supaya 0,4/hari tidak
+ * jatuh ke 0 lalu terbaca "aman selamanya") dan pembagian integer untuk daysCover. Pecahan
+ * yang dikhawatirkan itu tidak pernah bisa keluar dari backend, sehingga kontrak longgar
+ * tidak melindungi apa pun — ia hanya membuat fixture mock berdesimal lolos diam-diam dan
+ * memajang "0,34 hari" yang mustahil muncul di mode backend nyata.
+ *
+ * `estimatedDaysCover` juga bisa bernilai SENTINEL 999 (`DAYS_COVER_CAP`) saat produk
+ * praktis tak pernah terjual. Itu bukan angka hari — layar wajib menerjemahkannya.
+ */
 export const productForecastSchema = z.object({
   productId: uuidSchema,
   productName: z.string(),
-  movingAverage30: z.number(),
+  movingAverage30: z.number().int(),
   currentStock: z.number().int(),
-  estimatedDaysCover: z.number(),
+  estimatedDaysCover: z.number().int(),
   reorderSuggestion: z
     .object({ qty: positiveIntSchema, urgency: z.enum(["LOW", "MEDIUM", "HIGH"]) })
     .nullish(),
@@ -473,4 +731,541 @@ export const notificationSchema = z.object({
 export const notificationFeedSchema = z.object({
   unreadCount: z.number().int().nonnegative(),
   items: z.array(notificationSchema),
+});
+
+// ── Lokasi stok (§5.5) ───────────────────────────────────────────────────────
+/**
+ * `metadata` milik entity backend sengaja TIDAK ikut: satu-satunya pemakainya adalah
+ * lokasi titip, isinya JSON bebas, dan layar mana pun yang menampilkannya akan mulai
+ * bergantung pada bentuk yang justru dibiarkan bebas (`StockLocationResponse`).
+ */
+export const stockLocationSchema = z.object({
+  id: uuidSchema,
+  type: z.enum(STOCK_LOCATION_TYPES),
+  name: z.string(),
+  /** Hanya terisi bila `type === "VAN"` — sales pemilik van itu. */
+  ownerUserId: uuidSchema.nullish(),
+  /**
+   * WAJIB. Dropdown "lokasi van" pada form Buat trip menyaring van nonaktif, dan
+   * field yang boleh absen membuat penyaringan itu diam-diam meloloskan semuanya.
+   */
+  isActive: z.boolean(),
+});
+
+/** `GET /stock/locations` membalas List polos — instalasi ini punya dua baris lokasi. */
+export const stockLocationListSchema = z.array(stockLocationSchema);
+
+// ── Trip, muat van, cargo, top-up, titip (§6) ────────────────────────────────
+const tripStatusSchema = z.enum(TRIP_STATUSES);
+
+/**
+ * Satu KEMASAN dalam packing list — bukan satu baris ledger stok.
+ *
+ * `productId` sengaja TIDAK dipaksa unik antar baris: dua kardus berisi produk yang
+ * sama adalah bentuk paling lazim di gudang, dan stok menerimanya sebagai SATU
+ * movement agregat. Kontrak yang menuntut keunikan akan menolak dokumen yang benar.
+ */
+export const packingListItemSchema = z.object({
+  /** Ada pada respons (baris tersimpan), tak ada pada payload kirim. */
+  id: uuidSchema.optional(),
+  packageLabel: z.string().nullish(),
+  packageType: z.enum(PACKAGE_TYPES),
+  productId: uuidSchema,
+  qty: positiveIntSchema,
+  condition: conditionSchema,
+  /** Kilogram — PECAHAN, tidak boleh ikut aturan integer Rupiah. */
+  weightKg: z.number().nullish(),
+});
+
+/**
+ * `TripResponse` (§6.1). `routeName`/`salesUserName` dilengkapi backend secara BATCH
+ * dan boleh null bila rujukannya sudah tidak ada — layar menampilkan id-nya sebagai
+ * cadangan alih-alih menjatuhkan barisnya.
+ */
+export const tripSchema = z.object({
+  id: uuidSchema,
+  routeId: uuidSchema,
+  routeName: z.string().nullish(),
+  salesUserId: uuidSchema,
+  salesUserName: z.string().nullish(),
+  /** WAJIB: `trips.van_location_id` NOT NULL (V009), `@NotNull` di request. */
+  vanLocationId: uuidSchema,
+  status: tripStatusSchema,
+  plannedStartDate: isoDate,
+  plannedEndDate: isoDate.nullish(),
+  /** Null selama `PLANNED`: terisi sebagai AKIBAT muat van, bukan aksi "Mulai trip". */
+  actualStartAt: z.string().nullish(),
+  actualEndAt: z.string().nullish(),
+  notes: z.string().nullish(),
+  createdTz: createdTzSchema,
+});
+
+/**
+ * `TripDetailResponse.Summary` (§6.1) — agregat BERJALAN.
+ *
+ * Semua bertipe `z.number().int()`, BUKAN `rupiahSchema`: `expectedDeposit` =
+ * `totalCashCollected − totalExpense` dan selama sisi tulis penjualan belum ada
+ * (TECH_DEBT T-2) hasilnya NEGATIF — sales sudah mengeluarkan uang, belum menyetor
+ * apa pun. `rupiahSchema` yang nonnegative akan menolak keadaan yang justru baku.
+ */
+export const tripSummarySchema = z.object({
+  totalSales: z.number().int(),
+  totalCashCollected: z.number().int(),
+  totalTransferCollected: z.number().int(),
+  totalOutstandingReceivable: z.number().int(),
+  totalExpense: z.number().int(),
+  expectedDeposit: z.number().int(),
+});
+
+/** `GET /trips/{id}` — trip beserta ringkasan berjalannya. */
+export const tripDetailSchema = tripSchema.extend({ summary: tripSummarySchema });
+
+/**
+ * `VanLoadingResponse` (§6.1). `tripStatus` ikut karena muat van MENGUBAHNYA menjadi
+ * `IN_PROGRESS` sebagai akibat — tanpa itu layar gudang harus memuat ulang trip hanya
+ * untuk mengetahui apa yang baru saja dilakukannya sendiri.
+ */
+export const vanLoadingSchema = z.object({
+  id: uuidSchema,
+  tripId: uuidSchema,
+  tripStatus: tripStatusSchema,
+  /**
+   * Terisi pada response CREATE, null pada riwayat (`GET /trips/{id}/van-loadings`).
+   *
+   * Gudang asal tidak pernah disimpan di `trip.trip_van_loadings` — ia hanya hidup di
+   * movement yang lahir dari dokumen ini. Backend memilih mengaku tidak tahu daripada
+   * menebaknya dari "gudang satu-satunya", yang akan membuat riwayat diam-diam salah
+   * lokasi begitu gudang kedua dibuka. Karena itu layar tak boleh memajangnya.
+   */
+  sourceLocationId: uuidSchema.nullish(),
+  vanLocationId: uuidSchema,
+  loadedAt: z.string(),
+  notes: z.string().nullish(),
+  items: z.array(packingListItemSchema),
+  createdTz: createdTzSchema,
+});
+
+/** `TripClosureResponse` (§6.1) — rekap final, angka boleh nol tapi tak boleh pecahan. */
+export const tripClosureSchema = z.object({
+  id: uuidSchema,
+  docNo: z.string(),
+  tripId: uuidSchema,
+  totalSales: z.number().int(),
+  totalCashCollected: z.number().int(),
+  totalTransferCollected: z.number().int(),
+  totalOutstandingReceivable: z.number().int(),
+  totalExpense: z.number().int(),
+  cashDeposited: rupiahSchema,
+  closedAt: z.string(),
+  createdTz: createdTzSchema,
+});
+
+/**
+ * `CargoShipmentResponse` (§6.2).
+ *
+ * `CARGO_STATUSES` hanya memuat `IN_TRANSIT`/`PICKED_UP`/`CANCELED` — **tidak ada
+ * `ARRIVED`** (dibuang 19 Jul 2026). Gudang tak punya cara mengetahui kapan barang
+ * tiba di loket, jadi status itu akan selalu diisi tebakan; kontrak ikut menolaknya
+ * supaya ia tidak diam-diam kembali lewat fixture mock.
+ */
+export const cargoShipmentSchema = z.object({
+  id: uuidSchema,
+  docNo: z.string(),
+  tripId: uuidSchema,
+  topupRequestId: uuidSchema.nullish(),
+  expedition: z.string().nullish(),
+  trackingNo: z.string().nullish(),
+  destinationCity: z.string().nullish(),
+  destinationLoket: z.string().nullish(),
+  shippedAt: z.string().nullish(),
+  estimatedArrivalAt: z.string().nullish(),
+  /** Dasar tarif ekspedisi, bukan angka stok — kilogram, boleh pecahan. */
+  totalWeightKg: z.number().nullish(),
+  status: z.enum(CARGO_STATUSES),
+  notes: z.string().nullish(),
+  items: z.array(packingListItemSchema),
+  createdTz: createdTzSchema,
+});
+
+/**
+ * `CargoPickupResponse` (§6.2) — hasil sales mengambil kiriman di loket.
+ *
+ * Tidak membawa `titipItems`: sisa yang tak muat di van adalah dokumen TERSENDIRI
+ * (`POST /stock/titips` dengan `sourceLocationId` = lokasi transit cargo), bukan bagian
+ * dari pengambilan. Menggabungkannya akan membuat satu dokumen memindahkan stok ke dua
+ * arah sekaligus, dan riwayatnya tak lagi bisa menjawab "berapa yang benar-benar naik van".
+ */
+export const cargoPickupSchema = z.object({
+  id: uuidSchema,
+  shipmentId: uuidSchema,
+  /** Selalu `PICKED_UP` sesudah berhasil — dibawa agar layar tak perlu memuat ulang. */
+  shipmentStatus: z.enum(CARGO_STATUSES),
+  vanLocationId: uuidSchema,
+  pickedAt: z.string(),
+  notes: z.string().nullish(),
+  /**
+   * Diterima per (produk, kondisi) — BUKAN per kemasan. Barang yang dibuka di loket
+   * sudah kehilangan identitas kardusnya, dan memaksa label di sini berarti sales
+   * mengarang nomor kemasan yang tak lagi bisa dicocokkan dengan apa pun.
+   */
+  receivedItems: z.array(
+    z.object({ productId: uuidSchema, qty: positiveIntSchema, condition: conditionSchema }),
+  ),
+  createdTz: createdTzSchema,
+});
+
+export const topupRequestItemSchema = z.object({
+  id: uuidSchema.optional(),
+  productId: uuidSchema,
+  productName: z.string().nullish(),
+  qty: positiveIntSchema,
+  /**
+   * WAJIB meski masih 0. Ia dipajang berdampingan dengan `qty` supaya "terpenuhi
+   * sebagian" terbaca sebagai ANGKA, bukan hanya label status — dan field yang boleh
+   * absen membuat permintaan yang baru masuk menampilkan "— dari 120".
+   */
+  fulfilledQty: z.number().int().nonnegative(),
+});
+
+/**
+ * `TopupRequestResponse` (§6.3). Status bergerak SENDIRI ke `FULFILLED`/
+ * `PARTIALLY_FULFILLED` saat gudang menerbitkan cargo yang menyebut permintaan ini;
+ * satu-satunya aksi manual adalah `REJECTED` (alasan wajib di sisi backend).
+ */
+export const topupRequestSchema = z.object({
+  id: uuidSchema,
+  tripId: uuidSchema,
+  requestedByUserId: uuidSchema,
+  requestedByUserName: z.string().nullish(),
+  /** USULAN loket tujuan, bukan keputusan — gudang yang menetapkan tujuan aktual. */
+  destination: z.string().nullish(),
+  notes: z.string().nullish(),
+  status: z.enum(TOPUP_STATUSES),
+  rejectReason: z.string().nullish(),
+  /** Cargo yang memenuhi; null selama `PENDING`/`REJECTED`. */
+  cargoShipmentId: uuidSchema.nullish(),
+  requestedAt: z.string(),
+  items: z.array(topupRequestItemSchema),
+  createdTz: createdTzSchema,
+});
+
+export const stockTitipItemSchema = z.object({
+  id: uuidSchema.optional(),
+  packageLabel: z.string().nullish(),
+  packageType: z.enum(PACKAGE_TYPES).optional(),
+  productId: uuidSchema,
+  productName: z.string().nullish(),
+  condition: conditionSchema,
+  qty: positiveIntSchema,
+  /**
+   * Sudah terambil kembali; `qty - pickedQty` adalah sisanya. Boleh absen (belum
+   * pernah diambil), tapi tak boleh negatif.
+   */
+  pickedQty: z.number().int().nonnegative().nullish(),
+  weightKg: z.number().nullish(),
+});
+
+/**
+ * `StockTitipResponse` (§6.4). **Titip = parkir stok**, BUKAN konsinyasi.
+ *
+ * `status` tetap `OPEN` selama masih ada sisa di baris mana pun — termasuk setelah
+ * tripnya DITUTUP (UC-O-17 Alt-A). Barang perusahaan yang masih berada di tempat orang
+ * lain tidak boleh hilang dari daftar hanya karena tripnya selesai.
+ */
+export const stockTitipSchema = z.object({
+  id: uuidSchema,
+  tripId: uuidSchema,
+  sourceLocationId: uuidSchema,
+  titipLocationId: uuidSchema,
+  /** Dibawa ulang agar layar tak perlu memanggil daftar lokasi demi satu label. */
+  titipPlaceName: z.string().nullish(),
+  titipedAt: z.string(),
+  notes: z.string().nullish(),
+  status: z.enum(TITIP_STATUSES),
+  items: z.array(stockTitipItemSchema),
+  createdTz: createdTzSchema,
+});
+
+/**
+ * `TitipPickupResponse` (§6.4) — pengambilan titipan, boleh SEBAGIAN.
+ *
+ * `titipStatus` ikut dibawa karena ia bergerak sebagai AKIBAT: `PICKED_UP` hanya saat
+ * seluruh baris habis. Tanpa itu layar harus memuat ulang titipnya hanya untuk tahu
+ * apakah yang barusan diambil sudah menutup dokumennya.
+ */
+export const titipPickupSchema = z.object({
+  titipId: uuidSchema,
+  titipStatus: z.enum(TITIP_STATUSES),
+  vanLocationId: uuidSchema,
+  pickedAt: z.string(),
+  notes: z.string().nullish(),
+  items: z.array(
+    z.object({
+      /** Baris titip, BUKAN produk: satu produk boleh punya beberapa baris (dua kardus). */
+      titipItemId: uuidSchema,
+      productId: uuidSchema,
+      qty: positiveIntSchema,
+      pickedQty: z.number().int().nonnegative(),
+      remainingQty: z.number().int().nonnegative(),
+    }),
+  ),
+  createdTz: createdTzSchema,
+});
+
+// ── Biaya trip (§12) ─────────────────────────────────────────────────────────
+export const expenseSchema = z.object({
+  id: uuidSchema,
+  docNo: z.string(),
+  tripId: uuidSchema,
+  category: z.enum(EXPENSE_CATEGORIES),
+  /** Positif: biaya bernilai nol bukan pengeluaran, dan backend menolaknya (`@Positive`). */
+  amount: positiveIntSchema,
+  photoUrl: z.string().nullish(),
+  spentAt: z.string(),
+  notes: z.string().nullish(),
+  createdTz: createdTzSchema,
+});
+
+/**
+ * Rekap `GET /expenses` (§12.2) — dihitung DI DATABASE (`group by`) atas SELURUH hasil
+ * filter, bukan atas halaman yang sedang tampil.
+ *
+ * `byCategory` PARSIAL: backend hanya menyertakan kategori yang benar-benar punya
+ * pengeluaran, jadi trip tanpa biaya penginapan tak membawa kunci `LODGING` sama
+ * sekali. Menuntut ketujuh kunci akan menolak hampir semua trip nyata.
+ */
+export const expenseListSummarySchema = z.object({
+  totalAmount: rupiahSchema,
+  /**
+   * `partialRecord`, BUKAN `record`. Di Zod 4 `z.record` berkunci enum bersifat
+   * EKSAUSTIF — ia menuntut ketujuh kategori hadir, sehingga trip tanpa biaya
+   * penginapan (yakni hampir semua trip) akan ditolak. Kuncinya tetap terbatas pada
+   * katalog, jadi kategori karangan tetap gagal validasi.
+   */
+  byCategory: z.partialRecord(z.enum(EXPENSE_CATEGORIES), z.number().int()),
+});
+
+/**
+ * Amplop `GET /expenses`: daftar + rekapnya berdampingan.
+ *
+ * Bukan `PageResponse` polos — rekap HARUS menyertai daftarnya, dan menaruhnya di
+ * permintaan terpisah berarti layar bisa menampilkan halaman dan rekap dari dua
+ * keadaan yang berbeda.
+ */
+export const expenseListSchema = z.object({
+  content: pageResponseSchema(expenseSchema),
+  summary: expenseListSummarySchema,
+});
+
+// ── Payload mutasi lapangan sales (§15.3) ────────────────────────────────────
+//
+// Kelima skema di bawah memvalidasi apa yang DIKIRIM mobile, bukan apa yang dibalas
+// server. Ia dipakai SEBELUM entri masuk outbox, dan itulah seluruh alasannya ada:
+// begitu payload tersimpan di antrean, satu-satunya yang menemukan cacatnya adalah
+// server — 5× percobaan kemudian, jauh dari layar yang bisa memperbaikinya, dan
+// seringkali saat sales sudah pindah outlet. Menolak di titik pencatatan berarti orang
+// yang tahu jawabannya masih berdiri di depan barangnya.
+//
+// Semuanya membawa `createdTz` karena SETIAP request DTO backend menuntutnya
+// (`@NotBlank @ValidTimeZone`), dan klien-lah yang mengirimnya — bukan server. Server
+// berjalan di UTC (`UtcTimeZoneVerifier`), jadi zona yang dibaca di sana akan membuat
+// dokumen tampil 7 jam meleset dari kejadiannya.
+
+/** `POST /expenses` (§12.1). */
+export const createExpensePayloadSchema = z.object({
+  tripId: uuidSchema,
+  category: z.enum(EXPENSE_CATEGORIES),
+  /** `@Positive` di backend: biaya nol bukan pengeluaran. */
+  amount: positiveIntSchema,
+  /** Opsional — backend memakai waktu sekarang bila absen. */
+  spentAt: z.string().nullish(),
+  notes: z.string().nullish(),
+  createdTz: createdTzSchema,
+});
+
+/** `POST /topup-requests` (§6.3) — permintaan, TIDAK menggerakkan stok apa pun. */
+export const createTopupPayloadSchema = z.object({
+  tripId: uuidSchema,
+  /** USULAN loket, `@Size(max = 200)`; gudang yang menetapkan tujuan sebenarnya. */
+  destination: z.string().max(200).nullish(),
+  notes: z.string().nullish(),
+  /** `@NotEmpty`: permintaan tanpa barang tak punya arti bagi gudang. */
+  items: z.array(z.object({ productId: uuidSchema, qty: positiveIntSchema })).min(1),
+  createdTz: createdTzSchema,
+});
+
+/** `POST /cargo/shipments/{id}/pickup` (§6.2) — id shipment ada di URL, bukan di body. */
+export const cargoPickupPayloadSchema = z.object({
+  pickedAt: z.string().nullish(),
+  notes: z.string().nullish(),
+  receivedItems: z
+    .array(z.object({ productId: uuidSchema, qty: positiveIntSchema, condition: conditionSchema }))
+    .min(1),
+  createdTz: createdTzSchema,
+});
+
+/**
+ * `POST /stock/titips` (§6.4).
+ *
+ * `titipPlace` dikirim sebagai NAMA + jenis, bukan `titipLocationId`: tempat penitipan
+ * tak pernah didaftarkan lebih dulu — server membuat-atau-menemukan lokasi
+ * `CARGO_TITIP`-nya dari nama itu. Menuntut id di sini berarti sales harus mendaftarkan
+ * warung tempat ia menitip sebelum boleh menitip.
+ */
+export const createTitipPayloadSchema = z.object({
+  tripId: uuidSchema,
+  /** Van, atau lokasi transit cargo bila sisa kiriman langsung dititipkan di loket. */
+  sourceLocationId: uuidSchema,
+  titipPlace: z.object({
+    name: z.string().min(1).max(100),
+    type: z.enum(TITIP_PLACE_TYPES),
+  }),
+  titipedAt: z.string().nullish(),
+  notes: z.string().nullish(),
+  /**
+   * Packing list — beberapa baris untuk produk yang SAMA adalah bentuk yang benar
+   * (dua kardus), dan pengagregasiannya jadi movement per (produk, kondisi) urusan
+   * backend. `id` dibuang: baris ini belum pernah ada di server.
+   */
+  items: z.array(packingListItemSchema.omit({ id: true })).min(1),
+  createdTz: createdTzSchema,
+});
+
+/** `POST /stock/titip-pickups` (§6.4) — boleh sebagian. */
+export const titipPickupPayloadSchema = z.object({
+  titipId: uuidSchema,
+  pickedAt: z.string().nullish(),
+  notes: z.string().nullish(),
+  /**
+   * Menunjuk `titipItemId`, BUKAN `productId`: satu produk boleh punya beberapa baris
+   * titip (dua kardus di dua tempat berbeda), sehingga produk saja tidak cukup untuk
+   * mengetahui baris mana yang berkurang.
+   */
+  items: z.array(z.object({ titipItemId: uuidSchema, qty: positiveIntSchema })).min(1),
+  createdTz: createdTzSchema,
+});
+
+// ── FOC / barang gratis (§10.A) ──────────────────────────────────────────────
+export const focPhotoSchema = z.object({
+  id: uuidSchema,
+  photoUrl: z.string(),
+});
+
+/**
+ * Satu pemberian barang gratis, dibuka 14 Agu 2026 bersama kartu FOC di detail
+ * kunjungan (UC-O-18a) dan laporan FOC owner (UC-O-22).
+ *
+ * `totalValue` adalah nilai INFORMASI (Σ qty × harga saat itu), **bukan pendapatan** —
+ * ia tidak pernah masuk hitungan penjualan mana pun. Skema ini tetap memvalidasinya
+ * sebagai rupiah integer supaya layar tak perlu menebak satuannya.
+ *
+ * Dua field yang sengaja `nullish` dan mudah salah diketatkan:
+ * - `outletId`/`outletName` — null pada FOC walk-in; pembeli perorangan di depan van
+ *   memang tak punya outlet, dan DDL-nya MEMAKSA null (`foc_walk_in_or_outlet`).
+ * - `activityId` — null hanya untuk baris warisan; sejak walk-in pun berupa activity,
+ *   setiap FOC baru lahir dari sebuah kunjungan.
+ */
+export const focTransactionSchema = z.object({
+  id: uuidSchema,
+  docNo: z.string(),
+  activityId: uuidSchema.nullish(),
+  outletId: uuidSchema.nullish(),
+  outletName: z.string().nullish(),
+  tripId: uuidSchema,
+  isWalkIn: z.boolean(),
+  recipientName: z.string().nullish(),
+  reason: z.enum(FOC_REASONS),
+  totalValue: rupiahSchema,
+  notes: z.string().nullish(),
+  items: z.array(lineItemSchema),
+  photos: z.array(focPhotoSchema),
+  givenAt: z.string(),
+  givenByUserId: uuidSchema,
+  givenByUserName: z.string().nullish(),
+  createdTz: createdTzSchema,
+});
+
+/**
+ * Rekap laporan FOC. `partialRecord`, BUKAN `record` — alasannya sama persis dengan
+ * `expenseListSummarySchema.byCategory`: di Zod 4 `z.record` berkunci enum bersifat
+ * EKSAUSTIF, sehingga periode yang tak punya satu pun `COMPLAINT_COMPENSATION` (yakni
+ * hampir semua periode) akan ditolak. Kuncinya tetap terbatas pada katalog, jadi alasan
+ * karangan tetap gagal validasi.
+ */
+export const focListSummarySchema = z.object({
+  totalValue: rupiahSchema,
+  totalTransactions: z.number().int().nonnegative(),
+  /**
+   * Nilainya **RUPIAH**, bukan cacah transaksi (API_CONTRACT §10.A.2). Keduanya sama-sama
+   * bilangan bulat, jadi salah tafsir di sini tidak pernah gagal validasi — ia cuma
+   * memajang "12" di tempat yang seharusnya berbunyi "Rp 200.000".
+   */
+  byReason: z.partialRecord(z.enum(FOC_REASONS), rupiahSchema),
+});
+
+/** Amplop `GET /foc-transactions`: daftar + rekapnya berdampingan. */
+export const focListSchema = z.object({
+  content: pageResponseSchema(focTransactionSchema),
+  summary: focListSummarySchema,
+});
+
+// ── Kuitansi / penerimaan pembayaran (§8.5) ──────────────────────────────────
+/**
+ * Satu baris alokasi: kuitansi ini menutup invoice mana, sebesar berapa.
+ *
+ * `invoiceStatus` adalah status invoice SETELAH alokasi ini diperhitungkan — dikirim
+ * supaya layar tak perlu memanggil `/invoices` lagi hanya untuk tahu apakah pembayaran
+ * itu melunasi atau menyisakan.
+ */
+export const receiptAllocationSchema = z.object({
+  invoiceId: uuidSchema,
+  invoiceDocNo: z.string().optional(),
+  allocatedAmount: rupiahSchema,
+  invoiceStatus: z.enum(INVOICE_STATUSES).optional(),
+});
+
+/**
+ * `GET /receipts` (§8.5), dibuka 14 Agu 2026 — sebelumnya `sales.receipts` sama sekali
+ * tak punya endpoint baca, sehingga status LUNAS sebuah invoice tak bisa ditelusuri ke
+ * kuitansi mana pun.
+ *
+ * **`allocations` boleh berisi LEBIH DARI SATU baris**, dan itu bentuk yang benar, bukan
+ * kelainan: sales menagih sekali di outlet yang punya beberapa tagihan berjalan, lalu
+ * uangnya dibagi ke invoice tertua lebih dulu. Layar yang hanya merender baris pertama
+ * akan menyembunyikan ke mana sisa uangnya pergi.
+ *
+ * **`status = VOID` TIDAK dibuang dari daftar.** Ini uang: jejak bahwa sebuah penerimaan
+ * pernah dicatat lalu dibatalkan justru bagian yang harus bertahan. Yang wajib
+ * mengabaikannya adalah PERHITUNGAN uang, bukan daftarnya — dan itu urusan backend.
+ */
+export const receiptSchema = z.object({
+  id: uuidSchema,
+  docNo: z.string(),
+  outletId: uuidSchema.nullish(),
+  outletName: z.string().nullish(),
+  /**
+   * `null` pada kuitansi KANTOR (`POST /receipts/office`, 15 Agu 2026): pembayaran outlet
+   * yang masuk langsung ke rekening owner dicatat justru KETIKA tak ada trip. Skema yang
+   * masih menuntutnya akan menolak seluruh kuitansi kantor di boundary — dan gejalanya
+   * bukan satu field kosong, melainkan layar gagal-muat yang menuduh backend melanggar
+   * kontrak.
+   */
+  tripId: uuidSchema.nullish(),
+  isWalkIn: z.boolean(),
+  totalAmount: rupiahSchema,
+  cashAmount: rupiahSchema,
+  transferAmount: rupiahSchema,
+  /** Wajib ada di DDL begitu `transferAmount > 0`; null pada kuitansi tunai murni. */
+  transferRef: z.string().nullish(),
+  notes: z.string().nullish(),
+  receivedAt: z.string(),
+  receivedByUserId: uuidSchema,
+  receivedByUserName: z.string().nullish(),
+  status: z.enum(RECEIPT_STATUSES),
+  voidedAt: z.string().nullish(),
+  voidedByUserName: z.string().nullish(),
+  voidReason: z.string().nullish(),
+  allocations: z.array(receiptAllocationSchema),
+  evidenceUrls: z.array(z.string()).optional(),
+  createdTz: createdTzSchema,
 });

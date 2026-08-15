@@ -48,7 +48,7 @@ export function ChangeMyPasswordDialog({
     watch,
     reset,
     setError,
-    formState: { errors },
+    formState: { errors, isDirty },
   } = useForm<ChangePasswordFormValues>({
     defaultValues: { currentPassword: "", newPassword: "", confirmPassword: "" },
   });
@@ -184,7 +184,7 @@ export function ChangeMyPasswordDialog({
           </div>
 
           <DialogFooter className="mt-4 flex-col gap-2 sm:flex-col sm:space-x-0">
-            <Button type="submit" disabled={pending}>
+            <Button type="submit" disabled={pending || !isDirty}>
               {pending ? (
                 <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
               ) : null}

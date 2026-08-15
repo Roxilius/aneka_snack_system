@@ -14,10 +14,14 @@
 
     <groupId>com.anekasnack</groupId>
     <artifactId>snack-common</artifactId>
-    <!-- 1.2.0: GlobalExceptionHandler memetakan param wajib yang hilang & param salah
+    <!-- 1.3.0: NotificationEvent — amplop generik untuk pemberitahuan lintas modul,
+         dipancarkan lewat ApplicationEventPublisher. Penambahan MURNI (tidak ada
+         perilaku lama yang berubah), tetapi minor bump karena permukaan publiknya
+         bertambah dan konsumen harus mengangkat versinya secara eksplisit.
+         1.2.0: GlobalExceptionHandler memetakan param wajib yang hilang & param salah
          tipe ke 400 ber-`errors.fields` (dulu jatuh ke fallback 500). Perubahan
          PERILAKU yang terlihat klien, jadi minor bump — konsumen upgrade eksplisit. -->
-    <version>1.2.0</version>
+    <version>1.3.0</version>
     <packaging>jar</packaging>
     <name>snack-common</name>
     <description>Library teknis bersama, NOL pengetahuan domain: envelope

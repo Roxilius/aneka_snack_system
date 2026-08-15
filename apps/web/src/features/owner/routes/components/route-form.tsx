@@ -39,7 +39,7 @@ export function RouteForm({
     register,
     handleSubmit,
     setError,
-    formState: { errors },
+    formState: { errors, isDirty },
   } = useForm<RouteFormValues>({
     defaultValues: route ? routeToForm(route) : emptyRouteForm(),
   });
@@ -135,7 +135,7 @@ export function RouteForm({
         >
           Batal
         </Button>
-        <Button type="submit" className="flex-1" disabled={pending}>
+        <Button type="submit" className="flex-1" disabled={pending || !isDirty}>
           {pending ? (
             <>
               <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />

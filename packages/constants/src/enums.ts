@@ -20,10 +20,11 @@ import type {
   Platform,
   QuotationStatus,
   ReceiptStatus,
-  RefundMethod,
-  RefundStatus,
+  ReceivableAgingBucket,
+  ReceivableAgingStatus,
   StockCondition,
   StockLocationType,
+  TitipPlaceType,
   TitipStatus,
   TopupStatus,
   TrendDirection,
@@ -63,9 +64,27 @@ export const ACTIVITY_SERVICE_TYPES: readonly ActivityServiceType[] = ["NORMAL",
 export const RECEIPT_STATUSES: readonly ReceiptStatus[] = ["ACTIVE", "VOID"];
 export const QUOTATION_STATUSES: readonly QuotationStatus[] = ["PENDING", "SUCCESS"];
 export const INVOICE_STATUSES: readonly InvoiceStatus[] = ["UNPAID", "PARTIAL", "PAID", "VOID"];
+/**
+ * Ember umur piutang (FR-AR-04) — saringan di URL layar `owner/receivables`, bukan nilai
+ * kolom. Umurnya dihitung sejak `invoices.issued_at`, BUKAN sejak jatuh tempo, dan Σ
+ * keempat ember selalu sama dengan `outstandingAmount` (invarian yang dijaga backend).
+ */
+export const RECEIVABLE_AGING_BUCKETS: readonly ReceivableAgingBucket[] = [
+  "DAYS_0_30",
+  "DAYS_31_60",
+  "DAYS_61_90",
+  "OVER_90",
+];
+
+/**
+ * SENGAJA tanpa `PAID`, berbeda dari daftar piutang per-outlet (§13.1) yang justru wajib
+ * memuatnya: daftar aging adalah daftar PEKERJAAN — outlet tanpa piutang tidak menjadi
+ * baris, jadi `PAID` mustahil muncul. Dipakai juga oleh `z.enum(...)` di contracts supaya
+ * saringan URL dan kontrak boundary tak bisa menyimpang satu sama lain.
+ */
+export const RECEIVABLE_AGING_STATUSES: readonly ReceivableAgingStatus[] = ["PENDING", "PARTIAL", "OVERDUE"];
+
 export const FOC_REASONS: readonly FocReason[] = ["SAMPLE", "PROMO", "BONUS", "COMPLAINT_COMPENSATION", "OTHER"];
-export const REFUND_METHODS: readonly RefundMethod[] = ["CASH", "CREDIT"];
-export const REFUND_STATUSES: readonly RefundStatus[] = ["PENDING_APPROVAL", "APPROVED", "REJECTED"];
 export const EXPENSE_CATEGORIES: readonly ExpenseCategory[] = [
   "FUEL",
   "FOOD",
@@ -76,6 +95,14 @@ export const EXPENSE_CATEGORIES: readonly ExpenseCategory[] = [
   "OTHER",
 ];
 export const TITIP_STATUSES: readonly TitipStatus[] = ["OPEN", "PICKED_UP"];
+/**
+ * `titipPlace.type` (§6.4) — MIRROR `TitipPlaceKind.java` di `snack-stock-client`.
+ *
+ * Bukan mirror CHECK constraint seperti tetangganya: nilainya hidup di
+ * `stock_locations.metadata` sebagai `{"kind":"..."}`, sebab ia keterangan TEMPAT dan
+ * kolom tersendiri akan memaksa setiap tipe lokasi lain memilikinya kosong.
+ */
+export const TITIP_PLACE_TYPES: readonly TitipPlaceType[] = ["LOKET", "OUTLET", "OTHER"];
 export const TOPUP_STATUSES: readonly TopupStatus[] = [
   "PENDING",
   "FULFILLED",
@@ -84,7 +111,6 @@ export const TOPUP_STATUSES: readonly TopupStatus[] = [
 ];
 export const NOTIFICATION_TYPES: readonly NotificationType[] = [
   "OUTLET_PENDING",
-  "REFUND_PENDING",
   "LOW_STOCK",
   "TRIP_SYNC_ERROR",
   "OVERDUE_RECEIVABLE",

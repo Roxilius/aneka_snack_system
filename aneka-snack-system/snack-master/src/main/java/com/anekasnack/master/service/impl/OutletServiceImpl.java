@@ -10,6 +10,7 @@ import com.anekasnack.master.model.OutletResponse;
 import com.anekasnack.master.repository.OutletRepository;
 import com.anekasnack.master.repository.PriceCodeRepository;
 import com.anekasnack.master.repository.ProvinceRepository;
+import com.anekasnack.master.repository.RouteOutletRepository;
 import com.anekasnack.master.service.OutletService;
 import com.anekasnack.master.service.cache.MasterDataCache;
 import com.anekasnack.common.exception.BusinessException;
@@ -17,6 +18,8 @@ import com.anekasnack.common.paging.PageResponses;
 import com.anekasnack.platform.client.ErrorCode;
 import com.anekasnack.common.web.PageResponse;
 import com.anekasnack.common.exception.ResourceNotFoundException;
+import com.anekasnack.sales.client.SalesReceivableClient;
+import com.anekasnack.trip.client.TripClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Pageable;
@@ -26,6 +29,7 @@ import tools.jackson.core.type.TypeReference;
 
 import java.time.LocalDateTime;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -51,6 +55,9 @@ public class OutletServiceImpl implements OutletService {
     private final OutletRepository outletRepository;
     private final ProvinceRepository provinceRepository;
     private final PriceCodeRepository priceCodeRepository;
+    private final RouteOutletRepository routeOutletRepository;
+    private final SalesReceivableClient salesReceivableClient;
+    private final TripClient tripClient;
     private final MasterDataCache cache;
 
     @Override
@@ -137,10 +144,52 @@ public class OutletServiceImpl implements OutletService {
         return toResponse(outlet);
     }
 
+    /**
+     * Soft delete outlet — tertahan bila piutangnya belum lunas (API_CONTRACT §4.5,
+     * 14 Agu 2026).
+     *
+     * <p><b>Kenapa guard ini perlu justru karena hapusnya SOFT.</b> Barisnya hanya
+     * ditandai {@code deleted_at} lalu disembunyikan {@code @SQLRestriction} dari setiap
+     * query berikutnya, sedangkan {@code sales.invoices} tidak ikut tersentuh. Akibatnya
+     * bukan baris yatim yang berisik, melainkan sesuatu yang jauh lebih sunyi: tagihannya
+     * tetap muncul di {@code GET /receivables/aging} sebagai baris yang {@code OutletClient}
+     * tak bisa lagi terjemahkan namanya — pekerjaan penagihan yang tak bisa dikenali dari
+     * layar mana pun, dan uangnya nyata.</p>
+     *
+     * <p>Ditanyakan lewat {@code SalesReceivableClient}, bukan join: FK lintas modul
+     * sengaja dilepas (PDD §2.4.2), jadi kontrak client adalah satu-satunya jalur sah
+     * master mengetahui keadaan di schema {@code sales}. Bentuknya menirukan guard yang
+     * SUDAH ada — {@code RouteServiceImpl.delete} lewat
+     * {@code TripClient.existsActiveByRouteId} — hanya berganti modul tujuan.</p>
+     *
+     * <p><b>Guard KEDUA menyusul 15 Agu 2026: trip aktif kini ikut menahan.</b> Blok ini
+     * dulu menutup dengan "trip aktif sengaja TIDAK ikut menahan" — outlet yang selalu
+     * bayar tunai karena itu tetap bisa dihapus di tengah perjalanan, dan perhentian di
+     * rute yang sedang disusuri sales kehilangan namanya. Kedua guard merusak hal yang
+     * sama lewat pintu berbeda; yang membedakan hanya apa yang harus dilakukan pengguna
+     * untuk membukanya, dan karena itu kodenya pun dua.</p>
+     */
     @Override
     @Transactional
     public void delete(UUID id) {
         Outlet outlet = find(id);
+        if (salesReceivableClient.hasOutstandingReceivable(id)) {
+            /*
+             * 422 ber-kode SENDIRI, bukan VALIDATION_FAILED seperti pada hapus rute:
+             * bentuk permintaannya sah sepenuhnya, yang belum terpenuhi adalah syarat
+             * bisnisnya — sejajar OUTLET_NOT_PENDING. Kode tersendiri juga yang membuat
+             * layar bisa mengarahkan pengguna ke halaman piutang outlet itu alih-alih
+             * hanya menampilkan kalimat galat.
+             *
+             * Yang menahan HANYA invoice UNPAID/PARTIAL. PAID dan VOID adalah riwayat,
+             * dan menahan penghapusan selamanya hanya karena outlet pernah bertransaksi
+             * membuat outlet lama menumpuk tanpa cara membersihkannya.
+             */
+            throw new BusinessException(ErrorCode.OUTLET_HAS_OUTSTANDING_RECEIVABLE,
+                    "Outlet " + outlet.getName() + " masih punya piutang berjalan, "
+                            + "lunasi dulu sebelum menghapus");
+        }
+        ensureNotOnActiveTrip(outlet);
         outletRepository.delete(outlet);
         // prices ikut: `outletCount` price code yang dipakainya berkurang satu.
         cache.bumpVersion(RES_OUTLETS, RES_ROUTES, RES_PRICES);
@@ -173,6 +222,39 @@ public class OutletServiceImpl implements OutletService {
         return outletRepository.findAllById(outletIds).stream()
                 .map(o -> new OutletClientResponse(o.getId(), o.getName(), o.getStatus().name()))
                 .collect(Collectors.toMap(OutletClientResponse::id, r -> r));
+    }
+
+    /**
+     * Guard kedua hapus outlet: outlet ini masih jadi perhentian trip AKTIF
+     * ({@code PLANNED} + {@code IN_PROGRESS})?
+     *
+     * <p><b>Dirakit DI SINI, bukan ditanyakan sebagai satu pertanyaan ke modul trip.</b>
+     * {@code trip.trips} menunjuk RUTE, bukan outlet — modul trip tidak menyimpan satu pun
+     * {@code outlet_id} — jadi {@code TripClient.existsActiveByOutletId} mustahil ada tanpa
+     * trip lebih dulu bertanya balik ke master. Hubungan outlet→rute justru dimiliki modul
+     * ini ({@code master.route_outlets}), sehingga arah yang benar: master menerjemahkan
+     * outlet jadi daftar rute, lalu bertanya sekali ke trip.</p>
+     *
+     * <p><b>Sengaja memakai ulang {@code countActiveByRouteIds} yang sudah ada.</b> Untuk
+     * guard, {@code exists} memang lebih hemat daripada {@code group by} penuh — tapi
+     * penghematan itu tidak terasa pada satu outlet yang masuk segelintir rute, sedangkan
+     * ongkosnya nyata: satu method lagi di kontrak lintas modul yang harus dipahami dan
+     * dijaga selamanya. Jangan "mengoptimalkannya" jadi {@code existsActiveByRouteIds}.
+     * Bonusnya, arti "aktif" otomatis tetap SATU dengan guard hapus rute.</p>
+     *
+     * <p>Daftar rute kosong berhenti di sini tanpa menyentuh modul trip sama sekali:
+     * jawabannya sudah pasti, dan {@code in ()} kosong bukan SQL yang sah.</p>
+     */
+    private void ensureNotOnActiveTrip(Outlet outlet) {
+        List<UUID> routeIds = routeOutletRepository.findRouteIdsByOutletId(outlet.getId());
+        if (routeIds.isEmpty()) {
+            return;
+        }
+        if (!tripClient.countActiveByRouteIds(routeIds).isEmpty()) {
+            throw new BusinessException(ErrorCode.OUTLET_HAS_ACTIVE_TRIP,
+                    "Outlet " + outlet.getName() + " sedang jadi perhentian trip berjalan, "
+                            + "tunggu tripnya ditutup sebelum menghapus");
+        }
     }
 
     private Outlet find(UUID id) {

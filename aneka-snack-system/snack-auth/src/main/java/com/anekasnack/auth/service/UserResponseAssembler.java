@@ -36,7 +36,8 @@ public class UserResponseAssembler {
         List<String> permissions = permissionsByRole.computeIfAbsent(
                 user.getRole().getId(), rolePermissionRepository::findPermissionStrings);
         return new UserResponse(user.getId(), user.getEmail(), user.getFullName(), user.getPhone(),
-                new UserResponse.RoleSummary(user.getRole().getName(), permissions),
+                new UserResponse.RoleSummary(
+                        user.getRole().getId(), user.getRole().getName(), permissions),
                 user.isActive(), user.getLastLoginAt(), user.getCreatedAt());
     }
 }

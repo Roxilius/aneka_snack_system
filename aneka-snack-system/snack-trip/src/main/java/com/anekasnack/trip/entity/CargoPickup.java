@@ -40,4 +40,13 @@ public class CargoPickup {
 
     @Column(name = "created_by_user_id", nullable = false)
     private UUID createdByUserId;
+
+    /**
+     * Zona (id IANA) tempat pengambilan ini DICATAT — dikirim klien sales.
+     * {@code pickedAt} tetap UTC. Movement OUT cargo → IN van mewarisi zona di sini,
+     * bukan zona pengirimannya: barang diambil di loket kota tujuan, yang justru paling
+     * mungkin berbeda zona dari gudang yang mengirim.
+     */
+    @Column(name = "created_tz", nullable = false, length = 64)
+    private String createdTz;
 }

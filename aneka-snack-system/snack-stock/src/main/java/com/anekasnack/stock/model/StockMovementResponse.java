@@ -1,8 +1,8 @@
 package com.anekasnack.stock.model;
 
 import com.anekasnack.stock.client.StockCondition;
-import com.anekasnack.stock.entity.StockMovementRef;
-import com.anekasnack.stock.entity.StockMovementType;
+import com.anekasnack.stock.client.StockMovementRef;
+import com.anekasnack.stock.client.StockMovementType;
 
 import java.time.LocalDateTime;
 import java.util.UUID;

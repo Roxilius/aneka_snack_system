@@ -15,11 +15,6 @@ public interface ReceivableSummary {
 
     long getOutstandingAmount();
 
-    long getCreditBalance();
-
-    /** Sudah dikurangi saldo kredit dan tidak pernah negatif. */
-    long getNetReceivable();
-
     /** {@code null} bila tidak ada tagihan berjalan. */
     LocalDate getOldestDueDate();
 

@@ -3,7 +3,7 @@ import Link from "next/link";
 import type { OwnerDashboard } from "@anekasnack/types";
 import { formatCurrency, formatNumber } from "@anekasnack/format";
 import { PERIOD_LABEL, type DashboardPeriod } from "../periods";
-import { KpiCard } from "./kpi-card";
+import { KpiCard } from "@/shared/ui/kpi-card";
 import { SalesDeltaChip } from "./sales-delta-chip";
 import { SalesTrendCard } from "./sales-trend-card";
 import { LowStockCard, RecentOrdersCard, TopProductsCard } from "./dashboard-panels";

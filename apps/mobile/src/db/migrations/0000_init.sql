@@ -76,23 +76,89 @@ CREATE TABLE `receivables` (
 	`outlet_name` text,
 	`outstanding_invoice_count` integer DEFAULT 0 NOT NULL,
 	`outstanding_amount` integer DEFAULT 0 NOT NULL,
-	`credit_balance` integer DEFAULT 0 NOT NULL,
-	`net_receivable` integer DEFAULT 0 NOT NULL,
 	`oldest_due_date` text,
 	`status` text NOT NULL
-);
---> statement-breakpoint
-CREATE TABLE `customer_credit_balances` (
-	`outlet_id` text PRIMARY KEY NOT NULL,
-	`balance` integer DEFAULT 0 NOT NULL,
-	`last_updated_at` text
 );
 --> statement-breakpoint
 CREATE TABLE `trips` (
 	`id` text PRIMARY KEY NOT NULL,
 	`route_id` text NOT NULL,
+	`route_name` text,
 	`outlets_in_route` text NOT NULL,
+	`sales_user_id` text,
+	`sales_user_name` text,
+	`van_location_id` text,
 	`status` text,
+	`planned_start_date` text,
+	`planned_end_date` text,
+	`actual_start_at` text,
+	`actual_end_at` text,
+	`notes` text,
+	`created_tz` text,
 	`is_active` integer DEFAULT false NOT NULL,
+	`synced` integer DEFAULT true NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE `trip_expenses` (
+	`id` text PRIMARY KEY NOT NULL,
+	`doc_no` text,
+	`trip_id` text NOT NULL,
+	`category` text NOT NULL,
+	`amount` integer NOT NULL,
+	`spent_at` text NOT NULL,
+	`notes` text,
+	`created_tz` text NOT NULL,
+	`client_id` text,
+	`synced` integer DEFAULT true NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE `topup_requests` (
+	`id` text PRIMARY KEY NOT NULL,
+	`trip_id` text NOT NULL,
+	`requested_by_user_id` text,
+	`requested_by_user_name` text,
+	`destination` text,
+	`notes` text,
+	`status` text NOT NULL,
+	`reject_reason` text,
+	`cargo_shipment_id` text,
+	`requested_at` text NOT NULL,
+	`items` text NOT NULL,
+	`created_tz` text NOT NULL,
+	`client_id` text,
+	`synced` integer DEFAULT true NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE `cargo_shipments` (
+	`id` text PRIMARY KEY NOT NULL,
+	`doc_no` text NOT NULL,
+	`trip_id` text NOT NULL,
+	`topup_request_id` text,
+	`expedition` text,
+	`tracking_no` text,
+	`destination_city` text,
+	`destination_loket` text,
+	`shipped_at` text,
+	`estimated_arrival_at` text,
+	`total_weight_kg` real,
+	`status` text NOT NULL,
+	`notes` text,
+	`items` text NOT NULL,
+	`created_tz` text NOT NULL,
+	`synced` integer DEFAULT true NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE `stock_titips` (
+	`id` text PRIMARY KEY NOT NULL,
+	`trip_id` text NOT NULL,
+	`source_location_id` text,
+	`titip_location_id` text,
+	`titip_place_name` text,
+	`titiped_at` text NOT NULL,
+	`notes` text,
+	`status` text NOT NULL,
+	`items` text NOT NULL,
+	`created_tz` text NOT NULL,
+	`client_id` text,
 	`synced` integer DEFAULT true NOT NULL
 );

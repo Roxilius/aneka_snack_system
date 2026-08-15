@@ -46,6 +46,15 @@ interface ValidationErrors {
 /**
  * Code → pesan Indonesia. `fallback` (biasanya `message` dari server) dipakai saat
  * code tidak dikenal — code baru dari backend tidak boleh membuat UI kehilangan pesan.
+ *
+ * **Kode BACKEND dipetakan di `@anekasnack/constants` (`ERROR_MESSAGES`), bukan di sini.**
+ * Cabang pertama di bawah sudah membacanya, jadi kode baru yang mendarat di paket itu
+ * langsung punya pesannya tanpa satu baris pun berubah di `apps/web` — mis.
+ * `OUTLET_HAS_OUTSTANDING_RECEIVABLE` (422, penolakan hapus outlet yang masih berpiutang,
+ * UC-O-20 E3). Menyalinnya ke `LOCAL_ERROR_MESSAGES` di bawah hanya melahirkan salinan
+ * kedua kalimat yang sama, DAN salinan yang tak pernah terpakai: cabang `ERROR_MESSAGES`
+ * selalu menang lebih dulu. `LOCAL_ERROR_MESSAGES` khusus kegagalan yang lahir di sisi FE
+ * dan memang tak punya `errors.code` dari backend.
  */
 export function messageForCode(code: string | undefined, fallback?: string): string {
   if (code && code in ERROR_MESSAGES) return ERROR_MESSAGES[code as ErrorCode];
@@ -53,8 +62,29 @@ export function messageForCode(code: string | undefined, fallback?: string): str
   return fallback?.trim() || GENERIC_ERROR_MESSAGE;
 }
 
+/**
+ * Pesan untuk jalur MUTASI (Server Action).
+ *
+ * Berbeda satu hal dari `messageForCode`: `VALIDATION_FAILED` **tanpa** peta
+ * `errors.fields` memakai `message` server apa adanya. Kode itu dipakai backend untuk dua
+ * hal yang sama sekali berbeda — isian yang salah (selalu disertai `fields`, dan sorotan
+ * per-field itulah yang menerangkan) DAN penolakan bisnis yang tak menunjuk isian mana
+ * pun. Contoh yang membuat aturan ini lahir: `POST /trips/{id}/close` menolak dengan
+ * "Van masih berisi 4 pcs; gudang harus mengosongkannya…", satu-satunya keterangan yang
+ * dipunya owner — dan dulu tergantikan "Ada isian yang belum benar" pada dialog yang
+ * seluruh isiannya sudah benar.
+ *
+ * `messageForCode` (jalur BACA, `serverApiGet`) sengaja TIDAK ikut: responsnya tak pernah
+ * membawa `fields`, jadi aturan yang sama di sana akan membuka pesan server untuk seluruh
+ * kegagalan baca — persis yang dihindari katalog §16.2.
+ */
 export function messageFor(res: ApiResponse<unknown>): string {
-  return messageForCode(errorCodeOf(res), res.message);
+  const code = errorCodeOf(res);
+  if (code === ERROR_CODES.VALIDATION_FAILED && !fieldErrorsOf(res)) {
+    const dariServer = res.message?.trim();
+    if (dariServer) return dariServer;
+  }
+  return messageForCode(code, res.message);
 }
 
 /**

@@ -22,8 +22,8 @@ tabel bisa ditemukan di satu tempat, bukan tersebar di tiga berkas.
 | V008 | `seed_initial_stock_data` | 2 lokasi stok |
 | V009 | `initial_trip_schema` | `trip` — trip, muat van, cargo, titip, top-up, biaya |
 | V010 | `seed_initial_trip_data` | 1 trip berjalan |
-| V011 | `initial_sales_schema` | `sales` — kunjungan, quotation, invoice, receipt, refund, FOC |
-| V012 | `seed_initial_sales_data` | Kunjungan berfoto, quotation, invoice, saldo kredit |
+| V011 | `initial_sales_schema` | `sales` — kunjungan, quotation, invoice, receipt, FOC (refund & saldo kredit dihapus 14 Agu 2026, §3.9) |
+| V012 | `seed_initial_sales_data` | 6 kunjungan (6 keadaan berbeda), quotation, invoice, kuitansi (1 invoice & multi-invoice) |
 | V013 | `initial_notification_schema` | `notification` |
 | V014 | `initial_reporting_schema` | `reporting` — audit log, system settings, bulk import |
 | V015 | `seed_initial_reporting_data` | 12 system settings |

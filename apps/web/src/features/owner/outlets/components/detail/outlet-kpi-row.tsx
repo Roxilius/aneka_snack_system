@@ -59,7 +59,7 @@ export function OutletKpiRow({
 
       <Kpi
         label="Piutang berjalan"
-        value={receivable ? formatCurrencyCompact(receivable.netReceivable) : "—"}
+        value={receivable ? formatCurrencyCompact(receivable.outstandingAmount) : "—"}
         note={receivableNote(receivable)}
         // Hanya OVERDUE yang diwarnai: menyorot setiap tagihan berjalan membuat warna
         // merah berhenti berarti apa-apa.

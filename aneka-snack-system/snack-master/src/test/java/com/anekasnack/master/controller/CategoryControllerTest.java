@@ -54,14 +54,20 @@ class CategoryControllerTest extends ControllerTestSupport {
                 .andExpect(jsonPath("$.errors.code").value("AUTH_TOKEN_INVALID"));
     }
 
-    /** Kontrak §4.3: GET terbuka untuk semua user ber-token, tanpa izin khusus. */
+    /**
+     * Sisi BACA dijaga `category:read` sejak V003 §9.11 — sebelumnya kedua endpoint GET
+     * kategori tidak dijaga sama sekali, satu-satunya master data dalam keadaan itu.
+     *
+     * Izinnya diberikan ke KETIGA peran, jadi yang berubah bukan siapa yang boleh melihat
+     * melainkan apakah haknya bisa dicabut tanpa ikut mencabut hak atas produk.
+     */
     @Test
     void getDenganTokenApapunBoleh() throws Exception {
         when(categoryService.list(any(), any())).thenReturn(new PageResponse<>(List.of(sample()),
                 new PageResponse.Metadata(0, 20, 1, 1, true, true, false)));
 
         mockMvc.perform(get("/api/categories")
-                        .header("Authorization", "Bearer " + tokenDenganIzin("SALES_STAFF")))
+                        .header("Authorization", "Bearer " + tokenDenganIzin("SALES_STAFF", "category:read")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].name").value("Keripik"))
                 .andExpect(jsonPath("$.data.metadata.totalElements").value(1));
@@ -74,7 +80,7 @@ class CategoryControllerTest extends ControllerTestSupport {
                 new PageResponse.Metadata(0, 6, 1, 1, true, true, false)));
 
         mockMvc.perform(get("/api/categories").param("search", "krip")
-                        .header("Authorization", "Bearer " + tokenDenganIzin("SALES_STAFF")))
+                        .header("Authorization", "Bearer " + tokenDenganIzin("SALES_STAFF", "category:read")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].name").value("Keripik"));
 
@@ -88,7 +94,7 @@ class CategoryControllerTest extends ControllerTestSupport {
         when(categoryService.get(keripik.id())).thenReturn(keripik);
 
         mockMvc.perform(get("/api/categories/{id}", keripik.id())
-                        .header("Authorization", "Bearer " + tokenDenganIzin("SALES_STAFF")))
+                        .header("Authorization", "Bearer " + tokenDenganIzin("SALES_STAFF", "category:read")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.name").value("Keripik"));
     }
@@ -108,7 +114,7 @@ class CategoryControllerTest extends ControllerTestSupport {
         when(categoryService.create(any(CategoryRequest.class))).thenReturn(sample());
 
         mockMvc.perform(post("/api/categories")
-                        .header("Authorization", "Bearer " + tokenDenganIzin("OWNER", "product:create"))
+                        .header("Authorization", "Bearer " + tokenDenganIzin("OWNER", "category:create"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"Keripik\"}"))
                 .andExpect(status().isCreated())
@@ -120,7 +126,7 @@ class CategoryControllerTest extends ControllerTestSupport {
     @Test
     void postNamaKosongDitolak400Validasi() throws Exception {
         mockMvc.perform(post("/api/categories")
-                        .header("Authorization", "Bearer " + tokenDenganIzin("OWNER", "product:create"))
+                        .header("Authorization", "Bearer " + tokenDenganIzin("OWNER", "category:create"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"\"}"))
                 .andExpect(status().isBadRequest())
@@ -134,7 +140,7 @@ class CategoryControllerTest extends ControllerTestSupport {
                 .thenThrow(new BusinessException(ErrorCode.DUPLICATE_RESOURCE));
 
         mockMvc.perform(post("/api/categories")
-                        .header("Authorization", "Bearer " + tokenDenganIzin("OWNER", "product:create"))
+                        .header("Authorization", "Bearer " + tokenDenganIzin("OWNER", "category:create"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"Keripik\"}"))
                 .andExpect(status().isConflict())

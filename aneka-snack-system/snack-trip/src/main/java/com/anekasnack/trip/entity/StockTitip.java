@@ -61,6 +61,15 @@ public class StockTitip {
     @Column(name = "status", nullable = false, length = 20)
     private StockTitipStatus status = StockTitipStatus.OPEN;
 
+    /**
+     * Zona (id IANA) tempat penitipan ini DICATAT — dikirim klien sales.
+     * {@code titipedAt} tetap UTC. Movement OUT van → IN lokasi titip mewarisi zona di
+     * sini; titip terjadi di tempat arbitrer sepanjang rute yang bisa melintasi batas
+     * zona.
+     */
+    @Column(name = "created_tz", nullable = false, length = 64)
+    private String createdTz;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

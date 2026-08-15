@@ -77,7 +77,7 @@ class ProductionBatchControllerTest extends ControllerTestSupport {
         when(productionBatchService.create(any(), eq(USER_ID))).thenReturn(sample());
 
         mockMvc.perform(post("/api/production-batches")
-                        .header("Authorization", "Bearer " + tokenDenganIzin("WAREHOUSE_STAFF", "stock:movement"))
+                        .header("Authorization", "Bearer " + tokenDenganIzin("WAREHOUSE_STAFF", "production_batch:create"))
                         .header("X-Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isCreated())
@@ -95,7 +95,7 @@ class ProductionBatchControllerTest extends ControllerTestSupport {
         // ketahuan saat itu juga — bukan setelah ratusan dokumen tersimpan dengan zona
         // yang cuma ditebak dan tak bisa dikoreksi belakangan.
         mockMvc.perform(post("/api/production-batches")
-                        .header("Authorization", "Bearer " + tokenDenganIzin("WAREHOUSE_STAFF", "stock:movement"))
+                        .header("Authorization", "Bearer " + tokenDenganIzin("WAREHOUSE_STAFF", "production_batch:create"))
                         .header("X-Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON).content(BODY_TANPA_TZ))
                 .andExpect(status().isBadRequest())
@@ -105,7 +105,7 @@ class ProductionBatchControllerTest extends ControllerTestSupport {
     @Test
     void postBodyInvalidDitolak400() throws Exception {
         mockMvc.perform(post("/api/production-batches")
-                        .header("Authorization", "Bearer " + tokenDenganIzin("WAREHOUSE_STAFF", "stock:movement"))
+                        .header("Authorization", "Bearer " + tokenDenganIzin("WAREHOUSE_STAFF", "production_batch:create"))
                         .header("X-Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"qty\":0}"))

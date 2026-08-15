@@ -8,7 +8,10 @@ import {
   formatDateTime,
   formatPercent,
   formatTime,
+  groupDecimal,
+  groupDigits,
   parseCurrency,
+  parseDecimal,
 } from "./index";
 
 /**
@@ -64,6 +67,61 @@ describe("formatPercent", () => {
 
 describe("parseCurrency", () => {
   it("teks ber-grup → integer", () => expect(parseCurrency("1.000.000")).toBe(1000000));
+});
+
+describe("groupDecimal — topeng isian berat (kg)", () => {
+  /**
+   * Inilah alasan helper ini ada. `groupDigits` membuang semua non-digit, jadi "12,5"
+   * jadi 125 — beratnya sepuluh kali lipat tanpa satu pun tanda bahwa ada yang salah.
+   */
+  it("mempertahankan pecahan, tidak seperti groupDigits", () => {
+    expect(groupDecimal("12,5")).toBe("12,5");
+    expect(groupDigits("12,5")).toBe("125");
+  });
+
+  it("huruf & simbol dibuang", () => {
+    expect(groupDecimal("12abc,5!!")).toBe("12,5");
+    expect(groupDecimal("kg")).toBe("");
+  });
+
+  /** Papan-ketik numerik ponsel mengirim titik; yang dibaca orang Indonesia koma. */
+  it("titik dinormalkan jadi koma", () => {
+    expect(groupDecimal("12.5")).toBe("12,5");
+  });
+
+  /**
+   * "12," adalah keadaan SAH di tengah mengetik "12,5". Membuangnya membuat pemisah
+   * desimal mustahil diketik sama sekali — setiap koma langsung hilang lagi.
+   */
+  it("pemisah di akhir dipertahankan selama mengetik", () => {
+    expect(groupDecimal("12,")).toBe("12,");
+  });
+
+  it("pemisah di awal jadi 0,", () => {
+    expect(groupDecimal(",5")).toBe("0,5");
+  });
+
+  it("pemisah kedua dan seterusnya dibuang", () => {
+    expect(groupDecimal("1,2,3")).toBe("1,23");
+  });
+});
+
+describe("parseDecimal", () => {
+  it("teks ber-koma → number", () => expect(parseDecimal("12,5")).toBe(12.5));
+  it("titik juga diterima", () => expect(parseDecimal("12.5")).toBe(12.5));
+
+  /**
+   * `null`, BUKAN 0: berat opsional pada packing list, dan "tidak ditimbang" berbeda
+   * dari "0 kg" — menyamakannya membuat tarif ekspedisi dihitung dari berat nol.
+   */
+  it("kosong & tak masuk akal → null, bukan 0", () => {
+    expect(parseDecimal("")).toBeNull();
+    expect(parseDecimal("   ")).toBeNull();
+    expect(parseDecimal("abc")).toBeNull();
+    expect(parseDecimal(null)).toBeNull();
+  });
+
+  it("nol yang benar-benar diketik tetap 0", () => expect(parseDecimal("0")).toBe(0));
 });
 
 describe("formatDate — WIB (UTC→Asia/Jakarta)", () => {

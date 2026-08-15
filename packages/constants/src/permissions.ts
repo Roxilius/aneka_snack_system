@@ -21,6 +21,19 @@ export const PERMISSIONS = {
   PRODUCT_UPDATE: "product:update",
   PRODUCT_DELETE: "product:delete",
   /**
+   * Keluarga SENDIRI sejak V003 §9.11 — sebelumnya kategori menumpang `product:*`
+   * sementara kedua endpoint BACA-nya (`GET /categories`, `GET /categories/{id}`)
+   * tidak dijaga sama sekali, satu-satunya master data dalam keadaan itu.
+   *
+   * Alasan pemisahannya sama persis dengan `price_code:*` di atas: kategori memasok
+   * awalan kode SKU dan menentukan pengelompokan katalog, jadi siapa yang boleh
+   * mengubahnya adalah pertanyaan tersendiri — bukan akibat sampingan izin produk.
+   */
+  CATEGORY_CREATE: "category:create",
+  CATEGORY_READ: "category:read",
+  CATEGORY_UPDATE: "category:update",
+  CATEGORY_DELETE: "category:delete",
+  /**
    * Keluarga TERSENDIRI, sengaja bukan bagian `product:*` — WAREHOUSE_STAFF memegang
    * `product:create/read/update` (V003), jadi price code yang menumpang keluarga produk
    * berarti gudang bisa menaikkan harga jual. Penetapan harga wewenang Owner
@@ -32,12 +45,67 @@ export const PERMISSIONS = {
   PRICE_CODE_DELETE: "price_code:delete",
   USER_MANAGE: "user:manage",
   // Stock & production
+  /**
+   * Mutasi stok MANUAL (`POST /stock/movements`) — tanpa dokumen: `docNo` & `refId`
+   * sengaja null. Karena itu ia praktis "boleh mengarang saldo stok tanpa jejak yang
+   * bisa dilacak balik", dan dokumen yang punya wujud sendiri (muat van, batch
+   * produksi, titip, cargo) TIDAK boleh menumpang di sini — masing-masing keluarga
+   * sendiri (V003 §9.10/§9.11).
+   */
   STOCK_MOVEMENT: "stock:movement",
   STOCK_OPNAME: "stock:opname",
   STOCK_VIEW: "stock:view",
+  /** Dokumen sendiri (`stock.production_batches` ber-`doc_no`) → izin sendiri. */
+  PRODUCTION_BATCH_CREATE: "production_batch:create",
   // Trip & field sales
   TRIP_CREATE: "trip:create",
   TRIP_CLOSE: "trip:close",
+  /**
+   * Sisi BACA trip — keluarga sendiri, sengaja BUKAN menumpang `trip:create`.
+   *
+   * Muat van adalah pekerjaan GUDANG (`POST /trips/{id}/van-loadings`,
+   * `stock:movement`), dan gudang harus bisa memilih trip mana yang dimuat —
+   * sementara membuat trip tetap wewenang Owner. Selama keduanya satu izin,
+   * staf gudang tidak punya cara sah membaca daftar trip sama sekali dan layar
+   * muat van tak punya pintu masuk (V003 §9.11).
+   *
+   * TIDAK diberikan ke SALES_STAFF: `GET /trips` tak menyaring per-pemilik dan
+   * `GET /trips/{id}` membawa `summary` berisi kas & piutang seluruh trip. Sales
+   * memakai `TRIP_READ_OWN` di bawah.
+   */
+  TRIP_READ: "trip:read",
+  /**
+   * Sisi baca trip SENDIRI (`GET /trips/current`) — pintu masuk aplikasi sales.
+   *
+   * Izin terpisah, bukan `trip:read` yang diberikan ke sales: kedua keberatan di
+   * atas ditutup oleh BENTUK endpoint-nya — `salesUserId` datang dari token
+   * (mustahil menanyakan trip orang lain) dan yang dibalas `Trip`, yang tak punya
+   * `summary`. Tanpa ini mobile tak punya cara sah mengetahui trip mana yang
+   * sedang dijalaninya, padahal seluruh mutasi lapangan membawa `tripId`.
+   *
+   * Action-nya `read_own`, bukan `read`: aturan seed V003 menyapu
+   * `p.action IN (…, 'read')` untuk gudang & sales, jadi `read` di sini akan
+   * terbagi ke gudang secara diam-diam.
+   */
+  TRIP_READ_OWN: "trip:read_own",
+  /**
+   * Muat van (`POST /trips/{id}/van-loadings`). Dulu `stock:movement` — izin yang juga
+   * membuka mutasi manual tanpa dokumen, sehingga "boleh memuat van" diam-diam berarti
+   * "boleh mengarang stok". Muat van menerbitkan dokumennya sendiri
+   * (`trip.trip_van_loadings`), jadi keluarga sendiri (V003 §9.11).
+   */
+  VAN_LOADING_CREATE: "van_loading:create",
+  /**
+   * Riwayat muat van (`GET /trips/{id}/van-loadings`, V017).
+   *
+   * Bukan menumpang `trip:read` maupun `stock:view`. Terhadap `trip:read`: satu izin
+   * menjaga dua sumber daya membuat hak membaca packing list mustahil dicabut tanpa
+   * mencabut hak membaca daftar trip. Terhadap `stock:view`: saldo stok menjawab
+   * pertanyaan LAIN — movement diagregasi per (produk, kondisi), jadi "178 pcs sanjai"
+   * tak lagi menyebut Kardus A dan Kardus B, padahal label itulah yang dicocokkan orang
+   * terhadap barang fisik. OWNER + WAREHOUSE_STAFF; sales cukup `stock:view`.
+   */
+  VAN_LOADING_READ: "van_loading:read",
   ACTIVITY_CREATE: "activity:create",
   ACTIVITY_CANCEL: "activity:cancel",
   /**
@@ -52,23 +120,37 @@ export const PERMISSIONS = {
   BALANCE_STOCK_CREATE: "balance_stock:create",
   RECEIPT_CREATE: "receipt:create",
   /**
+   * Mencatat pembayaran outlet yang masuk LANGSUNG ke rekening owner (`POST /receipts/office`),
+   * di luar trip — transfer atau tunai yang diserahkan ke kantor, bukan ke sales di lapangan.
+   *
+   * Keluarga SENDIRI, sengaja bukan `receipt:create`: izin itu juga dipegang SALES_STAFF
+   * (tersapu aturan `p.resource IN (…, 'receipt')` di V003). Uang yang masuk rekening owner
+   * tak pernah lewat tangan sales dan tak ikut rekonsiliasi setorannya, jadi sales yang bisa
+   * menerbitkan kuitansi kantor berarti bisa melunasi piutang atas nama uang yang tak pernah
+   * ia pegang — dan selisihnya tak akan muncul di setoran mana pun. Ia OWNER-saja.
+   */
+  RECEIPT_CREATE_OFFICE: "receipt:create_office",
+  /**
    * Membatalkan penerimaan uang yang salah dicatat — OWNER saja, sengaja terpisah dari
-   * `receipt:create` yang dipegang sales. Pemisahannya meniru `refund:create` vs
-   * `refund:approve`: yang mencatat dan yang membatalkan bukan orang yang sama.
+   * `receipt:create` yang dipegang sales: yang mencatat dan yang membatalkan bukan
+   * orang yang sama.
    *
    * Alasannya bukan sekadar simetri: void TIDAK menggerakkan stok, jadi penyalahgunaannya
    * tak tertangkap opname van, dan rekonsiliasi setoran pun buta terhadapnya — setoran
    * yang seharusnya ikut turun sebesar receipt yang di-void.
    */
   RECEIPT_VOID: "receipt:void",
-  REFUND_CREATE: "refund:create",
-  REFUND_APPROVE: "refund:approve",
   WALK_IN_SALE_CREATE: "walk_in_sale:create",
   EXPENSE_CREATE: "expense:create",
   /**
+   * Sisi BACA biaya trip. Dulu `GET /expenses` dijaga `expense:create`, yaitu izin
+   * TULIS menjaga BACA — padahal yang MENCATAT adalah sales di lapangan sedangkan yang
+   * MEMBACA rekapnya adalah owner di layar detail trip (V003 §9.11).
+   */
+  EXPENSE_READ: "expense:read",
+  /**
    * Logistik lapangan (§6.2–§6.4) — resupply van di tengah rute. Tiga keluarga
-   * TERPISAH dengan pembagian yang sama seperti `refund:create`/`refund:approve`:
-   * yang MENGAJUKAN (sales) dan yang MEMENUHI (gudang) bukan izin yang sama.
+   * TERPISAH: yang MENGAJUKAN (sales) dan yang MEMENUHI (gudang) bukan izin yang sama.
    *
    * Sengaja BUKAN menumpang `stock:movement` seperti tertulis di API_CONTRACT §6.4 —
    * izin itu juga membuka `POST /stock/movements` manual, yaitu kemampuan mengarang

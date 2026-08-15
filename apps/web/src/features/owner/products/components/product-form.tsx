@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useForm } from "react-hook-form";
 import { AlertCircle, Loader2, Sparkles } from "lucide-react";
 import type { Product } from "@anekasnack/types";
-import { groupDigits, parseCurrency } from "@anekasnack/format";
+import { parseCurrency } from "@anekasnack/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Combobox } from "@/shared/ui/combobox";
+import { NumericInput } from "@/shared/ui/numeric-input";
 import type { ComboboxOption } from "@/shared/lib/combobox";
 import { cn } from "@/shared/lib/cn";
 import {
@@ -65,7 +66,7 @@ export function ProductForm({
     setValue,
     setError,
     watch,
-    formState: { errors },
+    formState: { errors, isDirty },
   } = useForm<ProductFormValues>({
     defaultValues: product ? productToForm(product) : emptyProductForm(),
   });
@@ -122,7 +123,9 @@ export function ProductForm({
           skuMode={skuMode}
           categoryName={category?.label}
           error={errors.sku?.message}
-          onModeChange={(mode) => setValue("skuMode", mode)}
+          // Ikut menandai kotor: berpindah auto↔manual MENGUBAH payload (SKU otomatis
+          // dikirim kosong), jadi ia perubahan nyata meski tak ada field lain disentuh.
+          onModeChange={(mode) => setValue("skuMode", mode, { shouldDirty: true })}
           register={register}
         />
 
@@ -167,28 +170,30 @@ export function ProductForm({
 
         <div className="grid grid-cols-[1fr_9rem] gap-3">
           <Field label="Harga dasar" htmlFor="basePrice" error={errors.basePrice?.message} required>
-            <div className="flex items-center gap-2 rounded-md border border-border pl-3 focus-within:ring-2 focus-within:ring-ring">
-              <span className="text-sm text-muted-foreground">Rp</span>
-              <Input
-                id="basePrice"
-                inputMode="numeric"
-                autoComplete="off"
-                aria-invalid={Boolean(errors.basePrice)}
-                className="border-0 pl-0 tabular focus-visible:ring-0"
-                {...register("basePrice", {
-                  required: "Harga dasar wajib diisi.",
-                  validate: (v) => parseCurrency(v) > 0 || "Harga dasar harus lebih dari 0.",
-                  // Topeng titik-ribuan diterapkan saat mengetik supaya angka besar
-                  // tetap terbaca; konversi ke integer terjadi di `toSubmitValues`.
-                  onChange: (e) => setValue("basePrice", groupDigits(e.target.value)),
-                })}
-              />
-            </div>
+            {/* Topeng titik-ribuan dipasang `NumericInput` — satu mekanisme untuk seluruh
+                aplikasi, termasuk pemulihan posisi kursor saat menyisipkan digit di
+                tengah angka. Konversi ke integer tetap di `toSubmitValues`. */}
+            <NumericInput
+              id="basePrice"
+              mode="integer"
+              prefix="Rp"
+              aria-invalid={Boolean(errors.basePrice)}
+              {...register("basePrice", {
+                required: "Harga dasar wajib diisi.",
+                validate: (v) => parseCurrency(v) > 0 || "Harga dasar harus lebih dari 0.",
+              })}
+            />
           </Field>
 
           <Field label="Satuan" htmlFor="unit" error={errors.unit?.message}>
             <input type="hidden" {...register("unit")} />
-            <Select value={unit} onValueChange={(value) => setValue("unit", value)}>
+            {/* `shouldDirty` WAJIB: tanpa itu mengganti satuan tidak menandai form
+                kotor, dan tombol Simpan (yang kini menuntut perubahan) tetap mati pada
+                satu-satunya perubahan yang dibuat pengguna. */}
+            <Select
+              value={unit}
+              onValueChange={(value) => setValue("unit", value, { shouldDirty: true })}
+            >
               <SelectTrigger id="unit">
                 <SelectValue />
               </SelectTrigger>
@@ -209,15 +214,11 @@ export function ProductForm({
           error={errors.lowStockThreshold?.message}
           hint='Di bawah angka ini, produk muncul di peringatan "Stok Menipis" pada dashboard.'
         >
-          <Input
+          <NumericInput
             id="lowStockThreshold"
-            inputMode="numeric"
-            autoComplete="off"
-            className="tabular"
+            mode="integer"
             aria-invalid={Boolean(errors.lowStockThreshold)}
-            {...register("lowStockThreshold", {
-              onChange: (e) => setValue("lowStockThreshold", groupDigits(e.target.value)),
-            })}
+            {...register("lowStockThreshold")}
           />
         </Field>
 
@@ -242,7 +243,7 @@ export function ProductForm({
         <Button type="button" variant="outline" className="flex-1" onClick={onCancel} disabled={pending}>
           Batal
         </Button>
-        <Button type="submit" className="flex-1" disabled={pending}>
+        <Button type="submit" className="flex-1" disabled={pending || !isDirty}>
           {pending ? (
             <>
               <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />

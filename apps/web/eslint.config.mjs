@@ -27,6 +27,18 @@ const FEATURES = [
   "owner/pricing",
   "owner/routes",
   "owner/users",
+  "owner/forecast",
+  "owner/trips",
+  "owner/receivables",
+  "owner/reports",
+  "warehouse/trips",
+  "warehouse/cargo",
+  "warehouse/topup",
+  "warehouse/dashboard",
+  "warehouse/stock/movements",
+  "warehouse/stock/opnames",
+  "warehouse/stock/balances",
+  "warehouse/production-batches",
 ];
 
 const featureZone = (self) => ({

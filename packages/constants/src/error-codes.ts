@@ -20,12 +20,19 @@ export const ERROR_CODES = {
   STOCK_INSUFFICIENT: "STOCK_INSUFFICIENT",
   OUTLET_PENDING_APPROVAL: "OUTLET_PENDING_APPROVAL",
   OUTLET_NOT_PENDING: "OUTLET_NOT_PENDING",
+  /** HTTP 422 — penolakan hapus outlet yang masih punya piutang berjalan (UC-O-20). */
+  OUTLET_HAS_OUTSTANDING_RECEIVABLE: "OUTLET_HAS_OUTSTANDING_RECEIVABLE",
+  /**
+   * HTTP 422 — penolakan hapus outlet yang masih jadi perhentian trip AKTIF
+   * (`PLANNED` + `IN_PROGRESS`). Guard KEDUA di jalur hapus yang sama dengan code di
+   * atas, dan sengaja tidak menumpang padanya: langkah pemulihannya berbeda.
+   */
+  OUTLET_HAS_ACTIVE_TRIP: "OUTLET_HAS_ACTIVE_TRIP",
   TRIP_NOT_ACTIVE: "TRIP_NOT_ACTIVE",
   QUOTATION_ALREADY_RETURNED: "QUOTATION_ALREADY_RETURNED",
   INVOICE_ALREADY_PAID: "INVOICE_ALREADY_PAID",
   WALK_IN_PAYMENT_MISMATCH: "WALK_IN_PAYMENT_MISMATCH",
   RECEIPT_EVIDENCE_REQUIRED: "RECEIPT_EVIDENCE_REQUIRED",
-  REFUND_NOT_PENDING: "REFUND_NOT_PENDING",
   FOC_PHOTO_REQUIRED: "FOC_PHOTO_REQUIRED",
   CHECKOUT_INVALID_CONTEXT: "CHECKOUT_INVALID_CONTEXT",
   ACTIVITY_ALREADY_COMPLETED: "ACTIVITY_ALREADY_COMPLETED",
@@ -64,12 +71,28 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   STOCK_INSUFFICIENT: "Stok tidak cukup untuk operasi ini",
   OUTLET_PENDING_APPROVAL: "Outlet belum disetujui, belum bisa transaksi",
   OUTLET_NOT_PENDING: "Outlet tidak dalam status menunggu persetujuan",
+  /**
+   * Menyebut LANGKAH BERIKUTNYA, bukan sekadar sebabnya: hapus outlet adalah aksi yang
+   * pengguna kira sudah selesai dipikirkan, jadi pesannya harus mengatakan apa yang
+   * membukanya kembali. Penghapusan bersifat SOFT (`deleted_at`) dan barisnya lenyap dari
+   * seluruh query — tanpa guard ini piutangnya jadi tagihan tanpa nama yang tak bisa
+   * ditagih maupun ditutup.
+   */
+  OUTLET_HAS_OUTSTANDING_RECEIVABLE:
+    "Outlet masih punya piutang berjalan. Lunasi seluruh tagihannya sebelum menghapus outlet ini.",
+  /**
+   * Menyebut LANGKAH BERIKUTNYA dengan alasan yang sama seperti pesan piutang di atas —
+   * tapi langkahnya berbeda, dan itulah sebab kedua code ini tidak digabung: yang
+   * menghalangi bukan uang melainkan perjalanan yang sedang jalan, dan ia akan hilang
+   * sendiri tanpa pengguna melakukan apa pun begitu tripnya ditutup.
+   */
+  OUTLET_HAS_ACTIVE_TRIP:
+    "Outlet sedang jadi perhentian trip yang berjalan. Tunggu tripnya ditutup sebelum menghapus outlet ini.",
   TRIP_NOT_ACTIVE: "Trip tidak sedang berjalan",
   QUOTATION_ALREADY_RETURNED: "Slip sudah pernah di-balance",
   INVOICE_ALREADY_PAID: "Invoice sudah lunas",
   WALK_IN_PAYMENT_MISMATCH: "Penjualan walk-in wajib dibayar penuh",
   RECEIPT_EVIDENCE_REQUIRED: "Bukti transfer wajib diunggah",
-  REFUND_NOT_PENDING: "Refund sudah diproses",
   FOC_PHOTO_REQUIRED: "FOC dengan barang wajib menyertakan foto bukti",
   CHECKOUT_INVALID_CONTEXT: "Konteks checkout tidak valid",
   ACTIVITY_ALREADY_COMPLETED: "Kunjungan sudah di-checkout sebelumnya",
