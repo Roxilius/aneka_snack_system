@@ -265,10 +265,18 @@ Efek tiap tag: [docs/CICD.md §5](docs/CICD.md).
 ## 6. Gate kualitas sebelum PR
 
 > **Tidak menulis test baru sejak 13 Agu 2026** (deadline) — web, mobile, maupun backend.
-> Pengecualian yang bertahan: `packages/calc` dan `packages/contracts`. Perintah di bawah
-> **tetap dijalankan**: berhenti menulis test baru bukan izin membiarkan test lama merah.
-> Verifikasi fitur baru pindah ke pemakaian langsung — jalankan layar/endpoint-nya terhadap
-> backend yang menyala. Rinciannya di `CLAUDE.md` dan [docs/conventions.md §7](docs/conventions.md).
+> Pengecualian yang bertahan: `packages/calc` dan `packages/contracts`. Verifikasi fitur baru
+> pindah ke pemakaian langsung — jalankan layar/endpoint-nya terhadap backend yang menyala.
+> Rinciannya di `CLAUDE.md` dan [docs/conventions.md §7](docs/conventions.md).
+>
+> **Gate FRONTEND tetap penuh; gate BACKEND lokal TIDAK lagi menjalankan `mvn test`.**
+> `pnpm lint && pnpm typecheck && pnpm test` hitungan detik, jadi tak ada alasan
+> melewatinya. `mvn test` memakai Testcontainers dan menghabiskan menit-menit yang tidak
+> ada menjelang deadline, sehingga build backend lokal memakai `mvn install -DskipTests`.
+> **Test-nya tidak dihapus dan CI tetap menjalankannya** (`backend-ci.yml`) — konsekuensi
+> yang diterima sadar: regresi backend tidak lagi tertangkap sebelum commit. Bila
+> perubahanmu menyentuh `SchemaValidationIT`, `SchemaBoundaryIT`, atau `ArchitectureTest`,
+> jalankan **kelas itu saja** (contoh di bawah), bukan seluruh suite.
 
 Semuanya harus hijau:
 
@@ -279,22 +287,27 @@ pnpm typecheck
 pnpm test
 pnpm format          # prettier — atau `pnpm format:check` untuk sekadar memeriksa
 
-# Backend — BUTUH Docker berjalan
+# Backend — gate lokal: BUILD saja, tanpa test (13 Agu 2026)
 mvn -B install -DskipTests -f snack-common/pom.xml    # bila snack-common berubah
-mvn -B test -f aneka-snack-system/pom.xml
+mvn -B install -DskipTests -f aneka-snack-system/pom.xml
+
+# Hanya bila perubahanmu menyentuh salah satu penjaga struktural (butuh Docker untuk
+# kedua IT; ArchitectureTest tidak):
+mvn -B test -f aneka-snack-system/pom.xml -pl snack-app -Dtest=ArchitectureTest -DfailIfNoTests=false
 ```
 
-> **`mvn test` membutuhkan Docker.** Poms `snack-platform`, `snack-master`, dan `snack-app`
+> **`mvn test` — kalau kamu tetap menjalankannya — membutuhkan Docker.** Poms `snack-platform`, `snack-master`, dan `snack-app`
 > menambahkan `**/*IT.java` ke `<includes>` surefire, jadi integration test Testcontainers ikut
 > berjalan pada fase `test` — bukan `verify`. Ini disengaja: perilaku yang hanya muncul di
 > PostgreSQL nyata (`SELECT FOR UPDATE`, constraint UNIQUE, cast tipe) tidak boleh lolos ke CI.
 
-Tanpa Docker, minimal buktikan ini:
+Tanpa Docker (dan itu keadaan bakunya sejak gate lokal berhenti menjalankan suite penuh),
+yang masih layak dibuktikan sendiri:
 
 ```bash
-mvn -B test-compile -f aneka-snack-system/pom.xml
+mvn -B test-compile -f aneka-snack-system/pom.xml       # kode test ikut ter-compile
 mvn -B test -f aneka-snack-system/pom.xml -pl snack-app \
-    -Dtest=ArchitectureTest -DfailIfNoTests=false
+    -Dtest=ArchitectureTest -DfailIfNoTests=false       # aturan modul, tanpa Docker
 ```
 
 Perintah setara tiap job CI: [docs/CICD.md §7](docs/CICD.md).

@@ -108,9 +108,19 @@ describe("fieldDocsCache — pemetaan port → DAO", () => {
     expect(stockTitipsDao.find).toHaveBeenCalledWith("TT1");
   });
 
-  it("pengambilan cargo menandai kiriman, bukan membuat dokumen baru", () => {
-    fieldDocsCache.markCargoPickedUp("CG1");
-    expect(cargoShipmentsDao.markPickedUp).toHaveBeenCalledWith("CG1");
+  /**
+   * Jumlah terima ikut diteruskan, dan itu yang paling mudah hilang lagi: adapter yang
+   * hanya mengoper `shipmentId` tetap ter-compile bila DAO-nya menerima parameter kedua
+   * opsional, dan gejalanya baru muncul sebagai riwayat yang tak pernah menyebut selisih.
+   */
+  it("pengambilan cargo menandai kiriman BESERTA jumlah terimanya", () => {
+    const pickup = {
+      pickedAt: "2026-08-20T02:00:00.000Z",
+      notes: "kardus B basah",
+      receivedItems: [{ productId: "P1", condition: "GOOD" as const, qty: 50 }],
+    };
+    fieldDocsCache.markCargoPickedUp("CG1", pickup);
+    expect(cargoShipmentsDao.markPickedUp).toHaveBeenCalledWith("CG1", pickup);
   });
 
   it("pencarian kiriman diteruskan apa adanya", () => {

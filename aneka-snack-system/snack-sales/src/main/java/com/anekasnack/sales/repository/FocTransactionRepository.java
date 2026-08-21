@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -97,4 +98,60 @@ public interface FocTransactionRepository extends JpaRepository<FocTransaction, 
                                      @Param("reason") FocReason reason,
                                      @Param("from") LocalDateTime from,
                                      @Param("to") LocalDateTime to);
+
+    /**
+     * Σ nilai FOC per TRIP pada {@code [from, to)} — komponen {@code focValue} performa
+     * sales (UC-O-23 §2.1).
+     *
+     * <p>Batch dan {@code group by}, bukan satu query per trip: pemanggilnya merangkum
+     * seluruh trip milik SETIAP sales aktif sekaligus, dan versi per-trip menjadi N+1 yang
+     * tumbuh mengikuti jumlah sales dikali jumlah trip.</p>
+     *
+     * <p>Batasnya WAJIB terisi di sini, berbeda dari {@link #sumByReason} yang seluruh
+     * filternya opsional — karena itu tanpa {@code cast(:from as LocalDateTime)}: parameter
+     * yang muncul di sisi kiri {@code is null} yang butuh cast itu memang tidak ada.
+     * Penyaringnya {@code given_at}, stempel waktu dokumen itu sendiri.</p>
+     *
+     * <p>FOC tidak punya status batal, jadi tak ada yang perlu dikecualikan seperti
+     * {@code VOID} pada invoice. Trip tanpa FOC cukup ABSEN dari hasil.</p>
+     */
+    @Query("""
+            select new com.anekasnack.sales.repository.TripFocTotal(
+                       f.tripId, coalesce(sum(f.totalValue), 0L))
+            from FocTransaction f
+            where f.tripId in :tripIds
+              and f.givenAt >= :from
+              and f.givenAt < :to
+            group by f.tripId
+            """)
+    List<TripFocTotal> sumByTripsBetween(@Param("tripIds") Collection<UUID> tripIds,
+                                         @Param("from") LocalDateTime from,
+                                         @Param("to") LocalDateTime to);
+
+    /**
+     * FOC terbaru dari sekumpulan trip pada {@code [from, to)}, terbaru dulu — daftar
+     * dokumen di halaman drill-down performa sales (§2.2).
+     *
+     * <p>Sengaja TIDAK menumpang {@link #search}: filter di sana melayani SATU trip dan
+     * mengembalikan {@code Page}, sementara halaman ini merangkum beberapa trip sekaligus
+     * dan hanya memajang beberapa baris terbaru — cacah total milik {@code Page} adalah
+     * query kedua yang hasilnya tidak dipakai siapa pun.</p>
+     *
+     * <p>Jumlah baris dibatasi pemanggil lewat {@code Pageable}, dijalankan DB sebagai
+     * {@code LIMIT}. Urutan {@code givenAt desc} ditetapkan di query, alasan yang sama
+     * dengan {@link #search}: tanpa urutan eksplisit PostgreSQL bebas mengembalikan baris
+     * berbeda antar panggilan, sehingga "20 terbaru" bisa berisi baris yang berbeda-beda
+     * setiap kali halaman dibuka.</p>
+     */
+    @Query("""
+            select f from FocTransaction f
+            where f.tripId in :tripIds
+              and f.givenAt >= :from
+              and f.givenAt < :to
+            order by f.givenAt desc
+            """)
+    List<FocTransaction> findRecentByTrips(@Param("tripIds") Collection<UUID> tripIds,
+                                           @Param("from") LocalDateTime from,
+                                           @Param("to") LocalDateTime to,
+                                           Pageable pageable);
 }

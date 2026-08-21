@@ -462,8 +462,44 @@ export interface CargoShipment extends DocumentTimeZone {
   /** Dasar tarif ekspedisi, bukan angka stok. */
   totalWeightKg?: number | null;
   status: CargoStatus;
+  /** Catatan GUDANG, ditulis saat kiriman dibuat — bukan catatan sales. */
   notes?: string | null;
   items: PackingListItem[];
+  /** Kapan sales mengambilnya; null selama masih `IN_TRANSIT`. */
+  pickedAt?: ISODateString | null;
+  /**
+   * Catatan SALES saat mengambil. Sengaja BUKAN `notes`: dua field bernama sama di satu
+   * dokumen adalah cara termurah membuat catatan sales terbaca sebagai catatan gudang,
+   * dan keduanya berdampingan di kartu riwayat.
+   */
+  pickupNotes?: string | null;
+  /**
+   * Jumlah terima per (produk, kondisi); null selama belum diambil — **dan juga pada
+   * kiriman yang diambil sebelum jumlah terima mulai disimpan**. Layar wajib mengaku
+   * tidak tahu untuk keduanya, bukan menyamakan `items` (surat jalan) dengan jumlah
+   * terima.
+   */
+  receivedItems?: CargoReceivedItem[] | null;
+}
+
+/**
+ * Satu baris jumlah TERIMA sebuah pengambilan cargo.
+ *
+ * `qty` boleh 0: baris yang dikirim tetapi tidak diterima sama sekali tetap ada, kalau
+ * tidak "0 dari 60" hilang dan selisih terbesar justru jadi satu-satunya yang tak
+ * terlihat.
+ *
+ * `shippedQty`/`variance` **opsional**: keduanya milik server (`variance` kolom GENERATED
+ * di database), sementara baris yang lahir OFFLINE di perangkat sales belum punya
+ * lawannya sampai pembacaan online berikutnya menimpanya. Selama itu layar menghitung
+ * selisihnya lewat `@anekasnack/calc`, bukan dengan menebak nol.
+ */
+export interface CargoReceivedItem {
+  productId: UUID;
+  condition: StockCondition;
+  qty: number;
+  shippedQty?: number | null;
+  variance?: number | null;
 }
 
 /**
@@ -485,8 +521,12 @@ export interface CargoPickup extends DocumentTimeZone {
   /**
    * Per (produk, kondisi), BUKAN per kemasan: kardus yang sudah dibuka di loket tak
    * lagi punya identitas yang bisa dicocokkan dengan apa pun.
+   *
+   * Berisi GABUNGAN kunci surat jalan dan yang diterima, jadi barisnya bisa lebih banyak
+   * daripada yang dikirim sales: yang dikirim tapi tidak diterima kembali sebagai
+   * `qty: 0`, yang tak pernah dikirim sebagai `shippedQty: 0`.
    */
-  receivedItems: { productId: UUID; qty: number; condition: StockCondition }[];
+  receivedItems: CargoReceivedItem[];
 }
 
 export interface TopupRequestItem {
@@ -1032,6 +1072,20 @@ export interface SalesComparison {
   direction: TrendDirection;
 }
 
+/**
+ * Satu batang pada grafik "sales teratas" (§14.1, UC-O-23 K9).
+ *
+ * Backend memotongnya di 5 baris, urut `totalSales` menurun, dan HANYA memuat sales
+ * yang `totalSales > 0` — batang bernilai nol bukan "sales teratas", ia hanya membuat
+ * grafik penuh oleh nama yang tidak menjual apa pun. Konsekuensinya array ini boleh
+ * KOSONG dan itu keadaan yang sah, bukan gagal muat.
+ */
+export interface TopSales {
+  salesUserId: UUID;
+  salesName: string;
+  totalSales: Rupiah;
+}
+
 export interface OwnerDashboard {
   totalSales: Rupiah;
   /** Opsional: FE tetap jalan selama backend belum mengirimkannya. */
@@ -1045,6 +1099,12 @@ export interface OwnerDashboard {
   lowStockItems: { productId: UUID; name: string; qty: number; threshold: number }[];
   /** `createdTz` ikut karena kartunya memajang JAM `issuedAt`, bukan cuma tanggal. */
   recentOrders: ({ id: UUID; docNo: string; outletName: string; totalAmount: Rupiah; issuedAt: ISODateString } & DocumentTimeZone)[];
+  /**
+   * Lima sales dengan penjualan tertinggi pada periode dashboard (`today|month|year`),
+   * BUKAN periode layar Performance (§2.1 UC-O-23) — dua endpoint, dua rentang, dan
+   * angkanya memang boleh berbeda.
+   */
+  topSales: TopSales[];
 }
 
 /**
@@ -1073,15 +1133,124 @@ export interface WarehouseRecentMovement extends DocumentTimeZone {
   createdAt: ISODateString;
 }
 
+/**
+ * Dashboard sales (§14.3, UC-S-04) — layar pertama aplikasi lapangan.
+ *
+ * **TANPA `?period=`, dan itu keputusan bentuk, bukan penyederhanaan.** Dashboard ini
+ * adalah POTRET TRIP BERJALAN, bukan laporan periode: yang ditanyakan sales di lapangan
+ * adalah "sudah berapa yang terkumpul sejak berangkat, dan berapa uang fisik yang harus
+ * saya setor nanti" — pertanyaan yang jendela waktu justru mengaburkannya. Sebuah pemilih
+ * periode di atas angka-angka ini akan memotong satu trip menjadi potongan yang tak pernah
+ * dipakai siapa pun untuk memutuskan apa pun.
+ *
+ * **Tiga LINGKUP hidup berdampingan, dan itu disengaja.** Yang membacanya sebagai satu
+ * lingkup akan memajang angka yang saling bertentangan tanpa ada yang terlihat salah:
+ *
+ * 1. **Trip berjalan** — `totalSales`, `totalCollected`, `cashOnHand`, `totalExpense`,
+ *    `newDebt`, `outletsVisited`, `routeOutletCount`, `outletsToVisit`.
+ * 2. **Hari ini** — `outletsVisitedToday`, dan HANYA itu.
+ * 3. **Sepanjang waktu, lintas trip** — `outstandingReceivablesOutlets`.
+ *
+ * Tanpa trip berjalan seluruh angka lingkup 1 bernilai 0 dan `activeTrip` null, TETAPI
+ * `outstandingReceivablesOutlets` tetap terisi: piutang tidak ikut berhenti saat tripnya
+ * selesai, dan sales yang sedang di rumah justru perlu melihatnya.
+ *
+ * **Muatan van TIDAK ada di sini.** Isi van dibaca layar langsung dari modul stok
+ * (`GET /stock/balances?locationId=<trip.vanLocationId>`, izin `stock:view` yang memang
+ * dipegang sales) dan di-cache ke perangkat. Menitipkannya di dashboard berarti sales
+ * kehilangan daftar barangnya persis saat ia berdiri di depan outlet tanpa sinyal — dan
+ * ringkasan qty tanpa rincian per kondisi tidak cukup untuk menawarkan barang.
+ *
+ * **Jumlah antrean outbox juga TIDAK ada di sini.** Ia murni keadaan PERANGKAT — server
+ * tidak pernah tahu ada berapa mutasi yang belum terkirim, dan field yang menjanjikannya
+ * akan selalu melaporkan 0 tepat saat sinyal mati, yaitu satu-satunya saat angka itu
+ * berarti.
+ */
 export interface SalesDashboard {
-  todaySales: Rupiah;
-  monthSales: Rupiah;
-  myOutstandingReceivables: Rupiah;
+  /**
+   * Trip yang sedang dijalani sales. `null` = tidak sedang bertrip — keadaan SAH, bukan
+   * gagal muat, dan layar wajib mengatakannya.
+   */
+  activeTrip: {
+    id: UUID;
+    routeName: string;
+    status: TripStatus;
+    /**
+     * Hari ke-berapa trip berjalan. **0 berarti trip belum berangkat** (hari ini masih
+     * sebelum `plannedStartDate`) — bukan data hilang, dan bukan "hari ke-1".
+     */
+    currentDay: number;
+    /**
+     * Lama trip yang direncanakan. **`null` = trip tanpa rencana selesai**
+     * (`plannedEndDate` kosong). JANGAN dijadikan 0: "hari 3 dari 0" adalah kalimat yang
+     * mustahil, sedangkan "hari 3" tanpa penyebut adalah kenyataannya.
+     */
+    totalDays: number | null;
+  } | null;
+  /**
+   * Σ quotation trip ini — nilai barang yang KELUAR ke outlet, bukan uang yang tertagih.
+   * Bersebelahan dengan `totalCollected` ia mudah dibaca sebagai "uang masuk"; selisih
+   * keduanya justru piutang yang lahir hari-hari ini (`newDebt`).
+   */
+  totalSales: Rupiah;
+  /** Σ receipt trip ini — tunai + transfer. Uang yang benar-benar diterima. */
+  totalCollected: Rupiah;
+  /**
+   * Σ receipt TUNAI trip ini — BAGIAN dari `totalCollected`, bukan tambahannya.
+   *
+   * Ini angka yang paling berkonsekuensi di layar: inilah uang fisik yang harus disetor
+   * saat trip ditutup, dan selisihnya dengan setoran nyata yang menjadi temuan owner.
+   * Transfer sudah masuk rekening perusahaan, jadi ia ada di `totalCollected` tetapi
+   * TIDAK di sini.
+   */
+  cashOnHand: Rupiah;
+  /** Σ biaya trip ini (bensin, makan, tol, penginapan). */
+  totalExpense: Rupiah;
+  /**
+   * SALDO seluruh tagihan outlet yang belum lunas, **LINTAS TRIP** — tidak ikut berhenti
+   * saat trip selesai.
+   *
+   * Angka yang DIAM saat konteksnya berganti terbaca persis seperti angka yang rusak,
+   * jadi layar WAJIB menyebut lingkupnya di label kartunya — aturan yang sama dengan kolom
+   * `outstandingReceivable` di layar Performance owner (§14.5).
+   */
+  outstandingReceivablesOutlets: Rupiah;
+  /**
+   * Invoice yang TERBIT pada trip ini dan belum lunas — **BAGIAN dari**
+   * `outstandingReceivablesOutlets`, bukan tambahannya.
+   *
+   * Dua angka bersebelahan yang saling memuat akan dijumlahkan pembacanya bila tidak
+   * dikatakan, dan hasilnya adalah piutang yang dilaporkan dua kali. Label di layar wajib
+   * menyatakan hubungan itu.
+   */
+  newDebt: Rupiah;
+  /**
+   * Outlet RUTE yang sudah dikunjungi sepanjang trip ini — irisan `rute ∩ dikunjungi`.
+   *
+   * Penyebutnya `routeOutletCount`, dan invariannya WAJIB dipegang backend:
+   * `outletsVisited + outletsToVisit === routeOutletCount`. Layar memajang satu pecahan
+   * dari ketiganya; pecahan kedua di layar yang sama membuat pembacanya mencari hubungan
+   * antara dua rasio yang tidak pernah dimaksudkan berhubungan.
+   */
+  outletsVisited: number;
+  /**
+   * Outlet DISTINCT yang dikunjungi **HARI INI**, TANPA dibatasi rute — kunjungan walk-in
+   * dan outlet di luar rute ikut tercacah.
+   *
+   * Karena itu ia TIDAK punya penyebut dan tidak boleh dipasangkan dengan
+   * `routeOutletCount`: "5/8" yang pembilangnya menghitung himpunan lain dari penyebutnya
+   * adalah pecahan yang bisa melewati 1. Layar menampilkannya sebagai angka polos.
+   */
+  outletsVisitedToday: number;
+  /** Banyaknya outlet pada rute trip berjalan — penyebut bagi `outletsVisited`. */
+  routeOutletCount: number;
+  /**
+   * Sisa outlet rute yang belum dikunjungi sepanjang trip ini. Selisih HIMPUNAN yang
+   * dihitung backend, bukan `routeOutletCount − outletsVisited` di layar — keduanya
+   * memang harus sama, dan pengurangan di klien menghilangkan kemampuan melihat saat
+   * keduanya TIDAK sama.
+   */
   outletsToVisit: number;
-  topProductsByMe: TopProduct[];
-  /** `createdTz` ikut karena kartunya memajang JAM `issuedAt`, bukan cuma tanggal. */
-  recentOrders: ({ id: UUID; docNo: string; outletName: string; totalAmount: Rupiah; issuedAt: ISODateString } & DocumentTimeZone)[];
-  activeTrip?: { id: UUID; routeName: string; status: TripStatus; currentDay: number; totalDays: number } | null;
 }
 
 export interface ProductForecast {
@@ -1091,6 +1260,182 @@ export interface ProductForecast {
   currentStock: number;
   estimatedDaysCover: number;
   reorderSuggestion?: { qty: number; urgency: "LOW" | "MEDIUM" | "HIGH" } | null;
+}
+
+// ─── Performance per sales (UC-O-23, §2.1–2.2) ──────────────────────────────
+/**
+ * Satu baris `GET /performance/sales` — SATU sales, bukan satu trip.
+ *
+ * Atribusinya seragam lewat `trip.sales_user_id` (bukan pembuat dokumen), sehingga
+ * seluruh angka di baris ini menjawab pertanyaan yang sama: "apa yang dihasilkan orang
+ * ini pada periode itu". Barisnya memuat SETIAP `SALES_STAFF` aktif — termasuk yang
+ * seluruh angkanya nol, sebab layar ini layar PENILAIAN dan sales yang tidak menjual
+ * apa pun justru temuan yang dicari, bukan baris yang boleh hilang.
+ */
+export interface SalesPerformance {
+  salesUserId: UUID;
+  /** Dari `UserClient` (batch). Sales yang namanya tak ditemukan TETAP menjadi baris. */
+  salesName: string;
+  tripCount: number;
+  totalSales: Rupiah;
+  invoiceCount: number;
+  /**
+   * `COUNT(DISTINCT outlet_id)` dari kunjungan NORMAL yang COMPLETED — walk-in tak punya
+   * outlet sehingga tak pernah tercacah, meski uangnya ikut di `totalSales`.
+   */
+  outletVisited: number;
+  focValue: Rupiah;
+  expenseTotal: Rupiah;
+  /**
+   * `totalSales − expenseTotal`, dihitung BACKEND. BOLEH negatif — bukan `Rupiah` yang
+   * selalu ≥ 0: sales yang mengeluarkan biaya tanpa (atau sebelum) menjual adalah
+   * keadaan normal, dan selama pencatatan penjualan belum ada (T-2) justru keadaan baku.
+   */
+  marginTrip: number;
+  /**
+   * Rata-rata `completed_at − check_in_at` dalam menit bulat, hanya dari kunjungan
+   * OUTLET_VISIT/NORMAL/COMPLETED. `null` bila TIDAK ADA satu pun — bukan 0, sebab
+   * 0 menit berarti kunjungan yang selesai seketika, dan itu keadaan yang berbeda.
+   */
+  avgActivityDurationMinutes: number | null;
+  /** SALDO, tanpa batas periode: piutang dari trip lama tetap melekat pada sales itu. */
+  outstandingReceivable: Rupiah;
+}
+
+/**
+ * Rekap `GET /performance/sales` — dihitung server atas SELURUH sales, bukan atas baris
+ * yang tampil. Dua hal yang mudah salah ditiru:
+ *
+ * 1. **`outletVisited` di sini BUKAN penjumlahan kolom per baris**, melainkan satu
+ *    perhitungan distinct atas gabungan seluruh trip: outlet yang dilayani dua sales
+ *    hanya dihitung sekali. Menjumlahkan kolomnya melaporkan angka yang lebih besar dari
+ *    jumlah outlet yang perusahaan ini punya.
+ * 2. **`avgActivityDurationMinutes` sengaja TIDAK ADA di sini** — rata-rata dari
+ *    rata-rata bukan rata-rata, dan satu-satunya cara memajangnya adalah salah.
+ */
+export interface SalesPerformanceSummary {
+  salesCount: number;
+  /** Rentang yang BENAR-BENAR dipakai server, tanggal WIB. Layar memajangnya apa adanya. */
+  periodFrom: ISODate;
+  /** Hari kalender TERAKHIR yang termasuk (inklusif), bukan batas eksklusifnya. */
+  periodTo: ISODate;
+  totalSales: Rupiah;
+  invoiceCount: number;
+  outletVisited: number;
+  focValue: Rupiah;
+  expenseTotal: Rupiah;
+  /** BOLEH negatif — alasan yang sama dengan `SalesPerformance.marginTrip`. */
+  marginTrip: number;
+  outstandingReceivable: Rupiah;
+}
+
+/**
+ * Amplop `GET /performance/sales`: daftar + rekap berdampingan — pola yang sama dengan
+ * `ReceivableAgingPage`, tapi **TANPA `PageResponse`**. Daftar ini adalah PERINGKAT
+ * (`?sortBy=&order=`) atas seluruh sales aktif; peringkat yang terpotong halaman bukan
+ * peringkat, dan jumlah barisnya memang sebesar jumlah staf — bukan sebesar tabel
+ * transaksi.
+ */
+export interface SalesPerformanceList {
+  content: SalesPerformance[];
+  summary: SalesPerformanceSummary;
+}
+
+/** KPI drill-down `GET /performance/sales/{userId}` — kolom yang sama dengan satu baris daftar, tanpa identitas. */
+export interface SalesPerformanceKpi {
+  tripCount: number;
+  totalSales: Rupiah;
+  invoiceCount: number;
+  outletVisited: number;
+  focValue: Rupiah;
+  expenseTotal: Rupiah;
+  /** BOLEH negatif — lihat `SalesPerformance.marginTrip`. */
+  marginTrip: number;
+  avgActivityDurationMinutes: number | null;
+  outstandingReceivable: Rupiah;
+}
+
+/**
+ * Trip pada drill-down performance. **Bukan `Trip`**: bentuknya lebih ramping (tanpa
+ * `salesUserId`/`vanLocationId`/`notes`) dan justru membawa empat agregat yang tak
+ * pernah ada di `TripResponse`. Menyebutnya `Trip` membuat layar mengira punya field
+ * yang tidak pernah datang.
+ */
+export interface PerformanceTrip extends DocumentTimeZone {
+  tripId: UUID;
+  routeId: UUID;
+  /** `"—"` bila rutenya sudah hilang — server yang melabelinya, jadi ia string biasa. */
+  routeName: string;
+  status: TripStatus;
+  plannedStartDate: ISODate;
+  /** Null selama trip masih `PLANNED`. */
+  actualStartAt?: ISODateString | null;
+  /** Null selama trip belum ditutup. */
+  actualEndAt?: ISODateString | null;
+  totalSales: Rupiah;
+  invoiceCount: number;
+  expenseTotal: Rupiah;
+  /** BOLEH negatif — lihat `SalesPerformance.marginTrip`. */
+  marginTrip: number;
+}
+
+/**
+ * Baris dokumen pada drill-down — dipotong 20 terbaru, disaring oleh stempel waktunya
+ * SENDIRI (`issuedAt`), bukan oleh tanggal trip induknya.
+ *
+ * `outletName` STRING BIASA, tidak nullable: server sudah melabelinya `"Walk-in"` bila
+ * invoicenya tanpa outlet dan `"—"` bila outletnya dihapus (pola `recentOrders` §14.1).
+ * Membuatnya nullable memindahkan keputusan label itu ke layar, dan dua layar akan
+ * memutuskannya berbeda.
+ */
+export interface PerformanceInvoice extends DocumentTimeZone {
+  id: UUID;
+  docNo: string;
+  outletName: string;
+  totalAmount: Rupiah;
+  paidAmount: Rupiah;
+  status: InvoiceStatus;
+  issuedAt: ISODateString;
+}
+
+/** Baris FOC pada drill-down — 20 terbaru menurut `givenAt`. `outletName` sudah dilabeli server. */
+export interface PerformanceFoc extends DocumentTimeZone {
+  id: UUID;
+  docNo: string;
+  outletName: string;
+  reason: FocReason;
+  totalValue: Rupiah;
+  givenAt: ISODateString;
+}
+
+/** Baris biaya pada drill-down — 20 terbaru menurut `spentAt`. Tanpa outlet: biaya melekat pada TRIP. */
+export interface PerformanceExpense extends DocumentTimeZone {
+  id: UUID;
+  docNo: string;
+  category: ExpenseCategory;
+  amount: Rupiah;
+  spentAt: ISODateString;
+}
+
+/**
+ * `GET /performance/sales/{userId}` (§2.2). `userId` yang bukan `SALES_STAFF` aktif
+ * dijawab 404, jadi tipe ini tak pernah menggambarkan orang yang sudah keluar.
+ *
+ * TIDAK ADA field foto di mana pun (K11, TECH_DEBT T-13) — halaman menyebutkan sendiri
+ * bahwa foto belum tersedia alih-alih menyediakan field yang selamanya kosong.
+ */
+export interface SalesPerformanceDetail {
+  salesUserId: UUID;
+  salesName: string;
+  periodFrom: ISODate;
+  periodTo: ISODate;
+  kpi: SalesPerformanceKpi;
+  /** Trip yang BERIRISAN dengan periode, terbaru dulu. Tidak dipotong. */
+  trips: PerformanceTrip[];
+  /** 20 terbaru. Layar WAJIB menyebutkan pemotongan itu. */
+  invoices: PerformanceInvoice[];
+  focTransactions: PerformanceFoc[];
+  expenses: PerformanceExpense[];
 }
 
 // ─── Notification ───────────────────────────────────────────────────────────

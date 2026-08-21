@@ -1,6 +1,7 @@
 import { cargoPickupPayloadSchema } from "@anekasnack/contracts";
 import type { CargoShipment, StockCondition } from "@anekasnack/types";
 import { enqueueMutation } from "./enqueue-mutation";
+import { pesanValidasi, type PetaLabelField } from "../validation";
 import { FieldMutationError, type RecordExpenseDeps } from "./record-expense";
 
 /**
@@ -30,6 +31,14 @@ export interface PickupCargoInput {
   notes?: string | null;
   pickedAt?: string | null;
 }
+
+/** Nama Indonesia tiap field payload — lihat `core/validation.ts`. */
+const LABEL_FIELD: PetaLabelField = {
+  receivedItems: "Barang yang diterima",
+  "receivedItems.qty": "Jumlah yang diterima",
+  "receivedItems.productId": "Produk yang diterima",
+  "receivedItems.condition": "Kondisi barang",
+};
 
 export function pickupCargo(deps: PickupCargoDeps, input: PickupCargoInput): CargoShipment {
   const { outbox, cache, trip, clock, id } = deps;
@@ -61,7 +70,9 @@ export function pickupCargo(deps: PickupCargoDeps, input: PickupCargoInput): Car
 
   const parsed = cargoPickupPayloadSchema.safeParse(payload);
   if (!parsed.success) {
-    throw new FieldMutationError(parsed.error.issues[0]?.message ?? "Data penerimaan tidak sah.");
+    throw new FieldMutationError(
+      pesanValidasi(parsed.error.issues, LABEL_FIELD, "Data penerimaan tidak sah."),
+    );
   }
 
   enqueueMutation(
@@ -76,6 +87,16 @@ export function pickupCargo(deps: PickupCargoDeps, input: PickupCargoInput): Car
 
   // Seperti ambil-titipan: yang berubah adalah dokumen yang SUDAH dikenal server, jadi
   // id-nya tetap id server dan pembacaan online berikutnya cukup menimpanya.
-  cache.markCargoPickedUp(input.shipmentId);
-  return { ...shipment, status: "PICKED_UP" };
+  //
+  // Yang dioper adalah payload yang SUDAH divalidasi, bukan `input` mentah: keduanya
+  // harus menceritakan pengambilan yang sama persis, dan cache yang diisi dari sumber
+  // lain akan menyimpang dari apa yang benar-benar dikirim ke server.
+  cache.markCargoPickedUp(input.shipmentId, parsed.data);
+  return {
+    ...shipment,
+    status: "PICKED_UP",
+    pickedAt: parsed.data.pickedAt ?? null,
+    pickupNotes: parsed.data.notes ?? null,
+    receivedItems: parsed.data.receivedItems,
+  };
 }

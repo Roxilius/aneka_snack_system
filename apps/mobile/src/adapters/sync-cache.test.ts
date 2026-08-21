@@ -2,25 +2,27 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SyncPullData } from "@anekasnack/contracts";
 
 /**
- * Adapter ini memetakan SATU port (`SyncCachePort`) ke ENAM DAO dengan tangan. Wiring
- * seperti itu diam-diam melenceng: satu baris tertukar (`upsertPrices` → `upsertMany`)
+ * Adapter ini memetakan SATU port (`SyncCachePort`) ke TUJUH DAO dengan tangan. Wiring
+ * seperti itu diam-diam melenceng: satu baris tertukar (`replaceItems` → `replaceAll`)
  * tetap ter-compile karena tanda tangannya mirip, dan gejalanya baru muncul sebagai
  * "harga outlet tidak pernah berubah setelah sync".
  *
  * DAO di-mock supaya test tetap murni Node — tanpa SQLite, tanpa emulator.
  */
 vi.mock("@/src/db/dao", () => ({
-  catalogDao: { upsertProducts: vi.fn() },
-  outletsDao: { upsertMany: vi.fn(), upsertPrices: vi.fn() },
+  catalogDao: { replaceProducts: vi.fn() },
+  outletsDao: { replaceAll: vi.fn() },
+  priceCodesDao: { replaceItems: vi.fn() },
   tripsDao: { setActive: vi.fn() },
-  invoicesDao: { upsertMany: vi.fn() },
-  receivablesDao: { upsertMany: vi.fn() },
+  invoicesDao: { replaceAll: vi.fn() },
+  receivablesDao: { replaceAll: vi.fn() },
   syncMetaDao: { getSyncedAt: vi.fn(() => "2026-07-30T00:00:00Z"), setSyncedAt: vi.fn() },
 }));
 
 const {
   catalogDao,
   outletsDao,
+  priceCodesDao,
   tripsDao,
   invoicesDao,
   receivablesDao,
@@ -30,7 +32,9 @@ const { syncCache } = await import("./sync-cache");
 
 const products = [{ id: "P1" }] as unknown as SyncPullData["products"];
 const outlets = [{ id: "O1" }] as unknown as SyncPullData["outletsAssigned"];
-const prices = [{ outletId: "O1", productId: "P1" }] as unknown as SyncPullData["outletProductPrices"];
+const prices = [
+  { priceCodeId: "PC1", productId: "P1", price: 9_000 },
+] as unknown as SyncPullData["priceCodeItems"];
 const trip = { id: "T1", routeId: "R1", outletsInRoute: [] };
 const invoices = [{ id: "I1" }] as unknown as SyncPullData["outstandingInvoices"];
 const receivables = [{ outletId: "O1" }] as unknown as SyncPullData["receivables"];
@@ -41,28 +45,28 @@ beforeEach(() => {
 
 describe("syncCache — pemetaan port → DAO", () => {
   it("mengarahkan tiap method ke DAO yang benar, tanpa mengubah payload", () => {
-    syncCache.upsertProducts(products);
-    syncCache.upsertOutlets(outlets);
-    syncCache.upsertPrices(prices);
+    syncCache.replaceProducts(products);
+    syncCache.replaceOutlets(outlets);
+    syncCache.replacePriceCodeItems(prices);
     syncCache.setActiveTrip(trip);
-    syncCache.upsertInvoices(invoices);
-    syncCache.upsertReceivables(receivables);
+    syncCache.replaceInvoices(invoices);
+    syncCache.replaceReceivables(receivables);
 
-    expect(catalogDao.upsertProducts).toHaveBeenCalledWith(products);
-    expect(outletsDao.upsertMany).toHaveBeenCalledWith(outlets);
-    expect(outletsDao.upsertPrices).toHaveBeenCalledWith(prices);
+    expect(catalogDao.replaceProducts).toHaveBeenCalledWith(products);
+    expect(outletsDao.replaceAll).toHaveBeenCalledWith(outlets);
+    expect(priceCodesDao.replaceItems).toHaveBeenCalledWith(prices);
     expect(tripsDao.setActive).toHaveBeenCalledWith(trip);
-    expect(invoicesDao.upsertMany).toHaveBeenCalledWith(invoices);
-    expect(receivablesDao.upsertMany).toHaveBeenCalledWith(receivables);
+    expect(invoicesDao.replaceAll).toHaveBeenCalledWith(invoices);
+    expect(receivablesDao.replaceAll).toHaveBeenCalledWith(receivables);
   });
 
-  it("outlet & harga tidak tertukar (keduanya milik outletsDao)", () => {
-    syncCache.upsertOutlets(outlets);
-    expect(outletsDao.upsertPrices).not.toHaveBeenCalled();
+  it("outlet & harga tidak tertukar (dua DAO, dua koleksi)", () => {
+    syncCache.replaceOutlets(outlets);
+    expect(priceCodesDao.replaceItems).not.toHaveBeenCalled();
 
     vi.clearAllMocks();
-    syncCache.upsertPrices(prices);
-    expect(outletsDao.upsertMany).not.toHaveBeenCalled();
+    syncCache.replacePriceCodeItems(prices);
+    expect(outletsDao.replaceAll).not.toHaveBeenCalled();
   });
 
   it("trip aktif null diteruskan apa adanya (kondisi antar-trip)", () => {

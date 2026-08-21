@@ -87,4 +87,24 @@ public interface UserRepository extends JpaRepository<User, UUID> {
      */
     @Query(value = "select * from auth.users where id in (:ids)", nativeQuery = true)
     List<User> findAllByIdIncludingDeleted(@Param("ids") Collection<UUID> ids);
+
+    /**
+     * Baris layar PENILAIAN lintas modul ({@code UserClient.listActiveByRole}) — user
+     * AKTIF ber-role tertentu, terurut nama.
+     *
+     * <p>JPQL biasa, bukan native seperti {@link #findAllByIdIncludingDeleted}: di sini
+     * {@code @SQLRestriction("deleted_at IS NULL")} pada {@code User} justru MEMBANTU —
+     * yang dibutuhkan memang hanya user yang belum keluar. Menembusnya lewat native
+     * akan mengembalikan staf ter-soft-delete sebagai baris yang bisa dinilai.</p>
+     *
+     * <p>{@code join}, bukan {@code join fetch}: yang keluar dari sini hanya id, nama,
+     * dan email ({@code UserClientResponse}) — role-nya sendiri tidak pernah dibaca,
+     * jadi mem-fetch-nya hanya menambah kolom yang dibuang.</p>
+     */
+    @Query("""
+            select u from User u join u.role r
+            where r.name = :roleName and u.isActive = true
+            order by u.fullName
+            """)
+    List<User> findActiveByRoleName(@Param("roleName") String roleName);
 }

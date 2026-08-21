@@ -430,8 +430,30 @@ Owner melihat ranking sales berdasarkan KPI tertentu untuk periode tertentu. Ber
 ```
 
 #### Endpoint API
-- `GET /performance/sales?period=month&dateFrom=...&dateTo=...&sortBy=totalSales&order=desc`
-- `GET /performance/sales/{userId}?dateFrom=...&dateTo=...` — drill-down detail
+- `GET /performance/sales?period=today|week|month&dateFrom=...&dateTo=...&sortBy=totalSales&order=desc`
+- `GET /performance/sales/{userId}?period=...&dateFrom=...&dateTo=...` — drill-down detail
+
+#### Keadaan sebenarnya (15 Agu 2026) — **TERSEDIA**, dengan empat penyimpangan dari wireframe di atas
+
+Kontrak lengkapnya di [API_CONTRACT §14.5–§14.6](API_CONTRACT.md#145-get-performancesales-performanceview--tersedia-15-agu-2026);
+layarnya `/owner/performance` (+ `/owner/performance/{userId}`), bukan `/reports/performance`.
+
+1. **Menu sendiri, bukan sub-menu Laporan.** Izinnya `performance:view`, sedangkan
+   `/owner/reports` di-gate `report:export`. Menaruhnya di dalam Laporan berarti pemegang
+   `performance:view` saja tidak punya satu pun cara sah mencapainya.
+2. **Tidak ada tombol Export.** Ia milik F-20/UC-O-26 yang belum ada; tombol yang tidak
+   melakukan apa-apa lebih buruk daripada tombol yang belum muncul.
+3. **Drill-down tanpa foto outlet.** Tidak ada infrastruktur penyimpanan berkas sama sekali
+   (TECH_DEBT T-13), jadi galerinya dijamin kosong — halaman menyebutkan itu alih-alih
+   memajangnya.
+4. **Preset periode `hari ini / minggu ini / bulan ini` + rentang sendiri** (AC-1 terpenuhi
+   utuh). Perhatikan bahwa preset dashboard owner berbeda (`today|month|year`) — keduanya
+   memang menjawab pertanyaan yang berbeda, dan menyatukannya akan memaksa salah satu
+   layar memakai jendela yang tidak berguna baginya.
+
+Satu KPI membaca berbeda dari yang lain dan itu disengaja: **Outstanding Receivable adalah
+SALDO**, bukan angka periode — ia tidak berubah saat periode diganti. Kepala kolomnya
+mengatakan itu.
 
 ---
 
@@ -808,9 +830,10 @@ Sidebar Menu:
 │    ├── Trip Closure Report                  → /reports/trip-closure
 │    ├── Receivable Report                    → /reports/receivable
 │    ├── FOC Report                           → /reports/foc
-│    ├── Performance per Sales (→ F-18)       → /reports/performance
 │    ├── Stock Movement Report                → /reports/stock-movement
 │    └── Export (→ F-20)                      → modal di tiap report
+├── 📈 Performance per Sales (→ F-18) ✅      → /owner/performance
+│    └── Rincian per sales                    → /owner/performance/{userId}
 ├── 🔮 Forecast                               → /forecast
 ├── 👥 Users & Roles                          → /users
 │    ├── List + CRUD                          → /users

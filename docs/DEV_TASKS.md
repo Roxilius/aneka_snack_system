@@ -17,6 +17,13 @@ Tanda `[x]` berarti sudah selesai, `[ ]` belum, `[~]` baru sebagian.
 
 Ringkasan status per 19 Juli 2026 (backend): seluruh entity/tabel untuk semua modul sudah dibuat dan lolos validasi skema. Modul platform, auth, master, dan stock sudah jadi lengkap. Modul trip, sales, notification, dan reporting baru sampai tahap entity — logika bisnisnya belum ada.
 
+**Ringkasan status per 21 Agu 2026 (backend):** platform (termasuk perakit `GET /sync/pull`),
+auth, master, stock, dan **trip** sudah lengkap. `snack-reporting` lengkap untuk dashboard
+ketiga peran + forecast + performance; ekspor & bulk import belum. `snack-sales` masih sisi
+BACA lengkap ditambah dua jalur TULIS (`POST /receipts/office`, `POST /receipts/{id}/void`) —
+penerbitan invoice & pencatatan kunjungan masih kosong (TECH_DEBT T-2), dan itulah satu-satunya
+yang menahan sisa layar sales. `snack-notification` masih entity saja (T-14).
+
 Ringkasan status per 25 Juli 2026 (frontend): **fondasi monorepo web + mobile selesai** (Fase 0–4 + pengerasan bagian B) dengan satu slice referensi per app. Aturan arsitektur, konvensi, dan checklist hapus-mock kini ada di `CLAUDE.md` (root) + `docs/FE-DOMAIN-LAYERING.md`, `docs/FE-MOCK-CHECKLIST.md`, `docs/BUILD-MOBILE.md`, dan `README.md` — sehingga `docs/FRONTEND_ARCHITECTURE_PROMPT.md` sudah terserap dan boleh dihapus. Fitur domain web/mobile menyusul mengikuti pola slice referensi (lihat dua section aplikasi di bawah).
 
 Dokumen ini mengikuti PRD, PDD, DB_SCHEMA, API_CONTRACT, dan OWNER_FLOW yang sudah diperbarui.
@@ -157,7 +164,7 @@ Untuk laporan, modul reporting membaca agregat lewat query di repository-nya sen
 
 Satu hal lagi yang perlu dipastikan: seluruh rangkaian lintas modul (misalnya buat quotation lalu kurangi stok) harus berjalan dalam satu transaksi supaya bisa dibatalkan bersama bila salah satu gagal.
 
-## Modul trip — trip, cargo, titip, biaya, penutupan (baru sampai entity)
+## Modul trip — trip, cargo, titip, biaya, penutupan (SELESAI 12 Agu 2026)
 
 Client yang dipakai: `StockClient`, `ProductClient`, `RouteClient`, `UserClient`, `DocumentNumberClient`.
 
@@ -175,6 +182,36 @@ Selesai 12 Agustus 2026 (sisi backend penuh; layar web & mobile menyusul).
   "Mulai trip". Hanya barang `GOOD` yang boleh naik van.
 - [x] Kirim cargo: packing list + berat total, gudang → lokasi `CARGO_IN_TRANSIT`
 - [x] Ambil cargo di loket: `IN_TRANSIT` → `PICKED_UP` langsung, **tanpa status `ARRIVED`**
+- [x] **Selisih kirim-vs-terima cargo tersimpan (21 Agu 2026)** — tabel BARU
+  `trip.cargo_pickup_items` (V009 diedit langsung) + `GET /cargo/shipments/{id}`.
+  Sebelumnya `pickup()` memakai `receivedItems` untuk menggerakkan stok lalu MEMBUANGNYA:
+  jumlah yang benar-benar diterima sales tidak tersimpan di mana pun, jadi selisih yang
+  sumbernya human error gudang tak pernah bisa dilaporkan. Empat hal yang menyertainya:
+  - **Selisihnya diposting sebagai PENYESUAIAN, bukan transfer yang dibesarkan.** Lokasi
+    transit cargo hanya SATU untuk seluruh sistem dan saldonya menumpuk lintas-kiriman
+    tanpa sekat, jadi memindahkan lebih banyak daripada yang dikirim memakan jatah kiriman
+    lain yang masih di jalan — dan bila tak ada kiriman lain, gerakannya gagal
+    `STOCK_INSUFFICIENT` sehingga sales tidak bisa mencatat apa yang benar-benar
+    diterimanya. Per (produk, kondisi): `TRANSFER` transit→van sebesar
+    `min(dikirim, diterima)`, lalu `ADJUSTMENT` ber-`refType` `CARGO_PICKUP` untuk
+    selisihnya — kelebihan MASUK ke van, kekurangan KELUAR dari transit.
+  - **`variance` kolom GENERATED** (`qty - shipped_qty`), bukan diisi service: dua sumber
+    untuk satu angka pasti menyimpang, dan yang menyimpang diam-diam adalah angka selisih.
+  - **`qty >= 0`, bukan `> 0`** seperti `cargo_shipment_items` — baris yang dikirim tetapi
+    tidak diterima sama sekali harus tetap punya baris, kalau tidak "0 dari 60" hilang.
+  - **Catatan sales dipisah dari catatan gudang**: DTO menamainya `pickupNotes`, bukan
+    `notes` kedua. Dua kalimat bebas bertumpuk tanpa label membuat catatan sales terbaca
+    sebagai jawaban gudang.
+- [x] **`cargo:read` dicabut dari SALES_STAFF, diganti `cargo:read_own` (21 Agu 2026)** —
+  V003 diedit langsung. `GET /cargo/shipments` tidak menyaring per-pemilik (`tripId` cuma
+  query param opsional), jadi satu akun sales yang memanggilnya tanpa `tripId` menerima
+  kiriman SEMUA sales; sejak responsnya ikut membawa `pickupNotes` + selisih terima, yang
+  bocor bukan lagi sekadar nomor resi. Ditutup dengan BENTUK: pemegang izin ini dipaksa
+  tersaring ke trip miliknya, `salesUserId` dari TOKEN dan tak pernah dari parameter.
+  `GET /cargo/shipments/{id}` membalas **404** — bukan 403 — untuk kiriman di luar lingkup
+  pemanggil: membedakan "tidak ada" dari "ada tapi bukan milikmu" menjawab keberadaannya
+  kepada orang yang tak berhak mengetahuinya. Action-nya `read_own` karena seed V003
+  menyapu `p.action IN (…, 'read')` ke gudang & sales sekaligus.
 - [x] Permintaan top-up: sales mengajukan (idempotent, memancarkan `NotificationEvent`
   `TOPUP_PENDING`), gudang menolak dengan alasan WAJIB. **Tidak ada endpoint "Penuhi"** —
   pemenuhan ADALAH `POST /cargo/shipments` ber-`topupRequestId`, dan statusnya bergerak
@@ -209,7 +246,7 @@ Tiga hal yang ditemukan meleset dari dokumen saat digarap, dan sudah diperbaiki:
   menolak setiap kiriman. Ditambahkan ke V008. Lokasi `CARGO_TITIP` sengaja TIDAK di-seed:
   tempat titip arbitrer dan lahir bersama dokumennya.
 
-## Modul sales — kunjungan, penjualan, pembayaran, FOC, swap (baru sampai entity)
+## Modul sales — kunjungan, penjualan, pembayaran, FOC, swap (sisi BACA + dua jalur bayar; sisi TULIS penjualan menunggu T-2)
 
 Client yang dipakai: `StockClient`, `ProductClient`, `OutletClient`, `PriceClient`, `TripClient`, `UserClient`, `DocumentNumberClient`.
 
@@ -253,7 +290,7 @@ Cara kerjanya berbasis event: modul lain memancarkan `NotificationEvent`, modul 
 - [ ] Listener di modul notification yang menyimpan notifikasi
 - [ ] `GET /notifications` (polling), tandai sudah dibaca, retensi 30 hari
 
-## Modul reporting — dashboard, laporan, pengaturan (dashboard & forecast jadi)
+## Modul reporting — dashboard, laporan, pengaturan (dashboard ketiga peran + forecast + performance jadi)
 
 Data agregat diambil lewat interface `-client` tiap domain, **bukan view database** —
 termasuk nama produk/outlet yang dilengkapi lewat `ProductClient` / `OutletClient` secara
@@ -267,7 +304,13 @@ keputusan 9 Agu — tidak ada lagi view agregat di sistem ini.)
   `snack-sales-client` + `StockDashboardClient` + `TripClient.countInProgressTrips`/
   `totalCashDeposited` + `OutletClient.getOutlets`. Periode dihitung di **WIB**
   (`DashboardPeriodRange`, ber-test terpisah); pembanding memakai jendela sama panjang.
-- [ ] Dashboard sales (`GET /dashboard/sales`) — sengaja ditunda, lihat TECH_DEBT T-11
+- [x] **Dashboard sales (15 Agu 2026)** — `GET /dashboard/sales?period=today|trip|month`
+  (baku `today`, beda dari owner yang `month`). Melunasi TECH_DEBT T-11. Identitas sales dari
+  **token** (`Authentication.getName()`, pola `TripController`), tidak pernah dari query param.
+  Seluruh angka berlingkup trip berjalan; `myOutstandingReceivables` sengaja TIDAK ikut periode
+  karena ia SALDO. Kunjungan dicacah `COUNT(DISTINCT outlet_id)` atas activity `NORMAL` +
+  `COMPLETED`, dan sisa outlet = **selisih himpunan** rute vs yang sudah dikunjungi — bukan
+  pengurangan dua angka. Periode WIB lewat `DashboardPeriodRange` yang sama dengan §14.1.
 - [ ] Ekspor PDF dan Excel: inventory, penjualan, aktivitas, aging piutang
 - [ ] Pengaturan sistem; audit log
 - [x] Forecasting (moving average) — `GET /forecast/products` (8 Agu 2026). Dihitung dari
@@ -284,7 +327,16 @@ keputusan 9 Agu — tidak ada lagi view agregat di sistem ini.)
 
 ## Sinkronisasi offline (backend)
 - [x] Idempotency (sudah ada di platform); mobile mengirim ulang pakai endpoint biasa dengan kunci idempotency
-- [ ] `GET /sync/pull`: paket data untuk cache mobile (produk, outlet + harga, invoice belum lunas, piutang, kredit, konsinyasi terbuka, stok van)
+- [x] `GET /sync/pull` — **SELESAI 15 Agu 2026** (§15.1, UC-S-02, melunasi TECH_DEBT T-3). Perakit
+  lintas modul di `snack-platform` (`SyncController` + `SyncServiceImpl`), seluruh datanya lewat
+  interface `-client`. Isi paketnya: produk aktif, `outletsAssigned` (**rute trip aktif ∪ outlet
+  yang masih ditagih**), `priceCodeItems`, `activeTrip`, invoice beredar beserta baris & nama
+  outletnya, dan rekap piutang. **Tiga hal yang berbeda dari rencana baris ini:** (a) *kredit*
+  DICABUT 14 Agu 2026 — `customerCreditBalances` tidak ada dan tidak boleh dihidupkan lagi;
+  (b) *harga* dikirim sebagai isi price code, bukan diratakan per (outlet, produk) — bentuk rata
+  berukuran ribuan baris tiap sinkron; (c) *konsinyasi terbuka & stok van* **tidak ikut** — modul
+  Trip di mobile membacanya per-endpoint (§15.1), dan pull tidak menggantikannya. `?since=`
+  diterima tetapi **tidak menyaring**: potret selalu penuh, alasannya di §15.1.
 - [ ] Dokumentasikan urutan sinkronisasi antar dokumen
 
 ## Fondasi Frontend — monorepo (selesai 25 Juli 2026)
@@ -494,7 +546,27 @@ Owner (belum — rutenya sudah ada sebagai halaman "sedang dibangun"):
   `summary` server (BUKAN dijumlahkan dari `content` — satu halaman bukan periode).
   Halamannya di-gate `report:export` sementara datanya `activity:read`, jadi bagian FOC
   digating SENDIRI di dalam halaman dan dihilangkan bila tak berhak.
-- [ ] Laporan lain + ekspor (sales/trip-closure/receivable/performance/stock) — `/reports/*/export` (🔶)
+- [x] **Performance per Sales (15 Agu 2026)** — UC-O-23, `/owner/performance` + rincian
+  `[userId]`, terhadap **`GET /performance/sales`** & **`GET /performance/sales/{userId}`**
+  (§14.5–§14.6) yang dibuat bersamanya, plus `topSales` yang ditambahkan ke §14.1
+  (FR-PERF-04). Yang perlu diingat kontributor berikutnya:
+  - **Satu definisi "sales" untuk seluruh kolom: `trip.trips.sales_user_id`.** `invoices`
+    punya `created_by_user_id` dan `foc_transactions` punya `given_by_user_id`, tapi
+    `trip_expenses` tidak punya pilihan lain — memakai keduanya berarti dua arti "sales"
+    pada satu layar penilaian.
+  - **Angka DISTINCT tidak boleh dilipat dari hasil per-trip.** `SalesPerformanceClient`
+    menerima peta grup→`tripIds` dan menghitung `COUNT(DISTINCT outlet_id)` per grup;
+    outlet yang disinggahi dua trip akan tercacah dua kali kalau tidak.
+  - **`outstandingReceivable` adalah SALDO**, tidak berubah saat periode diganti — dan
+    kepala kolomnya mengatakan itu, sebab kolom yang diam saat periode berganti terbaca
+    sebagai kolom rusak.
+  - **Amplop `{content, summary}` TANPA metadata paginasi** — satu-satunya di repo.
+    Peringkat yang terpotong halaman bukan peringkat; urutan tetap dari server
+    (`?sortBy=&order=`) supaya lima batang grafik dan lima baris teratas tabel tidak
+    bisa berselisih.
+  - Preset periodenya `today|week|month` + rentang sendiri — **berbeda** dari preset
+    dashboard (`today|month|year`), dan itu disengaja.
+- [ ] Laporan lain + ekspor (sales/trip-closure/receivable/stock) — `/reports/*/export` (🔶)
 - [x] **Forecast produk** (12 Agu 2026) — `/owner/forecast`: pemilih periode 30/60/90 dan
   saringan urgency (Semua · Mendesak · Segera · Aman · Tanpa saran), keduanya di URL.
   BACA-SAJA — tidak ada panel, dialog, maupun Server Action, dan karena itu tidak ada satu
@@ -614,7 +686,29 @@ Owner (belum — rutenya sudah ada sebagai halaman "sedang dibangun"):
     di halaman ketiga justru saat ia paling perlu dilihat. Tiga keadaan dibedakan — gagal
     dimuat tetap MENGAKU tidak tahu, kosong berarti semua di atas ambang.
 
-Warehouse — **LENGKAP 9/9 layar** (13 Agu 2026), peran pertama yang tak punya placeholder:
+Warehouse — **LENGKAP 9/9 menu** (13 Agu 2026), peran pertama yang tak punya placeholder,
+**plus satu halaman RINCIAN tak-bermenu** (21 Agu 2026):
+
+- [x] **Rincian kiriman cargo (21 Agu 2026)** — `/warehouse/cargo/[id]`, BACA-SAJA, terhadap
+  `GET /cargo/shipments/{id}` yang dibuat bersamanya. Rute tak-bermenu (didaftarkan di
+  `UNLISTED_ROUTE_PERMISSIONS`, bukan `nav-config`): ia selalu tentang SATU kiriman, jadi
+  entri menu tanpa id hanya membawa pengguna ke halaman yang tak tahu kiriman mana.
+  - **Halaman, bukan panel `?shipment=`.** Bentuk lama membaca rinciannya dari respons
+    DAFTAR yang kebetulan sudah dimuat (endpoint detailnya belum ada), sehingga membuka
+    rincian memicu Suspense ulang seluruh daftar untuk aksi yang sekadar "lihat saja", dan
+    kiriman di luar halaman yang sedang dibuka tak bisa ditampilkan sama sekali — tautan
+    yang dikirim ke staf lain diam-diam membuka daftar tanpa panel.
+  - **Empat keadaan penerimaan dipisah, bukan tiga**: belum diambil · terima TAK TERCATAT ·
+    terima cocok · N selisih. Yang kedua dan ketiga sama-sama berarti "tak ada selisih yang
+    terlihat", tapi yang satu karena sudah dihitung dan yang satu karena tak pernah
+    dihitung — dan kiriman yang diambil sebelum `trip.cargo_pickup_items` ada masuk ke yang
+    kedua (`receivedItems` **null**, bukan array kosong).
+  - **Kurang dan lebih tidak pernah dijumlahkan jadi satu angka bersih**: +10 pada satu
+    produk dan −10 pada produk lain menghasilkan 0, dan kartu berbunyi "0" pada kiriman yang
+    punya DUA kesalahan hitung menyembunyikan tepat apa yang dicari.
+  - Selisihnya **tidak dihitung ulang di layar** — `variance` datang dari backend (kolom
+    GENERATED). `selectors.ts` hanya meringkas.
+
 - [x] **Dashboard gudang** (13 Agu 2026) — `/warehouse/dashboard`. Layar PERTAMA yang
   dibangun di bawah aturan baru: **tanpa route mock**, langsung ke
   `GET /dashboard/warehouse` yang sudah ada sejak 11 Agu 2026. Dengan `API_BASE_URL`
@@ -654,16 +748,54 @@ Warehouse — **LENGKAP 9/9 layar** (13 Agu 2026), peran pertama yang tak punya 
 
 Fondasi + slice referensi sudah jadi; alur lapangan menyusul mengikuti pola `features/<domain>/{screens, hooks, domain, store, api/*.http.ts}` + route tipis (re-export). Mutasi masuk **outbox** lalu di-push per-endpoint sesuai urutan sync (API_CONTRACT §15.3); peta layar §6.3.
 
+**Susunan tab per 19 Agu 2026: Beranda · Trip · Sinkron · Profil** (Beranda jadi tab
+PERTAMA). Di bawah tab Trip: Biaya trip, Ajukan top-up, Ambil cargo, Titipan, Muatan van,
+dan Rencana kunjungan. Di bawah Profil: Setelan. Mobile **tidak memakai placeholder "sedang
+dibangun"** — menu yang belum ada memang tidak dipasang, jadi daftar tugas di bawah (bukan
+hitungan layar) yang menggambarkan sisanya.
+
+**`features/trip` dipecah** menjadi `features/{cargo, expenses, titip, topup, van-stock,
+visits, dashboard, sync, profile, settings}`; yang tersisa di `features/trip` hanya tab Trip
+sendiri. Konsekuensi yang harus diingat: jalur baca dokumen lapangan ikut pindah, jadi blok
+mock `if (env.useMock)` yang dulu terkumpul di satu berkas kini tersebar — daftar
+terbarunya di `docs/FE-MOCK-CHECKLIST.md`. Orkestrasi penyegaran lintas-fitur tinggal di
+`src/sync/field.ts` (lapisan `sync/`, satu-satunya yang boleh mengimpor banyak fitur), dan
+layar menerima penyegarnya sebagai **prop** dari route-nya — `features/*` dilarang mengimpor
+berkas itu balik.
+
 Fondasi mobile:
 - [x] Setup Expo Router + NativeWind + providers (Zustand per-domain + React Query + safe-area/gesture), theme netral, `resetAllStores()` saat logout
 - [x] `apiClient` — Bearer + refresh **single-flight** + `X-Idempotency-Key`; token di `expo-secure-store`; konektivitas `netinfo`; `services/camera` (isolasi expo-camera)
 - [x] Offline: Drizzle + expo-sqlite — schema/dao/migrasi untuk produk, outlet, harga, **trip aktif** (working-set §15.1: tripId + outlet-di-route, dibutuhkan semua mutasi offline), invoice, piutang, kredit, **outbox**, sync-meta; driver diisolasi (`db/client.ts`+`reactive.ts`, swappable op-sqlite)
 - [x] Sync engine — PULL **agregat** `/sync/pull` (short-circuit + seed dari `packages/mock` saat mock), PUSH outbox per-endpoint urutan §15.3; auto-sync via netinfo; `reconcile` saat start
 - [x] Auth switch `mock|http` (§7b), route guard `<Redirect>` berbasis auth store
-- [x] Slice referensi: Login sales (real ke `:8080` / mock) + daftar produk (cache SQLite reaktif `useLiveQuery`) + layar Sinkron (status outbox + logout)
+- [x] Slice referensi: Login sales (real ke `:8080` / mock) + daftar produk (cache SQLite reaktif `useLiveQuery`) + layar Sinkron (status outbox; **tombol Keluar pindah ke tab Profil 19 Agu 2026**)
 
 Alur lapangan — **modul trip §6 + §12 SELESAI 13 Agu 2026**, sisanya menunggu sisi tulis penjualan (T-2):
-- [ ] Layar Sinkron awal `/sync/pull` (progress + retry) — engine sudah ada, tinggal UI penuh
+- [x] **Tab Sinkron penuh (21 Agu 2026)** — status antrean + **Batalkan** & **Coba lagi**
+  per entri. Sebelumnya tab ini sepenuhnya baca-saja: sales yang salah mencatat hanya
+  disarankan "catat ulang lewat layar asalnya", dan saran itu MENAMBAH masalahnya — entri
+  lamanya tetap mengantre, jadi yang sampai ke server adalah dua dokumen untuk satu
+  kejadian. Empat hal yang membentuknya:
+  - **Batal-lalu-catat-ulang, BUKAN pengeditan payload.** Tiap entri membawa
+    `idempotencyKey` yang lahir bersamanya; mengubah isinya sambil mempertahankan kunci itu
+    membuat server mengembalikan respons percobaan pertama untuk badan yang sudah berbeda,
+    sedangkan mengganti kuncinya membuang satu-satunya pengaman duplikat.
+  - **"Coba lagi" TIDAK mengganti `idempotencyKey`** — kunci yang sama itulah yang membuat
+    percobaan ulang aman, dan cache idempotency backend hanya menyimpan respons 2xx
+    sehingga percobaan yang gagal tak meninggalkan jejak yang menelan kiriman berikutnya.
+  - **"Coba lagi" hanya pada entri MACET**, tidak pada yang menunggu: entri menunggu memang
+    akan dicoba sendiri, dan tombol yang menjanjikan sesuatu yang toh terjadi membuat sales
+    mengira antreannya macet.
+  - **Ringkasan entri memakai bahasa orang yang mencatatnya** ("2 kemasan · 11 pcs di Loket
+    Sentral Bireuen"), bukan nama endpoint — label entitas saja tidak cukup begitu ada dua
+    penitipan dalam satu hari. Nama produk dicari lewat katalog yang dilanggan SEKALI di
+    layar lalu dioperkan sebagai prop (tak satu pun payload membawa `productName`), dan
+    peringkasnya **tidak pernah melempar**: entri yang payload-nya rusak justru yang paling
+    mungkin dibatalkan.
+  - Keduanya naik ke `core/usecases/{cancel,retry}-mutation.ts` meski tak menyentuh uang
+    langsung — pembatalan membuang catatan lapangan untuk selamanya, dan aturan status
+    antrean mustahil diuji lewat UI dengan biaya wajar (kriteria conventions §4.6).
 - [x] **Trip berjalan (13 Agu 2026)** — tab Trip + endpoint BARU `GET /trips/current` (izin baru
   `trip:read_own`). Blocker yang tidak tercatat di dokumen mana pun sebelumnya: sales tak punya
   `trip:read`, dan V003 §9.11 menolaknya karena `GET /trips` tak menyaring per-pemilik sementara
@@ -688,8 +820,87 @@ Alur lapangan — **modul trip §6 + §12 SELESAI 13 Agu 2026**, sisanya menungg
   di `OutboxEntity`** yang dulu membuat mutasi ini secara harfiah tak bisa diantrekan, disisipkan
   menurut ALIRAN STOK (masuk van sebelum penjualan memakainya, titip sesudahnya) dan bukan ditempel
   di ekor
-- [ ] Dashboard sales — `/dashboard/sales`
+  - **Ambil cargo diperluas 21 Agu 2026** bersama `trip.cargo_pickup_items`: layar kini
+    memajang pecahan "50 dari 60 pcs diterima" — tetapi **hanya bila KEDUA sisinya ada**.
+    Kiriman tanpa data terima MENGAKU tidak tahu, dan kiriman yang packing list-nya tak
+    tersalin menulis "50 pcs diterima" polos ("50 dari 0" akan melaporkan seluruh kiriman
+    sebagai kelebihan yang tak pernah ada). **Isian kosong BUKAN nol** — baris yang belum
+    disentuh tidak memunculkan peringatan selisih palsu. Selisih di layar DRAF dihitung per
+    BARIS, sedangkan di riwayat per (produk, kondisi): `computeCargoVariances` menggabungkan
+    dua kardus produk sama, dan selisih gabungan yang dicetak di bawah KEDUA isian terbaca
+    dua kali lipat. Catatan sales berlabel "Catatan Anda saat mengambil", terpisah dari
+    "Catatan gudang".
+  - **Layar draf Titipan diperbaiki 21 Agu 2026 — empat aturan** yang berlaku untuk layar
+    draf ber-BARIS mobile berikutnya: (a) baris draf baru **mewarisi setelan baris terakhir**
+    (bukan selalu `GOOD`), dan pewarisan itu DIKATAKAN di keterangan draf — perilaku yang tak
+    disebut hanya bisa disimpulkan, dan simpulan termudah dari kemasan kedua yang lahir
+    "Rusak" adalah bahwa pilihannya tidak tersimpan per baris; (b) kendali massal muncul
+    hanya sejak baris KEDUA; (c) aksi yang membuang ketikan lewat `ConfirmDialog`, yang
+    hanya menimpa setelan tidak; (d) daftar riwayat dibatasi 5 kartu dan judulnya menyebut
+    berapa yang disembunyikan — daftar yang terpotong diam-diam terbaca sebagai riwayat
+    yang hilang.
+- [x] **Dashboard sales (15 Agu 2026; dirombak 19 Agu 2026)** — tab **Beranda**, kini tab
+  PERTAMA (Beranda · Trip · Sinkron · Profil). **`?period=` DICABUT**: layar ini potret trip
+  berjalan, dan pecahan kunjungan yang pembilangnya harian di atas penyebut se-trip terbaca
+  salah. Muatan van dibaca terpisah dari modul stok lalu di-cache, bukan ditempelkan ke
+  respons dashboard (modularitas, T-16). Responsnya di-cache ke SQLite sehingga saat offline angka terakhir tetap
+  tampil berlabel "belum tersinkron", bukan layar kosong. Tanpa mock & tanpa test baru (aturan
+  13 Agu); yang ber-test hanya `salesDashboardSchema` di `packages/contracts`. Jumlah antrean
+  outbox TIDAK diambil dari respons — ia lokal, dibaca dari SQLite lewat tab Sinkron
+- [x] **Rencana kunjungan (19–21 Agu 2026)** — `trip/outlets`, susunan outlet rute trip
+  berjalan. Penandanya datang dari `GET /activities?tripId=` (§7.5, `activity:read` yang
+  memang dipegang sales), jadi kunjungan sudah bisa DIBACA meski belum bisa DICATAT (T-2).
+  Penandanya dihitung `visit-status.ts` yang SAMA dengan kartu Beranda — dua cara menghitung
+  berarti dua angka yang berselisih tanpa ada yang tampak salah. Jarak adalah keterangan
+  TAMBAHAN, bukan syarat: izin lokasi yang ditolak tidak mematikan layar, hanya menghilangkan
+  jaraknya, dan layarnya mengatakan sebabnya. Urutannya urutan SERVER (`sequenceOrder`) —
+  mengurutkan ulang menurut jarak memajang rencana yang tak pernah dibuat siapa pun.
+- [x] **Muatan van (19–21 Agu 2026)** — `trip/van-stock`, dibaca dari modul STOK
+  (`GET /stock/balances?locationId=<van>`, izin `stock:view` yang sudah dipegang sales) lalu
+  di-cache ke SQLite. **Sengaja bukan bagian respons dashboard**: `snack-reporting` tidak
+  perlu memikul dependensi baru ke `snack-stock` demi satu kartu (T-16), dan daftar barang
+  yang diringkas jadi satu angka tak bisa dipakai menawarkan apa pun. `GOOD` berdiri sendiri;
+  `OBBF`/`SPOILED` di bawahnya dan **tidak pernah dijumlahkan ke dalamnya** — satu angka
+  gabungan membuat sales menjanjikan barang yang tak boleh dijual. Saldo MINUS dipajang apa
+  adanya (hasil sah opname selisih kurang), tidak dipotong ke nol.
+- [x] **Tab Profil + Setelan (19 Agu 2026)** — tab keempat, plus `profile/settings`.
+  Tombol Keluar pindah ke sini dari `headerRight` setiap tab: aksi yang memutus sesi tidak
+  boleh berbagi tepi layar dengan aksi harian. Status printer **MENGAKU belum tersedia**
+  alih-alih memajang terhubung/terputus yang tak bisa diketahui aplikasi ini (tak ada jalur
+  cetak sama sekali). Setelan berisi empat butir yang semuanya BEKERJA dan persist: tema,
+  ukuran teks, sinkron otomatis, dan hapus data lokal — yang terakhir **DITOLAK selama
+  antrean outbox belum kosong**, dengan penolakan yang menyebut berapa mutasi tertahan.
+- [x] **Pesan penolakan skema lewat `core/validation.ts` (21 Agu 2026)** — kelima usecase
+  dulu melempar `parsed.error.issues[0]?.message` apa adanya, sehingga layar Titipan memajang
+  *"Too small: expected string to have >=1 characters"* kepada sales. `pesanValidasi` memakai
+  `issue.path` (yang sudah tersedia tapi dibuang) untuk menerjemahkannya jadi "Nama tempat
+  belum diisi." Ia **tidak mengimpor zod** (bentuk issue-nya struktural), membuang indeks
+  larik dari kunci peta, dan mencari **issue pertama yang path-nya DIKENALI** — bukan
+  `issues[0]`, sebab satu payload cacat kerap melahirkan beberapa issue dan menyerah ke
+  fallback hanya karena yang teratas kebetulan field internal (`tripId`, `createdTz`)
+  membuang keterangan yang sudah dipegang. Skema tetap jaring TERAKHIR: layar memasang
+  pagarnya sendiri lebih dulu.
+- [x] **`packages/calc` bertambah dua modul ber-test (21 Agu 2026)** — dua paket ini masih
+  wajib TDD, jadi keduanya ditulis dengan test lengkap:
+  - `cargo.ts` (`computeCargoVariances`) — selisih kirim-vs-terima per (produk, kondisi),
+    dibutuhkan klien **meski backend sudah mengirim `variance`** karena kartu penerimaan
+    menghitung selagi diketik, sebelum ada dokumen pickup apa pun. Ia MENGGABUNGKAN baris
+    ber-(produk, kondisi) sama: packing list bukan ledger, dan dua kardus produk sama adalah
+    satu baris.
+  - `price-resolver.ts` — resolusi harga efektif outlet×produk, pindah dari server saat
+    `/sync/pull` berhenti meratakan harga per (outlet, produk). Yang membuat pemindahan itu
+    aman bukan "aturannya sederhana", melainkan bahwa ia mendarat di SATU fungsi ber-test
+    yang dipakai bersama web dan mobile — aturan uang yang disalin ke tiap layar akan
+    menyimpang diam-diam, dan cabang yang paling mudah terlupa (outlet punya price code tapi
+    produknya tidak terdaftar → `basePrice`) justru yang paling sering terjadi.
 - [ ] Cetak struk thermal 58/80 mm lewat Bluetooth (lihat Spike)
+- [ ] Ganti password sendiri dari mobile (UC-G-04) — `POST /auth/change-password` sudah ada
+  dan dipakai web; tab Profil belum menawarkannya
+- [ ] Daftar piutang & invoice per outlet (UC-S-22) — datanya sudah ada di perangkat lewat
+  potret `/sync/pull`, layarnya yang belum. Satu-satunya sisa "backend siap, layar belum"
+  di sisi sales
+- [ ] Daftarkan outlet baru dari lapangan (UC-S-05) — backend menegakkan `PENDING_APPROVAL`,
+  layarnya belum ada
 
 ## Spike (riset kecil sebelum konstruksi)
 - [x] Cetak struk ESC/POS di React Native — R-11 **LULUS** 15 Juli 2026 (`spike/printer-encoder`, ketiga profil kertas terverifikasi). Lapis B (transport BLE, butuh HP fisik) & Lapis C (cetak nyata, butuh printer) belum dibuktikan
@@ -707,6 +918,6 @@ Alur lapangan — **modul trip §6 + §12 SELESAI 13 Agu 2026**, sisanya menungg
 - Prasyarat teknis paling awal adalah `StockClient`, disusul `UserClient`, `TripClient`, dan `RouteClient`.
 - Urutan pengerjaan backend yang disarankan: siapkan kontrak client dulu, lalu trip, sales, notification, reporting, terakhir sinkronisasi. Frontend menyusul atau paralel.
 - Kalau saat pembangunan ada perubahan skema, edit V001 lalu reset database dan migrasi ulang, sambil menjaga SchemaValidationIT tetap hijau. Aturan yang sama berlaku untuk cache SQLite mobile: **edit `0000_init.sql` langsung**, jangan menumpuk `0001_*` — perangkat pengembangan tinggal di-reset lewat `EXPO_PUBLIC_RESET_DB=1`.
-- Modul trip di mobile **tidak menunggu `/sync/pull`** (T-3): layar §6/§12 membaca per-endpoint lewat `features/trip/api` memakai izin yang memang sudah dipegang sales. Saat perakit pull akhirnya dibuat, `activeTrip` wajib memakai `TripService.findCurrentForSales` yang sama — bukan definisi "trip aktif" kedua.
-- Frontend ⇄ backend: fitur FE bertanda 🔶 (trip, sales, receivable, reporting, forecast, notification, `/sync/pull`) baru bisa dari mock → real setelah modul backend terkait jadi. Fitur FE yang endpoint-nya sudah ✅ (auth, master, stock) bisa langsung ke real cukup dengan mengisi env (`API_BASE_URL` web / `EXPO_PUBLIC_API_BASE_URL` mobile) — lihat `docs/FE-MOCK-CHECKLIST.md`.
+- Modul trip di mobile **tidak menunggu `/sync/pull`**: layar §6/§12 membaca per-endpoint lewat `features/trip/api` memakai izin yang memang sudah dipegang sales. **Sejak pull mendarat 15 Agu 2026 itu TETAP berlaku** — `activeTrip` di paket pull memang memakai `TripClient.findCurrentForSales` yang sama, tetapi paketnya sengaja TIDAK memuat keempat tabel dokumen lapangan (`trip_expenses`, `topup_requests`, `cargo_shipments`, `stock_titips`), dan jalur baris optimistic (`insertPending`/`prunePending`) tetap dibutuhkan sebab ia menjawab pertanyaan yang berbeda: "apa yang sudah saya catat tapi belum terkirim".
+- Frontend ⇄ backend: fitur FE bertanda 🔶 (trip, sales, receivable, reporting, forecast, notification) baru bisa dari mock → real setelah modul backend terkait jadi. **`/sync/pull` keluar dari daftar itu 15 Agu 2026** — backendnya sudah ada, jadi yang tersisa di sisi mobile adalah membuang `if (env.useMock)` di `sync/engine.ts` (lihat `docs/FE-MOCK-CHECKLIST.md`). Fitur FE yang endpoint-nya sudah ✅ (auth, master, stock) bisa langsung ke real cukup dengan mengisi env (`API_BASE_URL` web / `EXPO_PUBLIC_API_BASE_URL` mobile) — lihat `docs/FE-MOCK-CHECKLIST.md`.
 - Arsitektur & konvensi frontend terserap dari `FRONTEND_ARCHITECTURE_PROMPT.md` ke `CLAUDE.md` (root) + `docs/FE-DOMAIN-LAYERING.md`, `docs/FE-MOCK-CHECKLIST.md`, `docs/BUILD-MOBILE.md`, dan `README.md`; prompt itu boleh dihapus. Pola pengerjaan diambil dari referensi KasirMu (repo terpisah, di luar monorepo ini), diadaptasi.

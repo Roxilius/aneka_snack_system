@@ -1,6 +1,7 @@
 import { titipPickupPayloadSchema } from "@anekasnack/contracts";
 import type { StockTitip } from "@anekasnack/types";
 import { enqueueMutation } from "./enqueue-mutation";
+import { pesanValidasi, type PetaLabelField } from "../validation";
 import { FieldMutationError, type RecordExpenseDeps } from "./record-expense";
 
 /**
@@ -28,6 +29,14 @@ export interface PickupTitipInput {
   notes?: string | null;
   pickedAt?: string | null;
 }
+
+/** Nama Indonesia tiap field payload — lihat `core/validation.ts`. */
+const LABEL_FIELD: PetaLabelField = {
+  titipId: "Titipan yang dipilih",
+  items: "Kemasan yang diambil",
+  "items.qty": "Jumlah yang diambil",
+  "items.titipItemId": "Baris titipan yang dipilih",
+};
 
 export function pickupTitip(deps: PickupTitipDeps, input: PickupTitipInput): StockTitip {
   const { outbox, cache, trip, clock, id } = deps;
@@ -68,7 +77,9 @@ export function pickupTitip(deps: PickupTitipDeps, input: PickupTitipInput): Sto
 
   const parsed = titipPickupPayloadSchema.safeParse(payload);
   if (!parsed.success) {
-    throw new FieldMutationError(parsed.error.issues[0]?.message ?? "Data pengambilan tidak sah.");
+    throw new FieldMutationError(
+      pesanValidasi(parsed.error.issues, LABEL_FIELD, "Data pengambilan tidak sah."),
+    );
   }
 
   enqueueMutation(

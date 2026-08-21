@@ -21,7 +21,23 @@ export interface PullDeltaDeps {
  *    (`sync/engine`) mencoba lagi nanti dengan `since` yang sama.
  *
  * Urutan upsert mengikuti dependency: produk & outlet lebih dulu karena harga merujuk
- * keduanya; trip aktif sebelum invoice/piutang yang menempel padanya.
+ * keduanya — isi price code menunjuk produk, dan outlet menunjuk price code-nya; trip
+ * aktif sebelum invoice/piutang yang menempel padanya.
+ *
+ * **Penghapusan IKUT dijaga (15 Agu 2026).** Seluruh koleksi ditulis dengan REPLACE:
+ * baris server yang tidak lagi disebut potret dibuang. Itu sah justru karena potretnya
+ * selalu PENUH (§15.1 — `since` diterima tapi tidak menyaring), dan itu perlu karena
+ * payload hanya memuat yang masih berlaku: invoice yang lunas, outlet yang sudah
+ * melunasi, dan harga yang dicabut owner MENGHILANG dari respons alih-alih dikirim
+ * bernilai nol. Dengan upsert, ketiganya akan menetap di perangkat — sales menagih
+ * tagihan yang sudah dibayar dan membacakan harga yang sudah tidak berlaku.
+ *
+ * **Bila `since` kelak benar-benar ditegakkan, method `replace*` WAJIB ditinjau ulang**:
+ * pada delta, "tidak disebut" berarti "tidak berubah", bukan "dihapus", dan aturan yang
+ * sama akan mengosongkan cache pada sinkron pertama sesudahnya.
+ *
+ * Baris `synced = false` — catatan yang lahir di perangkat dan belum terkirim — tidak
+ * pernah ikut dibuang; server memang belum bisa menyebutnya.
  */
 export async function pullDelta(deps: PullDeltaDeps): Promise<PullDeltaResult> {
   const { transport, cache } = deps;
@@ -29,12 +45,12 @@ export async function pullDelta(deps: PullDeltaDeps): Promise<PullDeltaResult> {
   const since = cache.getSyncedAt();
   const data = await transport.fetchDelta(since);
 
-  cache.upsertProducts(data.products);
-  cache.upsertOutlets(data.outletsAssigned);
-  cache.upsertPrices(data.outletProductPrices);
+  cache.replaceProducts(data.products);
+  cache.replaceOutlets(data.outletsAssigned);
+  cache.replacePriceCodeItems(data.priceCodeItems);
   cache.setActiveTrip(data.activeTrip);
-  cache.upsertInvoices(data.outstandingInvoices);
-  cache.upsertReceivables(data.receivables);
+  cache.replaceInvoices(data.outstandingInvoices);
+  cache.replaceReceivables(data.receivables);
 
   // Terakhir — lihat invarian 1 di atas.
   cache.setSyncedAt(data.syncedAt);

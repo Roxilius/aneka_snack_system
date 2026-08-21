@@ -156,9 +156,18 @@ public class ProductServiceImpl implements ProductService {
                 .toList();
     }
 
+    /**
+     * {@code p.getCategory().getId()} SENGAJA tanpa {@code join fetch}: pada proxy malas
+     * Hibernate, membaca IDENTIFIER-nya saja tidak menginisialisasi proxy dan karena itu
+     * tidak menghasilkan query kedua. Yang tidak boleh ditambahkan di sini adalah
+     * {@code getCategory().getName()} — itu menyentuh field biasa, dan pada
+     * {@link #listActiveProducts()} maupun {@link #getProducts} ia berubah menjadi satu
+     * query per produk tanpa satu pun perulangan yang terlihat di kode.
+     */
     private static ProductClientResponse toClientResponse(Product p) {
         return new ProductClientResponse(p.getId(), p.getSku(), p.getName(),
-                p.getBasePrice(), p.getLowStockThreshold());
+                p.getCategory().getId(), p.getBasePrice(), p.getUnit(),
+                p.isActive(), p.getLowStockThreshold());
     }
 
     private Product find(UUID id) {

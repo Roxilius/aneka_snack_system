@@ -10,6 +10,7 @@ import com.anekasnack.master.entity.Product;
 import com.anekasnack.master.entity.Route;
 import com.anekasnack.master.entity.RouteOutlet;
 import com.anekasnack.trip.client.TripClient;
+import com.anekasnack.sales.client.SalesReceivableClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
@@ -58,6 +59,8 @@ class MasterRepositoryIT extends PostgresIT {
      */
     @MockitoBean
     private TripClient tripClient;
+    @MockitoBean
+    private SalesReceivableClient salesReceivableClient;
 
     private UUID provinceId(String name) {
         return provinceRepository.search("%" + name.toLowerCase() + "%", PAGE)

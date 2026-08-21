@@ -8,7 +8,9 @@ import com.anekasnack.stock.client.StockCondition;
 import com.anekasnack.stock.client.StockLocationClientResponse;
 import com.anekasnack.stock.client.StockLocationType;
 import com.anekasnack.stock.client.StockMovementRef;
+import com.anekasnack.trip.entity.CargoPickupItem;
 import com.anekasnack.trip.entity.CargoShipment;
+import com.anekasnack.trip.entity.CargoShipmentItem;
 import com.anekasnack.trip.entity.CargoShipmentStatus;
 import com.anekasnack.trip.entity.PackageType;
 import com.anekasnack.trip.entity.TopupRequest;
@@ -20,12 +22,14 @@ import com.anekasnack.trip.model.CargoPickupRequest;
 import com.anekasnack.trip.model.CargoPickupResponse;
 import com.anekasnack.trip.model.CreateCargoShipmentRequest;
 import com.anekasnack.trip.model.CreateCargoShipmentRequest.Item;
+import com.anekasnack.trip.repository.CargoPickupItemRepository;
 import com.anekasnack.trip.repository.CargoPickupRepository;
 import com.anekasnack.trip.repository.CargoShipmentItemRepository;
 import com.anekasnack.trip.repository.CargoShipmentRepository;
 import com.anekasnack.trip.repository.TopupRequestItemRepository;
 import com.anekasnack.trip.repository.TopupRequestRepository;
 import com.anekasnack.trip.service.TripLookup;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -44,6 +48,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -69,6 +74,8 @@ class CargoServiceImplTest {
     @Mock
     private CargoPickupRepository pickupRepository;
     @Mock
+    private CargoPickupItemRepository pickupItemRepository;
+    @Mock
     private TopupRequestRepository topupRepository;
     @Mock
     private TopupRequestItemRepository topupItemRepository;
@@ -78,6 +85,8 @@ class CargoServiceImplTest {
     private StockClient stockClient;
     @Mock
     private DocumentNumberClient documentNumberClient;
+    @Mock
+    private EntityManager entityManager;
 
     @InjectMocks
     private CargoServiceImpl service;
@@ -109,6 +118,14 @@ class CargoServiceImplTest {
             return s;
         });
         when(topupRepository.findForUpdate(TOPUP_ID)).thenReturn(Optional.of(topup));
+        // `variance` adalah kolom GENERATED: service menyimpan lalu me-refresh baris untuk
+        // membacanya kembali dari database. Di sini database itulah yang ditiru — supaya
+        // tidak ada tempat kedua di kode produksi yang menghitung angka selisih sendiri.
+        doAnswer(inv -> {
+            CargoPickupItem item = inv.getArgument(0);
+            item.setVariance(item.getQty() - item.getShippedQty());
+            return null;
+        }).when(entityManager).refresh(any());
     }
 
     @Test
@@ -183,13 +200,7 @@ class CargoServiceImplTest {
     @Test
     @DisplayName("ambil cargo: IN_TRANSIT → PICKED_UP langsung, tanpa singgah di ARRIVED")
     void ambilCargoLangsungPickedUp() {
-        CargoShipment shipment = shipmentTersimpan();
-        when(shipmentRepository.findForUpdate(shipment.getId())).thenReturn(Optional.of(shipment));
-        when(pickupRepository.saveAndFlush(any())).thenAnswer(inv -> {
-            var p = (com.anekasnack.trip.entity.CargoPickup) inv.getArgument(0);
-            p.setId(UUID.randomUUID());
-            return p;
-        });
+        CargoShipment shipment = siapDiambil(barisKirim(SANJAI, 50));
 
         CargoPickupResponse hasil = service.pickup(shipment.getId(), new CargoPickupRequest(
                 null, "Diambil di loket", List.of(new CargoPickupRequest.ReceivedItem(
@@ -197,7 +208,10 @@ class CargoServiceImplTest {
 
         assertThat(hasil.shipmentStatus()).isEqualTo(CargoShipmentStatus.PICKED_UP);
         assertThat(hasil.vanLocationId()).isEqualTo(VAN);
-        MoveCommand cmd = tangkapMovements().getFirst();
+        List<MoveCommand> movements = tangkapMovements();
+        // Terima persis sebanyak surat jalan → satu TRANSFER saja, tanpa penyesuaian.
+        assertThat(movements).hasSize(1);
+        MoveCommand cmd = movements.getFirst();
         assertThat(cmd.fromLocationId()).isEqualTo(TRANSIT);
         assertThat(cmd.toLocationId()).isEqualTo(VAN);
         assertThat(cmd.refType()).isEqualTo(StockMovementRef.CARGO_PICKUP);
@@ -239,6 +253,28 @@ class CargoServiceImplTest {
         shipment.setStatus(CargoShipmentStatus.IN_TRANSIT);
         shipment.setCreatedTz("Asia/Jakarta");
         return shipment;
+    }
+
+    /** Kiriman IN_TRANSIT beserta surat jalannya, siap dipanggil {@code pickup()}. */
+    private CargoShipment siapDiambil(CargoShipmentItem... packingList) {
+        CargoShipment shipment = shipmentTersimpan();
+        when(shipmentRepository.findForUpdate(shipment.getId())).thenReturn(Optional.of(shipment));
+        when(shipmentItemRepository.findByShipmentIdIn(List.of(shipment.getId())))
+                .thenReturn(List.of(packingList));
+        when(pickupRepository.saveAndFlush(any())).thenAnswer(inv -> {
+            var p = (com.anekasnack.trip.entity.CargoPickup) inv.getArgument(0);
+            p.setId(UUID.randomUUID());
+            return p;
+        });
+        return shipment;
+    }
+
+    private static CargoShipmentItem barisKirim(UUID productId, int qty) {
+        CargoShipmentItem item = new CargoShipmentItem();
+        item.setProductId(productId);
+        item.setQty(qty);
+        item.setCondition(StockCondition.GOOD);
+        return item;
     }
 
     @SuppressWarnings("unchecked")

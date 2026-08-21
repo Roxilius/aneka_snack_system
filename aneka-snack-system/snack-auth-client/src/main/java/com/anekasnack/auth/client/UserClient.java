@@ -31,4 +31,17 @@ public interface UserClient {
      * cara menampilkannya.</p>
      */
     List<UserClientResponse> getUsers(Collection<UUID> userIds);
+
+    /**
+     * Seluruh user AKTIF (is_active = true, deleted_at IS NULL) ber-role tertentu,
+     * terurut menurut fullName.
+     *
+     * <p>Berbeda dari {@link #getUsers} yang SENGAJA mengembalikan user ter-soft-delete:
+     * daftar ini menjadi baris pada layar PENILAIAN, dan orang yang sudah keluar tidak
+     * bisa dinilai lagi.</p>
+     *
+     * <p>{@code roleName} adalah nama peran apa adanya ({@code "SALES_STAFF"}) — String,
+     * bukan enum, supaya enum milik modul auth tidak bocor ke pemanggilnya.</p>
+     */
+    List<UserClientResponse> listActiveByRole(String roleName);
 }

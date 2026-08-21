@@ -567,6 +567,19 @@ Aturan turunannya:
   `httpTransport` dipilih di container — usecase tidak pernah tahu ada mode mock.
 - **Test usecase memakai fake, bukan mock library.** Lihat `core/usecases/fakes.ts`.
 - Usecase dilarang mengimpor `db`, `services`, `adapters`, `sync`, `features` — ditegakkan zone ESLint.
+- **Penolakan skema diterjemahkan lewat `core/validation.ts`, jangan dilempar apa adanya**
+  (21 Agu 2026). Kelima usecase dulu melempar `parsed.error.issues[0]?.message`, sehingga
+  layar Titipan memajang *"Too small: expected string to have >=1 characters"* kepada sales —
+  padahal `issue.path` (`["titipPlace","name"]`) tersedia dan cukup untuk berbunyi "Nama
+  tempat belum diisi." `pesanValidasi(issues, label, fallback)` melakukannya dengan tiga
+  aturan: ia **tidak mengimpor zod** (bentuk issue-nya struktural, jadi `core/` tak terkunci
+  ke versi zod); **indeks larik dibuang** dari kunci peta dan tidak disebut di kalimat hasil,
+  sebab layar sudah menyaring baris kosong sehingga indeks payload BUKAN indeks yang dilihat
+  pengguna; dan ia mencari **issue pertama yang path-nya DIKENALI**, bukan `issues[0]`, sebab
+  satu payload cacat kerap melahirkan beberapa issue dan menyerah ke fallback hanya karena
+  yang teratas kebetulan field internal (`tripId`, `createdTz`) membuang keterangan yang
+  sudah dipegang. **Skema adalah jaring TERAKHIR, bukan yang pertama** — layar tetap memasang
+  pagarnya sendiri lebih dulu, dengan pola "tombol tetap hidup, sebabnya dikatakan".
 
 ### ⚠ Tipe tabel DILARANG keluar dari lapisan `db/`
 

@@ -271,7 +271,14 @@ export const mockExpenses: Expense[] = [
  * Angkanya pun sama dengan seed SQL, sehingga selisih apa pun antara mode mock dan
  * mode backend langsung terbaca sebagai bug, bukan sebagai "datanya memang beda".
  */
-export const mockOutstandingInvoices: Invoice[] = [
+/**
+ * Tipenya menuntut `paidAmount`/`outstandingAmount` TERISI, tidak sekadar `Invoice`:
+ * fixture ini juga menjadi isi `/sync/pull` (§15.1), tempat kedua angka itu WAJIB —
+ * ia masukan alokasi pembayaran offline. Baris tanpa sisa tagihan akan lolos di sini
+ * lalu ditolak boundary sinkron, jauh dari tempat kekurangannya terlihat.
+ */
+export const mockOutstandingInvoices: (Invoice &
+  Required<Pick<Invoice, "paidAmount" | "outstandingAmount">>)[] = [
   {
     id: IDS.invA,
     docNo: "IN-000000-900001",

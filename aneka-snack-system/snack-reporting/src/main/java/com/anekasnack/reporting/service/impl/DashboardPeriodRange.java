@@ -18,7 +18,17 @@ import java.util.Locale;
  * UTC (DB_SCHEMA §1) dan frontend menampilkannya sebagai WIB
  * ({@code @anekasnack/format}). Kalau batas "hari ini" diambil di UTC, penjualan pukul
  * 00:00–07:00 WIB jatuh ke kemarin — owner membaca total yang tidak cocok dengan tanggal
- * invoice pada layar yang sama. Ini SATU-SATUNYA tempat zona itu disebut.</p>
+ * invoice pada layar yang sama. Ini satu-satunya tempat zona itu disebut DI MODUL INI —
+ * {@link PerformancePeriodRange} meminjam {@link #ZONE} alih-alih mendeklarasikan
+ * kembarannya.</p>
+ *
+ * <p><b>Satu kembaran memang ada, dan terpaksa:</b>
+ * {@code TripPerformanceQueryServiceImpl.JADWAL_ZONE} di modul {@code snack-trip}.
+ * {@code trips.planned_start_date} bertipe DATE — tanggal tanpa jam — sehingga batasnya
+ * hanya bisa ditentukan di suatu zona, sementara {@code ArchitectureTest} melarang modul
+ * trip mengimpor kelas ini dan {@code snack-common} dilarang mengenal domain. Bila kelak
+ * zona bisnis berubah, KEDUANYA harus ikut; tempat yang benar untuk menyatukannya adalah
+ * konstanta di {@code snack-platform-client}, bukan salah satu dari keduanya.</p>
  *
  * <p><b>Rentang selalu setengah terbuka {@code [from, to)}</b> supaya dua periode
  * berurutan tidak pernah menghitung transaksi perbatasan dua kali.</p>

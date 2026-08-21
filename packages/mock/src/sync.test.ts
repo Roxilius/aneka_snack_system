@@ -25,7 +25,7 @@ describe("mockSyncPull", () => {
   it("berisi data, bukan koleksi kosong — seed yang kosong membuat layar tampak rusak", () => {
     expect(mockSyncPull.products.length).toBeGreaterThan(0);
     expect(mockSyncPull.outletsAssigned.length).toBeGreaterThan(0);
-    expect(mockSyncPull.outletProductPrices.length).toBeGreaterThan(0);
+    expect(mockSyncPull.priceCodeItems.length).toBeGreaterThan(0);
   });
 
   it("hanya outlet ACTIVE yang ikut — outlet menunggu persetujuan tak boleh bisa ditransaksikan", () => {

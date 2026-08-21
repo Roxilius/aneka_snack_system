@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, AlertTriangle, Loader2, Plus, Trash2 } from "lucide-react";
 import type { PackageType, StockLocation, TripDetail } from "@anekasnack/types";
@@ -27,6 +27,7 @@ import {
   validatePackingDraft,
 } from "../packing";
 import type { PackingDraftRow } from "../types";
+import { labelProduk } from "@/shared/lib/product-label";
 
 const PACKAGE_TYPES: { value: PackageType; label: string }[] = [
   { value: "KARDUS", label: "Kardus" },
@@ -60,7 +61,12 @@ export function PackingListEditor({
   warehouses: StockLocation[];
   /** Saldo `GOOD` di gudang terpilih, per produk — dasar peringatan "melebihi stok". */
   availableByProduct: Record<string, number>;
-  /** Nama produk untuk melabeli peringatan tanpa memanggil ulang daftar produk. */
+  /**
+   * Nama produk dari SALDO gudang, untuk melabeli peringatan tanpa memanggil ulang daftar
+   * produk. Sengaja tidak cukup sendirian: produk bersaldo NOL tidak punya baris saldo,
+   * sehingga namanya tak pernah ada di sini — dan justru produk itulah yang paling sering
+   * memicu peringatan "melebihi stok". Nama dari baris draf yang dipakai lebih dulu.
+   */
   productNames: Record<string, string>;
 }) {
   const router = useRouter();
@@ -69,6 +75,25 @@ export function PackingListEditor({
   const [sourceLocationId, setSourceLocationId] = useState(warehouses[0]?.id ?? "");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
+
+  /**
+   * Nama yang DIPAJANG untuk sebuah produk pada peringatan stok.
+   *
+   * Urutannya bukan selera: baris draf lebih dulu, sebab di sanalah nama yang BARU SAJA
+   * dilihat pengguna saat memilih dari combobox — dan setiap produk yang muncul di
+   * peringatan pasti berasal dari salah satu baris itu. Saldo gudang jadi cadangan kedua,
+   * lalu label yang MENGAKU tidak tahu. Yang dihapus dari rantai ini: `row.productId`.
+   * Peringatan yang menyebut UUID tidak bisa ditindaklanjuti siapa pun — staf gudang tidak
+   * menghafal id, dan pesannya menghentikan pekerjaan alih-alih mengarahkannya.
+   */
+  const namaProduk = useCallback(
+    (productId: string) =>
+      labelProduk(
+        rows.find((r) => r.productId === productId && r.productName)?.productName ??
+          productNames[productId],
+      ),
+    [rows, productNames],
+  );
 
   const totals = useMemo(() => packingTotals(rows), [rows]);
   const exceeding = useMemo(
@@ -196,7 +221,7 @@ export function PackingListEditor({
             <ul className="mt-1 space-y-0.5 text-xs">
               {exceeding.map((row) => (
                 <li key={row.productId}>
-                  {productNames[row.productId] ?? row.productId}: diminta{" "}
+                  {namaProduk(row.productId)}: diminta{" "}
                   <span className="tabular">{formatNumber(row.requested)}</span>, tersedia{" "}
                   <span className="tabular">{formatNumber(row.available)}</span>
                 </li>

@@ -1,6 +1,8 @@
-import type { FieldDocsCachePort, TripContextPort } from "@/src/core/ports";
+import { kunciStok } from "@/src/core/ports";
+import type { FieldDocsCachePort, StockSnapshotPort, TripContextPort } from "@/src/core/ports";
 import {
   cargoShipmentsDao,
+  stockBalancesDao,
   stockTitipsDao,
   topupRequestsDao,
   tripExpensesDao,
@@ -33,12 +35,27 @@ export const tripContext: TripContextPort = {
   },
 };
 
+/**
+ * Saldo van dari cache `/stock/balances` — lihat `StockSnapshotPort` untuk alasan
+ * "hanya GOOD" dan untuk batas ketelitiannya.
+ */
+export const stockSnapshot: StockSnapshotPort = {
+  qtyByProductCondition: (locationId) => {
+    const peta: Record<string, number> = {};
+    for (const baris of stockBalancesDao.listByLocation(locationId)) {
+      const kunci = kunciStok(baris.productId, baris.condition);
+      peta[kunci] = (peta[kunci] ?? 0) + baris.qty;
+    }
+    return peta;
+  },
+};
+
 export const fieldDocsCache: FieldDocsCachePort = {
   insertPendingExpense: (expense) => tripExpensesDao.insertPending(expense),
   insertPendingTopup: (request) => topupRequestsDao.insertPending(request),
   insertPendingTitip: (titip) => stockTitipsDao.insertPending(titip),
   applyPendingTitipPickup: (titip) => stockTitipsDao.applyPending(titip),
   findTitip: (id) => stockTitipsDao.find(id),
-  markCargoPickedUp: (shipmentId) => cargoShipmentsDao.markPickedUp(shipmentId),
+  markCargoPickedUp: (shipmentId, pickup) => cargoShipmentsDao.markPickedUp(shipmentId, pickup),
   findCargo: (id) => cargoShipmentsDao.find(id),
 };

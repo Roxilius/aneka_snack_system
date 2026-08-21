@@ -21,13 +21,55 @@ aturan yang berlawanan dengan kode yang sudah rilis.
   `owner/products` sekaligus acuan arsitektur: pola `params.ts` / `selectors.ts` / `form.ts` /
   `api/views.ts` / `api/capabilities.ts` di sana. Layar yang SUDAH digarap (bukan lagi
   placeholder): `owner/categories`, `owner/outlets` (+detail), `owner/pricing` (+detail),
-  `owner/routes` (+detail), `owner/users`, `owner/forecast`, `owner/trips` (+detail), dan
+  `owner/routes` (+detail), `owner/users`, `owner/forecast`, `owner/trips` (+detail),
+  `owner/performance` (+rincian), dan
   dan **SELURUH layar GUDANG (9/9, lengkap 13 Agu 2026)** — `warehouse/dashboard`,
   `warehouse/trips`, `warehouse/trips/[id]/van-loadings`, `warehouse/cargo`,
   `warehouse/topup-requests`, `warehouse/stock/movements`, `warehouse/stock/opnames`,
   `warehouse/stock/balances`, `warehouse/production-batches`. Gudang adalah peran
   PERTAMA yang tak punya satu pun placeholder. Sisa placeholder semuanya milik owner
   dan semuanya menunggu BACKEND, bukan menunggu layar.
+- **Tab `Beranda` mobile = acuan layar POTRET-KEADAAN** (15 Agu 2026, UC-S-04; §14.3,
+  melunasi TECH_DEBT T-11; **dirombak 19 Agu 2026**). Ia tab PERTAMA (Beranda · Trip ·
+  Sinkron · Profil). **`?period=` sempat ada lalu DICABUT**, dan sebabnya yang paling layak
+  diwariskan: seluruh angkanya berlingkup TRIP, sementara kartu kunjungan memajang pecahan
+  `outletsVisited/routeOutletCount` — pada periode `today` pembilangnya harian dan
+  penyebutnya se-trip, sehingga "3 dari 30" pada sales yang sudah mendatangi 15 outlet bukan
+  membingungkan melainkan SALAH. **Pecahan yang dua sisinya berbeda lingkup tidak bisa
+  diselamatkan oleh label** — aturan itu berlaku untuk layar mana pun. Enam hal khas yang
+  layak ditiru. (a) **Hanya boleh ada SATU pecahan**; angka lain yang berbeda lingkup
+  ditulis polos tanpa penyebut (`outletsVisitedToday` = "3 hari ini"). (b) **Angka yang
+  saling MEMUAT menyebut hubungannya** — `cashOnHand` bagian dari `totalCollected`,
+  `newDebt` bagian dari `outstandingReceivablesOutlets`; dua angka bersebelahan yang saling
+  memuat pasti dijumlahkan pembacanya bila layar diam. (c) **Responsnya DI-CACHE ke SQLite**
+  lalu ditampilkan berlabel "belum tersinkron" saat offline: sales bekerja di daerah tanpa
+  sinyal, dan dashboard yang kosong justru saat itu adalah dashboard yang hilang tepat
+  ketika dibutuhkan. (d) **Keadaan kosong MENJELASKAN trip belum dimulai** alih-alih
+  memajang deretan nol polos. (e) **Keterangan T-2 hilang SENDIRI begitu angkanya terisi**.
+  (f) **Data lintas-fitur dirakit di lapisan `app`, bukan diimpor**: muatan van, cargo,
+  top-up, dan titipan milik `features/trip`, jadi route `(tabs)/index.tsx` memanggil
+  `useRingkasanLapangan()` lalu menyerahkannya sebagai prop — `features/*` dilarang saling
+  impor, dan menyalin aturannya ke dashboard membuat kartu peringatan menyimpang dari layar
+  Muatan van. Satu keputusan modularitas yang menyertainya: **muatan van TIDAK ikut di
+  respons dashboard** melainkan dibaca langsung dari modul stok (`GET /stock/balances`),
+  supaya `snack-reporting` tidak memikul dependensi baru ke `snack-stock` demi satu kartu
+  (T-16) — dan supaya isinya tersimpan lokal untuk dibaca tanpa sinyal.
+- **`owner/performance` = acuan layar PERINGKAT** (15 Agu 2026, UC-O-23; +rincian
+  `[userId]`). Empat hal khas yang layak ditiru. (a) **Daftarnya TIDAK berpaginasi** —
+  satu-satunya di repo: peringkat hanya bermakna bila seluruh barisnya terlihat sekaligus,
+  dan begitu dipotong halaman arti "peringkat 1" bergantung pada halaman mana yang dibuka.
+  Amplopnya tetap `{ content, summary }`, hanya tanpa `metadata`. (b) **Urutan ditetapkan
+  SERVER** (`?sortBy=&order=` di URL, bukan state klien) karena grafik lima teratas dan
+  lima baris teratas tabel harus mustahil berselisih — kalau tabel diurutkan ulang di
+  browser, keduanya bisa berbeda dan tak ada yang terlihat salah. (c) **Satu kolom sengaja
+  TIDAK ikut berubah saat periode diganti** (`outstandingReceivable` adalah SALDO, bukan
+  angka periode) — dan kepala kolomnya MENGATAKAN itu, sebab kolom yang diam saat periode
+  berganti terbaca persis seperti kolom yang rusak. (d) **Daftar ORANG, bukan daftar
+  pekerjaan** — kebalikan `owner/receivables`: sales tanpa satu pun trip tetap jadi baris
+  bernilai nol, sebab yang dicari owner saat menilai justru siapa yang tidak bergerak.
+  Satu hal yang mudah salah bila ditiru: angka DISTINCT (`outletVisited`) **tidak boleh
+  dilipat dari hasil per-trip** — outlet yang disinggahi dua trip akan tercacah dua kali,
+  jadi backend menghitungnya per sales, bukan per trip lalu dijumlah.
 - **`owner/receivables` = acuan layar LAPORAN ber-AGREGAT** (14 Agu 2026, UC-O-20; +detail
   `[outletId]`). Empat hal khas yang layak ditiru. (a) **Rekapnya datang dalam amplop yang
   SAMA dengan daftarnya** (`{ content, summary }`, pola §12.2/§10.A.2) dan dihitung backend
@@ -52,6 +94,59 @@ aturan yang berlawanan dengan kode yang sudah rilis.
   `refType` dikunci `MANUAL` dan tidak ditanyakan — sepuluh nilai lain diterbitkan
   dokumennya sendiri ber-`refId`, sedangkan jalur ini selalu `refId` null, jadi memilihnya
   akan melahirkan baris riwayat yang mengaku berasal dari dokumen yang tak pernah ada.
+- **`warehouse/cargo` (+detail `[id]`) & tab Ambil cargo mobile = acuan layar ber-SELISIH**
+  (21 Agu 2026). Sebelumnya jumlah yang benar-benar DITERIMA sales tidak tersimpan di mana
+  pun — bukan hanya tak ada di perangkat, `trip.cargo_pickup_items` memang tidak ada, dan
+  `pickup()` memakai `receivedItems` untuk memindahkan stok lalu membuangnya. Enam hal yang
+  layak ditiru layar ber-selisih berikutnya. (a) **Pecahan hanya dipajang bila KEDUA sisinya
+  ada** — "50 dari 60 pcs diterima"; kiriman yang tak punya data terima MENGAKU tidak tahu
+  alih-alih menyamakan jumlah kirim dengan jumlah terima, dan kiriman yang packing list-nya
+  tak tersalin menulis "50 pcs diterima" polos sebab "50 dari 0" akan melaporkan seluruh
+  kiriman sebagai kelebihan yang tak pernah ada. (b) **Kurang dan lebih TIDAK pernah
+  dijumlahkan jadi satu angka bersih** — +10 pada satu produk dan −10 pada produk lain
+  menghasilkan 0, dan kartu berbunyi "0" pada kiriman yang punya DUA kesalahan hitung
+  menyembunyikan tepat apa yang dicari. (c) **Empat keadaan dipisah, bukan tiga**: belum
+  diambil · terima TAK TERCATAT · terima cocok · N selisih. Yang kedua dan ketiga sama-sama
+  berarti "tak ada selisih yang terlihat", tapi yang satu karena sudah dihitung dan yang satu
+  karena tak pernah dihitung — dan gudang yang mencari barang hilang butuh persis pembedaan
+  itu. (d) **Selisih di layar DRAF dihitung per BARIS**, sedangkan di riwayat per (produk,
+  kondisi): `computeCargoVariances` sengaja menggabungkan dua kardus produk sama menjadi satu
+  baris (packing list bukan ledger), dan selisih gabungan yang dicetak di bawah KEDUA isian
+  akan terbaca dua kali lipat. (e) **Isian kosong BUKAN nol** — baris yang belum disentuh
+  tidak memunculkan peringatan selisih palsu. (f) **Catatan sales dan catatan gudang WAJIB
+  berlabel berbeda** ("Catatan Anda saat mengambil" vs "Catatan gudang"; di web "Catatan
+  sales" vs "Catatan gudang") — dua kalimat bebas bertumpuk tanpa keterangan membuat catatan
+  sales terbaca sebagai jawaban gudang. Karena itu DTO-nya menamainya `pickupNotes`, bukan
+  `notes` kedua.
+- **Selisih fisik-vs-surat-jalan diposting sebagai PENYESUAIAN, bukan transfer yang
+  dibesarkan** (21 Agu 2026, `CargoServiceImpl.pickup`). Lokasi transit cargo hanya SATU
+  untuk seluruh sistem dan saldonya menumpuk lintas-kiriman **tanpa sekat per pengiriman**,
+  jadi memindahkan lebih banyak daripada yang dikirim memakan jatah kiriman lain yang masih
+  di jalan — dan bila tak ada kiriman lain, gerakannya gagal `STOCK_INSUFFICIENT` sehingga
+  sales tidak bisa mencatat apa yang benar-benar diterimanya. Per (produk, kondisi):
+  `TRANSFER` transit→van sebesar `min(dikirim, diterima)`, lalu `ADJUSTMENT` ber-`refType`
+  `CARGO_PICKUP` untuk selisihnya — kelebihan MASUK ke van, kekurangan KELUAR dari transit,
+  keduanya saat pickup juga. Akibatnya saldo transit tak pernah menyimpan barang hantu, dan
+  selisihnya muncul di riwayat mutasi, tempat yang memang dibaca gudang saat opname.
+  **`variance` kolom GENERATED di DB**, bukan diisi service: dua sumber untuk satu angka
+  pasti menyimpang suatu hari, dan yang menyimpang diam-diam adalah angka selisih.
+- **Tab `Sinkron` mobile = acuan layar ANTREAN yang bisa DIBATALKAN** (21 Agu 2026).
+  Bentuknya **batal-lalu-catat-ulang, BUKAN pengeditan payload** — entri yang sudah mengantre
+  tetap tak bisa diubah isinya. Empat hal yang layak ditiru. (a) **Ringkasan entri memakai
+  bahasa orang yang mencatatnya**, bukan endpoint: "2 kemasan · 11 pcs di Loket Sentral
+  Bireuen". Label entitas saja tidak cukup begitu ada dua penitipan dalam satu hari — keduanya
+  berbunyi "Penitipan barang", dan yang salah cuma satu. (b) **Nama produk dicari lewat
+  katalog, dilanggan SEKALI di layar lalu dioperkan sebagai prop** — tak satu pun payload
+  membawa `productName` (server memang tak membutuhkannya), dan melanggannya di dalam baris
+  berarti satu `useLiveQuery` atas seluruh katalog per entri antrean. (c) **`idempotencyKey`
+  TIDAK diganti saat "Coba lagi"** — kunci yang sama itulah yang membuat percobaan ulang aman,
+  dan cache idempotency backend hanya menyimpan respons 2xx sehingga percobaan yang gagal tak
+  meninggalkan jejak yang menelan kiriman berikutnya. (d) **"Coba lagi" hanya pada entri
+  MACET**, tidak pada yang menunggu: entri menunggu memang akan dicoba sendiri, dan tombol
+  yang menjanjikan sesuatu yang toh terjadi membuat sales mengira antreannya macet. Peringkas
+  payload **tidak pernah melempar** — entri yang payload-nya rusak justru yang paling mungkin
+  dibatalkan, dan peringkas yang ikut melempar menjatuhkan daftar tepat pada entri yang jadi
+  alasan daftar itu dibuka.
 - **Isian tanggal = `shared/ui/date-picker.tsx`** (shadcn `calendar` + `popover`), bukan
   `<input type="date">`: tampilan bawaan browser ditentukan OS dan tak mengikuti token
   tema. Nilainya STRING `YYYY-MM-DD` — bentuk yang dipakai URL dan diterima backend —
@@ -264,6 +359,35 @@ packages: types/theme leaf ; contracts ← types,constants ; app → semua   (ac
   `POST`-nya tidak menerima id dari klien sehingga barisnya takkan pernah tertimpa versi server;
   (d) **aksi yang pasti ditolak server tidak ditawarkan** — keempat pintu ditutup selama trip
   masih `PLANNED`, dan layarnya MENJELASKAN sebabnya.
+- **Layar draf ber-BARIS mobile (`features/titip`) — empat aturan tambahan** (21 Agu 2026).
+  (a) **Baris draf baru MEWARISI setelan baris terakhir**, bukan selalu lahir `GOOD`: campuran
+  memang sah, tapi penitipan yang lazim seragam, dan baku `GOOD` menuntut satu ketukan
+  tambahan per kardus untuk memilih hal yang persis sama dengan kardus sebelumnya. Pewarisan
+  itu **DIKATAKAN di keterangan draf** — perilaku yang tak disebut hanya bisa disimpulkan, dan
+  simpulan termudah dari kemasan kedua yang lahir "Rusak" adalah bahwa pilihannya tidak
+  tersimpan per baris, persis kebalikan dari yang terjadi. (b) **Kendali massal muncul hanya
+  sejak baris KEDUA** — di atas satu baris ia cuma mengulang pemilih yang berdiri tepat di
+  bawahnya. (c) **Aksi yang membuang ketikan lewat `ConfirmDialog`; yang hanya menimpa setelan
+  tidak** — "Kosongkan draf" membuang jumlah dan label yang sudah diketik, sedangkan menyetel
+  kondisi semua baris bisa dikembalikan satu ketukan. (d) **Daftar riwayat DIBATASI** (5 kartu
+  terbaru) dan judul bagiannya menyebut **berapa yang disembunyikan** — daftar yang terpotong
+  diam-diam terbaca sebagai riwayat yang hilang. Blok baris yang sudah habis di kartu aktif
+  dilipat dan TERTUTUP secara baku: yang dicari sales adalah yang masih bisa diambil.
+- **Pesan penolakan skema WAJIB lewat `core/validation.ts`** (21 Agu 2026). Sebelumnya kelima
+  usecase melempar `parsed.error.issues[0]?.message` apa adanya, sehingga layar Titipan
+  memajang **"Too small: expected string to have >=1 characters"** kepada sales — `issue.path`
+  (`["titipPlace","name"]`) tersedia tapi dibuang. `pesanValidasi(issues, label, fallback)`
+  menerjemahkannya jadi "Nama tempat belum diisi." Tiga hal yang membuatnya benar: ia
+  **tidak mengimpor zod** (bentuk issue-nya struktural, jadi `core/` tak terkunci ke versi
+  zod); **indeks larik dibuang dari kunci peta** dan tidak disebut di kalimat hasil, sebab
+  payload sudah disaring layar (baris nol tak ikut terkirim) sehingga indeks payload BUKAN
+  indeks yang dilihat pengguna; dan ia mencari **issue pertama yang path-nya DIKENALI**, bukan
+  `issues[0]`, sebab satu payload cacat kerap melahirkan beberapa issue dan menyerah ke
+  fallback hanya karena yang teratas kebetulan field internal (`tripId`, `createdTz`) membuang
+  keterangan yang sudah dipegang.
+  **Layar tetap memasang pagarnya sendiri lebih dulu** — skema adalah jaring terakhir, bukan
+  yang pertama; pola "tombol tetap hidup, sebabnya dikatakan" (bukan tombol mati tanpa sebab)
+  sudah dipakai layar Titipan untuk nama tempat dan baris berjumlah nol.
 - **`createdTz` diambil dari `ClockPort.timeZone()`**, bukan `Intl` di dalam layar: ia zona
   PERANGKAT saat mutasi dicatat, dan usecase yang membacanya harus bisa diuji tanpa bergantung
   pada zona mesin yang menjalankan test (CI berjalan UTC).

@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { CargoShipment, StockTitip, StockTitipItem } from "@anekasnack/types";
 import type { FieldDocsCachePort, TripContextPort } from "../ports";
 import type { OutboxEntry } from "../types";
-import { createTitip } from "./create-titip";
-import { fakeOutbox, frozenClock, seqId } from "./fakes";
+import { createTitip, type CreateTitipDeps } from "./create-titip";
+import { fakeOutbox, fakeStock, frozenClock, seqId } from "./fakes";
 import { pickupCargo } from "./pickup-cargo";
 import { pickupTitip } from "./pickup-titip";
-import { FieldMutationError, recordExpense, type RecordExpenseDeps } from "./record-expense";
+import { FieldMutationError, recordExpense } from "./record-expense";
 
 /**
  * Empat mutasi lapangan (§6.2–6.4, §12).
@@ -67,18 +67,20 @@ function fakeCache(titips: StockTitip[] = [], cargos: CargoShipment[] = []): Fak
   return cache;
 }
 
-function makeDeps(over: Partial<RecordExpenseDeps> = {}): RecordExpenseDeps {
+function makeDeps(over: Partial<CreateTitipDeps> = {}): CreateTitipDeps {
   return {
     outbox: fakeOutbox(),
     cache: fakeCache(),
     trip: fakeTrip(),
     clock: frozenClock(),
     id: seqId(),
+    // Saldo van berlimpah kecuali test-nya memang menguji pagar stok — lihat `fakeStock`.
+    stock: fakeStock(),
     ...over,
   };
 }
 
-const pending = (deps: RecordExpenseDeps): OutboxEntry[] => deps.outbox.listAll();
+const pending = (deps: CreateTitipDeps): OutboxEntry[] => deps.outbox.listAll();
 
 /* ── Biaya trip (§12.1) ───────────────────────────────────────────────────── */
 
@@ -230,7 +232,7 @@ describe("createTitip", () => {
 
 describe("pickupTitip", () => {
   let titip: StockTitip;
-  let deps: RecordExpenseDeps;
+  let deps: CreateTitipDeps;
 
   beforeEach(() => {
     titip = {

@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { AlertCircle, Loader2 } from "lucide-react";
 import type { StockCondition, StockLocation } from "@anekasnack/types";
+import { STOCK_CONDITIONS } from "@anekasnack/constants";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -23,15 +24,11 @@ import {
 import { Combobox } from "@/shared/ui/combobox";
 import { NumericInput } from "@/shared/ui/numeric-input";
 import { cn } from "@/shared/lib/cn";
+import { CONDITION_HINT, CONDITION_LABEL } from "@/shared/lib/stock-labels";
 import { createMovementAction, searchProductsAction } from "../actions";
 import { INTENT_OPTIONS, emptyMovementForm, locationFieldsFor, validateMovementForm } from "../form";
 import type { MovementFormValues, MovementIntent } from "../types";
 
-const CONDITIONS: { value: StockCondition; label: string; hint: string }[] = [
-  { value: "GOOD", label: "Baik", hint: "Layak jual" },
-  { value: "OBBF", label: "OBBF", hint: "Lewat best-before, masih layak jual" },
-  { value: "SPOILED", label: "Rusak", hint: "Tidak layak jual" },
-];
 
 /**
  * Panel "Catat mutasi" (§5.2).
@@ -241,16 +238,17 @@ function MovementForm({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {CONDITIONS.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
+                {STOCK_CONDITIONS.map((condition) => (
+                  <SelectItem key={condition} value={condition}>
+                    {CONDITION_LABEL[condition]}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-xs text-hint">
-              {CONDITIONS.find((c) => c.value === values.condition)?.hint}
-            </p>
+            {/* Keterangan menyusul pilihannya: "Lewat best-before" tidak mengatakan
+                apakah barangnya masih boleh keluar gudang, dan itu justru yang perlu
+                diketahui orang yang sedang mencatat mutasi. */}
+            <p className="text-xs text-hint">{CONDITION_HINT[values.condition]}</p>
           </div>
         </div>
 

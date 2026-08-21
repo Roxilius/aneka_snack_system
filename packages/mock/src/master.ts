@@ -2,7 +2,6 @@
 import type {
   Category,
   Outlet,
-  OutletProductPrice,
   Permission,
   PriceCode,
   PriceCodeItem,
@@ -11,6 +10,7 @@ import type {
   Role,
   Route,
   StockLocation,
+  SyncPriceCodeItem,
   User,
 } from "@anekasnack/types";
 import { ALL_PERMISSIONS, type PermissionString } from "@anekasnack/constants";
@@ -337,21 +337,17 @@ export const mockPriceCodeItems: PriceCodeItem[] = [
 ];
 
 /**
- * Harga yang sudah DIRATAKAN untuk `/sync/pull` (§15.1) — hasil perakitan server, bukan
- * tabel. Mobile hanya perlu "harga produk X di outlet Y"; price code beserta aturan
- * fallback-nya tidak ikut dikirim (alasan lengkap di `@anekasnack/types` sync.ts).
+ * Isi price code seperti yang dibawa `/sync/pull` (§15.1) — PROYEKSI dari
+ * `mockPriceCodeItems`, bukan daftar kedua yang bisa menyimpang darinya.
+ *
+ * Menggantikan `mockOutletPrices`, yang dulu meratakan harga per (outlet, produk).
+ * Bentuk rata itu dicabut bersama T-3: ukurannya (jumlah outlet × jumlah produk), dan
+ * aturan fallback §4.6 kini dijalankan di perangkat lewat `createPriceResolver`
+ * (`@anekasnack/calc`) memakai `Outlet.priceCodeId` sebagai kunci.
  */
-export const mockOutletPrices: OutletProductPrice[] = mockOutlets
-  .filter((outlet) => outlet.priceCodeId)
-  .flatMap((outlet) =>
-    mockPriceCodeItems
-      .filter((item) => item.priceCodeId === outlet.priceCodeId)
-      .map((item) => ({
-        outletId: outlet.id,
-        productId: item.productId,
-        price: item.price,
-      })),
-  );
+export const mockSyncPriceCodeItems: SyncPriceCodeItem[] = mockPriceCodeItems.map(
+  ({ priceCodeId, productId, price }) => ({ priceCodeId, productId, price }),
+);
 
 /**
  * Rute TANPA angka agregat.
@@ -532,7 +528,10 @@ const SALES_PERMISSIONS = [
   "topup:create",
   "topup:read",
   "cargo:pickup",
-  "cargo:read",
+  // Sengaja BUKAN `cargo:read` (dicabut 21 Agu 2026): yang itu tak menyaring
+  // per-pemilik, dan `tripId`-nya cuma query param — satu sales bisa menyapu kiriman
+  // seluruh sales, berikut catatan & selisih penerimaan mereka.
+  "cargo:read_own",
   "titip:create",
   "titip:pickup",
   "titip:read",

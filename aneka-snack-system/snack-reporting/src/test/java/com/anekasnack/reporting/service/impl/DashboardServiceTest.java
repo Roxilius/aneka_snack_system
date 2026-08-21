@@ -1,21 +1,26 @@
 package com.anekasnack.reporting.service.impl;
 
+import com.anekasnack.auth.client.UserClient;
 import com.anekasnack.master.client.OutletClient;
 import com.anekasnack.master.client.OutletClientResponse;
 import com.anekasnack.master.client.ProductClient;
 import com.anekasnack.master.client.ProductClientResponse;
+import com.anekasnack.master.client.RouteClient;
 import com.anekasnack.reporting.model.OwnerDashboardResponse;
 import com.anekasnack.reporting.model.WarehouseDashboardResponse;
 import com.anekasnack.sales.client.RecentInvoiceSlice;
 import com.anekasnack.sales.client.SalesDashboardClient;
 import com.anekasnack.sales.client.SalesDaySlice;
+import com.anekasnack.sales.client.SalesPerformanceClient;
 import com.anekasnack.sales.client.SalesPeriodTotal;
+import com.anekasnack.sales.client.SalesTripClient;
 import com.anekasnack.sales.client.TopProductSlice;
 import com.anekasnack.stock.client.LowStockSlice;
 import com.anekasnack.stock.client.MovementCounts;
 import com.anekasnack.stock.client.RecentMovementSlice;
 import com.anekasnack.stock.client.StockDashboardClient;
 import com.anekasnack.trip.client.TripClient;
+import com.anekasnack.trip.client.TripPerformanceClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -62,13 +67,21 @@ class DashboardServiceTest {
     @Mock private TripClient tripClient;
     @Mock private ProductClient productClient;
     @Mock private OutletClient outletClient;
+    /** Hanya dipakai dashboard sales (§14.3) — tak satu pun test di kelas ini menyentuhnya. */
+    @Mock private RouteClient routeClient;
+    @Mock private TripPerformanceClient tripPerformanceClient;
+    @Mock private SalesPerformanceClient salesPerformanceClient;
+    @Mock private UserClient userClient;
+    /** Hanya dipakai dashboard sales (§14.3) — tak satu pun test di kelas ini menyentuhnya. */
+    @Mock private SalesTripClient salesTripClient;
 
     private DashboardServiceImpl service;
 
     @BeforeEach
     void setUp() {
         service = new DashboardServiceImpl(salesClient, stockClient, tripClient,
-                productClient, outletClient, JAM_SEMBILAN_WIB);
+                productClient, outletClient, routeClient, tripPerformanceClient,
+                salesPerformanceClient, userClient, salesTripClient, JAM_SEMBILAN_WIB);
 
         // Baku "semuanya kosong"; tiap test hanya mengisi bagian yang diujinya.
         when(salesClient.totalSalesBetween(any(), any())).thenReturn(SalesPeriodTotal.zero());
@@ -210,15 +223,14 @@ class DashboardServiceTest {
         when(salesClient.topProductsBetween(any(), any(), anyInt())).thenReturn(List.of(
                 new TopProductSlice(KERIPIK, 1_250L, 15_000_000L)));
         when(productClient.getProducts(any())).thenReturn(Map.of(
-                KERIPIK, new ProductClientResponse(KERIPIK, "SNK-001", "Keripik Sanjai 100g",
-                        12_000L, 30)));
+                KERIPIK, new ProductClientResponse(KERIPIK, "SNK-001", "Keripik Sanjai 100g", null, 12_000L, "pcs", true, 30)));
         when(salesClient.recentInvoices(anyInt())).thenReturn(List.of(
                 new RecentInvoiceSlice(UUID.randomUUID(), "IN-0826-000050", OUTLET, 86_000L,
                         LocalDateTime.of(2026, 8, 11, 8, 0), "Asia/Jakarta"),
                 new RecentInvoiceSlice(UUID.randomUUID(), "IN-0826-000051", null, 25_000L,
                         LocalDateTime.of(2026, 8, 11, 9, 0), "Asia/Makassar")));
         when(outletClient.getOutlets(any())).thenReturn(Map.of(
-                OUTLET, new OutletClientResponse(OUTLET, "Toko Sumber Rejeki", "ACTIVE")));
+                OUTLET, new OutletClientResponse(OUTLET, null, "Toko Sumber Rejeki", null, null, null, null, null, null, "ACTIVE", null, null)));
 
         OwnerDashboardResponse response = service.owner("month");
 
@@ -274,7 +286,7 @@ class DashboardServiceTest {
         when(stockClient.goodQtyInWarehouseByProduct()).thenReturn(Map.of(
                 KERIPIK, 100L, KARAK, 50L));
         when(productClient.getProducts(any())).thenReturn(Map.of(
-                KERIPIK, new ProductClientResponse(KERIPIK, "SNK-001", "Keripik", 12_000L, 30)));
+                KERIPIK, new ProductClientResponse(KERIPIK, "SNK-001", "Keripik", null, 12_000L, "pcs", true, 30)));
 
         // Hanya Keripik yang punya harga: 100 × 12.000. Karak dilewati, bukan ditebak nol
         // harga lalu dilaporkan sebagai produk bernilai — keduanya sama-sama 0 di sini,
@@ -302,7 +314,7 @@ class DashboardServiceTest {
                 new RecentMovementSlice(movementId, KERIPIK, 20, "OUT", "QUOTATION",
                         LocalDateTime.of(2026, 8, 11, 7, 15), "Asia/Makassar")));
         when(productClient.getProducts(any())).thenReturn(Map.of(
-                KERIPIK, new ProductClientResponse(KERIPIK, "SNK-001", "Keripik Sanjai", 12_000L, 30)));
+                KERIPIK, new ProductClientResponse(KERIPIK, "SNK-001", "Keripik Sanjai", null, 12_000L, "pcs", true, 30)));
 
         assertThat(service.warehouse().recentMovements()).singleElement().satisfies(m -> {
             assertThat(m.productName()).isEqualTo("Keripik Sanjai");

@@ -43,9 +43,19 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
-            <!-- Konsumsi TripClient: cacah trip berjalan & kas yang sudah disetor. -->
+            <!-- Konsumsi TripClient: cacah trip berjalan & kas yang sudah disetor;
+                 TripPerformanceClient: pemilik trip, jumlah trip, biaya, dan dokumen
+                 biaya per sales untuk layar Performance (§UC-O-23). -->
             <groupId>com.anekasnack</groupId>
             <artifactId>snack-trip-client</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <!-- Konsumsi UserClient: mengubah `sales_user_id` (UUID polos, PDD §2.4.2)
+                 menjadi nama, dan `listActiveByRole` yang menjadi BARIS layar Performance
+                 — daftar sales aktif adalah pertanyaan yang hanya modul auth bisa jawab. -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-auth-client</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>

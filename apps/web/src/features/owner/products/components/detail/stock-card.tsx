@@ -2,6 +2,7 @@ import type { StockBalance, StockSummary } from "@anekasnack/types";
 import { formatNumber } from "@anekasnack/format";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/shared/lib/cn";
+import { CONDITION_HINT, CONDITION_LABEL } from "@/shared/lib/stock-labels";
 import { isSellable, sortBalancesForDisplay } from "../../selectors";
 
 /**
@@ -48,7 +49,12 @@ export function ProductStockCard({
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium">{b.locationName ?? "Lokasi lain"}</p>
                       <p className="text-xs text-muted-foreground">
-                        {CONDITION_LABEL[b.condition]}
+                        {/* Keterangannya ikut dipajang, bukan hanya labelnya: kartu ini
+                            berakhir pada "Total layak jual", dan tanpa "masih layak jual"
+                            baris OBBF terbaca sebagai barang rusak yang seharusnya tidak
+                            ikut terhitung — lalu owner memproduksi ulang barang yang
+                            sebenarnya masih ada. */}
+                        {CONDITION_LABEL[b.condition]} · {CONDITION_HINT[b.condition]}
                         {/* Stok di van sedang ikut trip — bukan barang yang bisa diambil
                             dari gudang hari ini, jadi konteksnya perlu disebut. */}
                         {sellable && b.locationType === "VAN" ? " · trip berjalan" : ""}
@@ -83,9 +89,3 @@ export function ProductStockCard({
     </Card>
   );
 }
-
-const CONDITION_LABEL: Record<StockBalance["condition"], string> = {
-  GOOD: "Layak jual",
-  OBBF: "Lewat best-before · layak jual",
-  SPOILED: "Rusak",
-};

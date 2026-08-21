@@ -7,6 +7,7 @@ import { KpiCard } from "@/shared/ui/kpi-card";
 import { SalesDeltaChip } from "./sales-delta-chip";
 import { SalesTrendCard } from "./sales-trend-card";
 import { LowStockCard, RecentOrdersCard, TopProductsCard } from "./dashboard-panels";
+import { TopSalesCard } from "./top-sales-card";
 
 /**
  * Dashboard owner (§14.1). Urutan sengaja: empat angka besar → grafik → daftar yang
@@ -67,6 +68,14 @@ export function DashboardView({
         <SalesTrendCard trend={data.salesTrend} />
         <TopProductsCard products={data.topProducts} />
       </div>
+
+      {/*
+        Sales teratas (FR-PERF-04) diletakkan SESUDAH grafik tren dan SEBELUM daftar yang
+        bisa ditindak: ia menjawab "siapa" atas angka penjualan di atasnya, bukan
+        pekerjaan yang menunggu. Kartunya menautkan ke `/owner/performance`, tempat
+        peringkat lengkapnya beserta tujuh KPI lain.
+      */}
+      <TopSalesCard rows={data.topSales} period={period} />
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_1.55fr]">
         <LowStockCard items={data.lowStockItems} count={data.lowStockCount} />

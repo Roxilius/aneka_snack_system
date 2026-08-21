@@ -8,6 +8,8 @@ import { useDatabaseMigrations, seedMockData, reconcileOnStart } from "@/src/boo
 import { installAuthHandlers, restoreSession } from "@/src/features/auth";
 import { useAppFonts } from "@/src/shared/theme/fonts";
 import { useThemeBootstrap } from "@/src/shared/theme/color-scheme";
+import { useTextScaleBootstrap } from "@/src/shared/theme/text-scale";
+import { useAutoSyncBootstrap } from "@/src/shared/settings/auto-sync";
 
 /**
  * Shell root (route tipis): migrasi DB → seed (mock) → daftarkan handler auth → pulihkan
@@ -17,7 +19,12 @@ export default function RootLayout() {
   const { success, error } = useDatabaseMigrations();
   const [ready, setReady] = useState(false);
   const fontsLoaded = useAppFonts();
-  const themeReady = useThemeBootstrap(); // terapkan tema sebelum render pertama (anti-kedip)
+  // Ketiga preferensi dibaca SEBELUM render pertama. Tema mencegah kedip terang→gelap;
+  // ukuran teks mencegah seluruh layar melompat sesaat setelah tampil; sinkron otomatis
+  // dibaca lebih dulu supaya siklus sync pertama tidak berjalan melawan setelan pengguna.
+  const themeReady = useThemeBootstrap();
+  const textScaleReady = useTextScaleBootstrap();
+  const autoSyncReady = useAutoSyncBootstrap();
 
   useEffect(() => {
     if (!success) return;
@@ -36,7 +43,7 @@ export default function RootLayout() {
     );
   }
 
-  if (!success || !ready || !fontsLoaded || !themeReady) {
+  if (!success || !ready || !fontsLoaded || !themeReady || !textScaleReady || !autoSyncReady) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
         <ActivityIndicator />

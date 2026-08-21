@@ -28,7 +28,11 @@ import type { CargoShipment, PackingListItem } from "@anekasnack/types";
 export async function GET(req: Request) {
   const user = currentUser(req);
   if (!user) return apiUnauthorized("Sesi tidak valid", "AUTH_TOKEN_INVALID", req);
-  if (!can(user, PERMISSIONS.CARGO_READ)) {
+  // Dua izin, seperti endpoint aslinya (21 Agu 2026): `cargo:read` melihat semua,
+  // `cargo:read_own` hanya trip miliknya. Mock ini tidak MENYARING per-pemilik — ia
+  // melayani web, yang hanya dipakai owner & gudang, dan keduanya memegang `cargo:read`.
+  // Yang dijaga di sini cuma agar mock tidak menolak izin yang seed-nya terima.
+  if (!can(user, PERMISSIONS.CARGO_READ) && !can(user, PERMISSIONS.CARGO_READ_OWN)) {
     return apiForbidden("Tidak punya izin melihat kiriman cargo", req);
   }
 

@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, real, primaryKey } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real } from "drizzle-orm/sqlite-core";
 
 /** Cache outlet yang di-assign ke sales (dari `/sync/pull`). BASE ikut DTO backend. */
 export const outlets = sqliteTable("outlets", {
@@ -17,6 +17,11 @@ export const outlets = sqliteTable("outlets", {
   // hasil join yang opsional di kontrak, dan menaruh "" saat ia absen berarti
   // menyimpan label palsu yang tak bisa dibedakan dari provinsi bernama kosong.
   provinceName: text("province_name"),
+  // Daftar harga yang dipakai outlet ini (§4.6). NULL = seluruh produk memakai
+  // `products.base_price`; outlet hasil pendaftaran sales lahir begitu. Yang disimpan
+  // hanya ID-nya: nama golongan harga tidak ikut karena sales memang tidak berhak
+  // melihat daftar golongan harga beserta aturannya (UC-S-01 Alt-B).
+  priceCodeId: text("price_code_id"),
   contactPerson: text("contact_person"),
   contactPhone: text("contact_phone"),
   latitude: real("latitude"),
@@ -25,19 +30,8 @@ export const outlets = sqliteTable("outlets", {
   synced: integer("synced", { mode: "boolean" }).notNull().default(true),
 });
 
-/** Harga per (outlet, produk) — composite PK. */
-export const outletProductPrices = sqliteTable(
-  "outlet_product_prices",
-  {
-    outletId: text("outlet_id").notNull(),
-    productId: text("product_id").notNull(),
-    price: integer("price").notNull(),
-    effectiveFrom: text("effective_from"),
-  },
-  (t) => ({ pk: primaryKey({ columns: [t.outletId, t.productId] }) }),
-);
+// Tabel `outlet_product_prices` DIHAPUS bersama modelnya (§4.6): harga kini datang
+// sebagai isi price code (`schema/price-codes.ts`) dan outlet hanya menunjuknya.
 
 export type OutletRow = typeof outlets.$inferSelect;
 export type OutletInsert = typeof outlets.$inferInsert;
-export type OutletPriceRow = typeof outletProductPrices.$inferSelect;
-export type OutletPriceInsert = typeof outletProductPrices.$inferInsert;

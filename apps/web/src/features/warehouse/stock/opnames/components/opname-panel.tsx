@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { AlertCircle, Loader2, Plus, Trash2, TriangleAlert } from "lucide-react";
 import type { StockCondition, StockLocation, Trip } from "@anekasnack/types";
+import { STOCK_CONDITIONS } from "@anekasnack/constants";
 import { formatNumber } from "@anekasnack/format";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -25,9 +26,9 @@ import { Combobox } from "@/shared/ui/combobox";
 import { DatePicker } from "@/shared/ui/date-picker";
 import { NumericInput } from "@/shared/ui/numeric-input";
 import { cn } from "@/shared/lib/cn";
+import { CONDITION_LABEL } from "@/shared/lib/stock-labels";
 import { createOpnameAction, loadLocationRowsAction, searchProductsAction } from "../actions";
 import {
-  CONDITION_LABEL,
   emptyOpnameForm,
   manualRow,
   parseCount,
@@ -36,7 +37,9 @@ import {
 } from "../form";
 import type { OpnameDraftRow, OpnameFormValues } from "../types";
 
-const CONDITIONS: StockCondition[] = ["GOOD", "OBBF", "SPOILED"];
+/* Urutannya dari `@anekasnack/constants`, bukan daftar sendiri — tiga kondisi yang sama
+   muncul di filter saldo, dan dua daftar yang tampak sama bisa berbeda urutan. */
+const CONDITIONS = STOCK_CONDITIONS;
 
 /**
  * Panel "Opname baru" (§5.4) — penyusun ber-DRAF, pola `owner/pricing/[id]`.
@@ -486,7 +489,9 @@ function AddRow({
         />
       </div>
       <Select value={condition} onValueChange={(next) => setCondition(next as StockCondition)}>
-        <SelectTrigger size="sm" className="w-28">
+        {/* Lebih lebar dari sebelumnya: "Lewat best-before" terpotong di `w-28`, dan
+            kondisi yang terbaca separuh adalah kondisi yang salah dipilih. */}
+        <SelectTrigger size="sm" className="w-44">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

@@ -134,6 +134,21 @@ describe("formatDate — WIB (UTC→Asia/Jakarta)", () => {
     // 2026-07-25T07:32:00Z = Sabtu 25 Juli 2026, 14:32 WIB.
     expect(formatDateFull("2026-07-25T07:32:00")).toBe("Sabtu, 25 Juli 2026");
   });
+
+  /*
+   * Kolom DATE backend (`plannedStartDate`, `dueDate`, `spentAt`) datang TANPA jam.
+   *
+   * Test ini lolos di Node bahkan sebelum perbaikannya, dan itu justru inti catatannya:
+   * V8 memaafkan "2026-07-25Z" hasil penempelan "Z" yang naif, sedangkan **Hermes**
+   * mengembalikan `Invalid Date` — sehingga bug ini hanya terlihat di perangkat dan
+   * mustahil ditangkap suite yang berjalan di Node. Yang dijaga di sini adalah bentuk
+   * masukannya tetap diuji; yang menjaga penguraiannya adalah cabang date-only di
+   * `toUtcDate`. JANGAN sederhanakan cabang itu kembali menjadi `iso + "Z"`.
+   */
+  it("tanggal-saja (tanpa jam) tetap terurai — bukan Invalid Date", () => {
+    expect(formatDate("2026-07-25")).toBe("25 Jul 2026");
+    expect(formatDateFull("2026-07-25")).toBe("Sabtu, 25 Juli 2026");
+  });
 });
 
 /**

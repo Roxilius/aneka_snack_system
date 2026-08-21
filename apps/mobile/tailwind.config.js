@@ -41,6 +41,7 @@ module.exports = {
           DEFAULT: withVar("danger"),
           soft: withVar("danger-soft"),
           strong: withVar("danger-strong"),
+          foreground: withVar("danger-foreground"),
         },
         info: { DEFAULT: withVar("info"), soft: withVar("info-soft"), strong: withVar("info-strong") },
       },

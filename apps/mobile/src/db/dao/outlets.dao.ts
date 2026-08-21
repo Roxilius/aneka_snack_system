@@ -1,15 +1,15 @@
-import type { Outlet, OutletProductPrice } from "@anekasnack/types";
+import type { Outlet } from "@anekasnack/types";
+import { and, eq, notInArray } from "drizzle-orm";
 import { db } from "../client";
-import { outlets, outletProductPrices } from "../schema/outlets";
-import {
-  outletPriceToRow,
-  outletPricesToDomain,
-  outletToRow,
-  outletsToDomain,
-} from "../mappers/outlets.mapper";
+import { outlets } from "../schema/outlets";
+import { outletToRow, outletsToDomain } from "../mappers/outlets.mapper";
 
 /**
- * DAO cache outlet + harga per-outlet (dari `/sync/pull`).
+ * DAO cache outlet yang di-assign ke sales (dari `/sync/pull`).
+ *
+ * Harga TIDAK lagi di sini: outlet hanya membawa `priceCodeId`, dan isinya milik
+ * `priceCodesDao` (§4.6). DAO yang dulu memegang `outlet_product_prices` ikut hilang
+ * bersama tabelnya.
  *
  * KONTRAK: yang keluar dari DAO adalah tipe DOMAIN, bukan `OutletRow`. Satu-satunya
  * pengecualian adalah `*Query()` — `useLiveQuery` menuntut query builder yang belum
@@ -28,16 +28,6 @@ export const outletsDao = {
     return outletsToDomain(this.outletsQuery().all());
   },
 
-  pricesQuery() {
-    return db.select().from(outletProductPrices);
-  },
-
-  pricesToDomain: outletPricesToDomain,
-
-  listPrices(): OutletProductPrice[] {
-    return outletPricesToDomain(this.pricesQuery().all());
-  },
-
   upsertMany(items: Outlet[]): void {
     for (const outlet of items) {
       const row = outletToRow(outlet);
@@ -45,17 +35,20 @@ export const outletsDao = {
     }
   },
 
-  upsertPrices(items: OutletProductPrice[]): void {
-    for (const price of items) {
-      const row = outletPriceToRow(price);
-      db.insert(outletProductPrices)
-        .values(row)
-        .onConflictDoUpdate({
-          target: [outletProductPrices.outletId, outletProductPrices.productId],
-          set: row,
-        })
-        .run();
-    }
+  /**
+   * Potret `/sync/pull` — lihat alasan lengkapnya di `catalog.dao.replaceProducts`.
+   *
+   * Di tabel ini pagar `synced = false` bukan kehati-hatian teoretis: outlet yang
+   * didaftarkan sales dari lapangan (UC-S-05) hidup di sini sebagai baris lokal sampai
+   * `POST /outlets` terkirim. Menghapusnya berarti membuang calon pelanggan yang baru
+   * ditemukan, dan tidak ada tempat lain untuk memulihkannya.
+   */
+  replaceAll(items: Outlet[]): void {
+    this.upsertMany(items);
+    const ids = items.map((outlet) => outlet.id);
+    db.delete(outlets)
+      .where(and(eq(outlets.synced, true), ids.length ? notInArray(outlets.id, ids) : undefined))
+      .run();
   },
 
   count(): number {

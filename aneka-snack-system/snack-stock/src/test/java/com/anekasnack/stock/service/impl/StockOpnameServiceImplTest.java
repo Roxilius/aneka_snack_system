@@ -93,7 +93,7 @@ class StockOpnameServiceImplTest {
     private void stubHappyPath(StockBalance existing) {
         when(lookup.resolveLocation(warehouse.getId())).thenReturn(warehouse);
         when(productClient.getProducts(anyCollection()))
-                .thenReturn(Map.of(productId, new ProductClientResponse(productId, "KSB", "Keripik", 12000L, 50)));
+                .thenReturn(Map.of(productId, new ProductClientResponse(productId, "KSB", "Keripik", null, 12000L, "pcs", true, 50)));
         when(documentNumberClient.next("OP")).thenReturn("OP-0526-000001");
         when(opnameRepository.saveAndFlush(any())).thenAnswer(inv -> {
             StockOpname o = inv.getArgument(0);

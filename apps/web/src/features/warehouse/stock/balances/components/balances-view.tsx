@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/shared/lib/cn";
+import { CONDITION_LABEL } from "@/shared/lib/stock-labels";
 import {
   EMPTY_BALANCE_QUERY,
   buildBalancesHref,
@@ -27,12 +28,6 @@ import type { LowStockItem } from "../api/views";
 
 /** Nilai sentinel: Select shadcn tidak menerima `value=""` untuk item. */
 const ALL = "__all__";
-
-const CONDITION_LABEL: Record<StockCondition, string> = {
-  GOOD: "Baik",
-  OBBF: "OBBF",
-  SPOILED: "Rusak",
-};
 
 const CONDITION_TONE: Record<StockCondition, string> = {
   GOOD: "border-success-strong/20 bg-success-soft text-success-strong",

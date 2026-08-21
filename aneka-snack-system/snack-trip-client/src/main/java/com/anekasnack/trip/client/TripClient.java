@@ -99,4 +99,32 @@ public interface TripClient {
      * invoice/kunjungan). Trip yang tidak ditemukan cukup ABSEN dari hasil.
      */
     Map<UUID, TripClientResponse> getTrips(Collection<UUID> tripIds);
+
+    /**
+     * Trip yang sedang DIJALANI seorang sales — pintu masuk dashboard sales (§14.3).
+     *
+     * <p><b>Namanya {@code current}, bukan {@code active}, dan itu bukan selera.</b>
+     * Interface ini sudah memakai kata "aktif" untuk dua arti berbeda —
+     * {@code PLANNED}+{@code IN_PROGRESS} pada {@link #existsActiveByRouteId},
+     * {@code IN_PROGRESS} saja pada {@link #countInProgressTrips} — dan arti ketiga yang
+     * menumpang kata yang sama akan jadi jebakan bagi pembaca berikutnya. Alasan yang
+     * sama sudah ditulis di {@code TripService.findCurrentForSales}.</p>
+     *
+     * <p><b>Implementasinya WAJIB mendelegasi ke {@code TripService.findCurrentForSales},
+     * bukan menulis query sendiri</b> (larangan eksplisit TECH_DEBT T-3). Definisi "trip
+     * yang sedang dijalani" memuat urutan yang tidak kelihatan dari namanya —
+     * {@code IN_PROGRESS} menang, {@code PLANNED} hanya jawaban cadangan — dan definisi
+     * kedua yang menyimpang akan membuat {@code GET /trips/current} dan
+     * {@code GET /dashboard/sales} bercerita tentang trip yang BERBEDA di layar yang
+     * dibuka berdampingan.</p>
+     *
+     * <p>{@link Optional#empty()} bila sales tidak sedang menjalani maupun menunggu trip.
+     * Itu keadaan NORMAL setiap pergantian trip, bukan kesalahan — pemanggil membalasnya
+     * sebagai dashboard bernilai nol, bukan 404.</p>
+     *
+     * <p>Dipanggil SEKALI per permintaan, satu sales. Ia memang tidak punya bentuk batch:
+     * yang bertanya adalah sales itu sendiri tentang dirinya sendiri, jadi tidak ada
+     * daftar yang bisa melahirkan N+1 di sini.</p>
+     */
+    Optional<TripClientResponse> findCurrentForSales(UUID salesUserId);
 }

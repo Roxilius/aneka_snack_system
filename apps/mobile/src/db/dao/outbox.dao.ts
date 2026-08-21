@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import type { OutboxEntry } from "@/src/core/types";
 import { db } from "../client";
 import { outbox } from "../schema/outbox";
-import { outboxToDomainList, outboxToRow } from "../mappers/outbox.mapper";
+import { outboxToDomain, outboxToDomainList, outboxToRow } from "../mappers/outbox.mapper";
 
 /**
  * DAO outbox mutasi offline. Sumber kebenaran tunggal antrian push (§15.2–15.3).
@@ -24,7 +24,17 @@ export const outboxDao = {
     return db.select().from(outbox).where(eq(outbox.status, "pending"));
   },
 
-  /** Row hasil `pendingQuery()` → domain. Dipakai hook reaktif. */
+  /**
+   * Query entri yang MENYERAH — payload rusak (`PermanentDispatchError`) atau lima kali
+   * percobaan habis. Ia tidak akan pernah terkirim sendiri, jadi ia harus bisa dilihat:
+   * tanpa query ini satu-satunya tanda bahwa sebuah catatan lapangan hilang adalah
+   * ketiadaannya di laporan bulan depan.
+   */
+  needsReviewQuery() {
+    return db.select().from(outbox).where(eq(outbox.status, "needs_review"));
+  },
+
+  /** Row hasil `pendingQuery()`/`needsReviewQuery()` → domain. Dipakai hook reaktif. */
   toDomain: outboxToDomainList,
 
   listPending(): OutboxEntry[] {
@@ -37,6 +47,31 @@ export const outboxDao = {
 
   update(entry: OutboxEntry): void {
     db.update(outbox).set(outboxToRow(entry)).where(eq(outbox.clientId, entry.clientId)).run();
+  },
+
+  /**
+   * Satu entri menurut `clientId`. `null` = sudah tidak ada — keadaan yang SAH, bukan
+   * kerusakan: entri bisa terkirim (lalu dibersihkan) di antara saat layar merendernya
+   * dan saat penggunanya menekan tombol.
+   */
+  find(clientId: string): OutboxEntry | null {
+    const row = db.select().from(outbox).where(eq(outbox.clientId, clientId)).get();
+    return row ? outboxToDomain(row) : null;
+  },
+
+  /**
+   * SATU-SATUNYA `db.delete(outbox)` di repo — pembatalan entri antrean oleh pemiliknya
+   * sendiri (tab Sinkron).
+   *
+   * Aman terhadap siklus push yang sedang berjalan tanpa kunci apa pun: `pushOutbox`
+   * bekerja atas SALINAN daftar lalu menutup tiap entri dengan `UPDATE … WHERE client_id`,
+   * dan update atas baris yang sudah hilang tidak mencocokkan apa-apa. Baris yang
+   * dibatalkan karena itu tidak bisa hidup kembali sebagai `synced`. Yang tetap dijaga di
+   * LAYAR adalah pembatalan di tengah pengiriman — entri yang sudah terlanjur sampai ke
+   * server tak lagi bisa ditarik dari sini, jadi tombolnya mati selama push berjalan.
+   */
+  remove(clientId: string): void {
+    db.delete(outbox).where(eq(outbox.clientId, clientId)).run();
   },
 
   countPending(): number {

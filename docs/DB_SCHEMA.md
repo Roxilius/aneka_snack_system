@@ -12,7 +12,8 @@
 Dokumen ini berisi:
 1. Konvensi penamaan & tipe data
 2. ERD (Entity Relationship Diagram)
-3. DDL lengkap per tabel (45 tabel)
+3. DDL lengkap per tabel (**54 tabel** per 21 Agu 2026 — dihitung ulang dari
+   `grep -c '^CREATE TABLE' db-migration/V0*.sql`, bukan dari angka yang diwariskan)
 4. Kamus data
 5. Katalog enum
 6. Strategi indexing
@@ -128,6 +129,7 @@ erDiagram
     trips ||--o{ cargo_shipments : sends
     cargo_shipments ||--o{ cargo_shipment_items : has
     cargo_shipments ||--o{ cargo_pickups : picked_in
+    cargo_pickups ||--o{ cargo_pickup_items : received
     cargo_shipments ||--o{ cargo_titip_balances : titipped
 
     trips ||--o{ activities : visits
@@ -640,6 +642,32 @@ CREATE TABLE cargo_pickups (
     notes           TEXT,
     created_by_user_id UUID NOT NULL REFERENCES users(id)
 );
+
+-- Ditambahkan 21 Agu 2026 (V009). Jumlah yang BENAR-BENAR diterima sales, per
+-- (produk, kondisi) — bukan per kemasan: kardus yang sudah dibuka di loket tidak lagi
+-- punya identitas yang bisa dicocokkan ke baris packing list mana pun.
+--
+-- Tanpa tabel ini angka terima tidak tersimpan di mana pun. `pickup()` dulu memakai
+-- `receivedItems` untuk menggerakkan stok lalu MEMBUANGNYA, sehingga yang tersisa hanya
+-- `stock_movements` yang sudah teragregasi — dan selisih kirim-vs-terima, yang sumbernya
+-- human error gudang, tak pernah bisa dilaporkan.
+CREATE TABLE cargo_pickup_items (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    pickup_id   UUID NOT NULL REFERENCES cargo_pickups(id) ON DELETE CASCADE,
+    product_id  UUID NOT NULL,                              -- -> master.products (FK lintas modul dilepas)
+    condition   VARCHAR(20) NOT NULL DEFAULT 'GOOD'
+                CHECK (condition IN ('GOOD', 'OBBF', 'SPOILED')),
+    -- qty >= 0, BUKAN > 0 seperti cargo_shipment_items: baris yang dikirim tetapi TIDAK
+    -- diterima sama sekali harus tetap punya baris, kalau tidak "0 dari 60" hilang dan
+    -- selisih terbesar justru jadi satu-satunya yang tak terlihat.
+    qty         INTEGER NOT NULL CHECK (qty >= 0),
+    shipped_qty INTEGER NOT NULL DEFAULT 0 CHECK (shipped_qty >= 0),
+    -- GENERATED, bukan kolom biasa yang diisi service: dua sumber untuk satu angka pasti
+    -- menyimpang suatu hari, dan yang menyimpang diam-diam adalah angka selisih.
+    variance    INTEGER GENERATED ALWAYS AS (qty - shipped_qty) STORED
+);
+
+CREATE INDEX idx_cargo_pickup_items_pickup ON cargo_pickup_items(pickup_id);
 
 CREATE TABLE cargo_titip_balances (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1608,6 +1636,32 @@ WHERE r.name = 'SALES_STAFF'
        OR p.action IN ('view_sales', 'read')
        OR (p.resource = 'outlet' AND p.action = 'create'))
   AND p.action <> 'approve';
+
+-- ---------------------------------------------------------------------------
+-- Katalog di atas adalah IZIN ANGKATAN PERTAMA. Keluarga izin yang lahir belakangan —
+-- `category:*`, `price:*`, `user:manage` turunannya, `topup:*`, `cargo:*`, `titip:*`,
+-- `trip:read_own`, `receipt:create_office`, `receipt:void`, `performance:view` — hidup
+-- di `db-migration/V003__seed_initial_auth_data.sql`, dan **V003 itulah sumber
+-- kebenarannya**. Blok ini sengaja tidak menyalinnya ulang: dua salinan katalog izin
+-- pasti menyimpang, dan yang menyimpang diam-diam adalah daftar siapa boleh apa.
+--
+-- DUA aturan yang mengikat saat menambah izin baru di V003, keduanya sudah pernah
+-- menggigit:
+--   1. **Action `read` ikut tersapu ke gudang & sales.** Blok WAREHOUSE_STAFF dan
+--      SALES_STAFF di atas menyaring `p.action IN (…, 'read')`, jadi izin baru
+--      ber-action `read` terbagi ke dua peran itu TANPA disebut di mana pun. Izin yang
+--      lingkupnya harus menyempit memakai action **`read_own`**.
+--   2. **`read_own` menandai penyaringan yang dilakukan SERVICE, bukan klien.** Pemegang
+--      izin itu dipaksa tersaring ke miliknya sendiri lewat identitas dari TOKEN; query
+--      param seperti `tripId` boleh menyempitkan, tak pernah melebarkan.
+--
+-- Contoh terakhir (21 Agu 2026): `cargo:read` DICABUT dari SALES_STAFF dan diganti
+-- `cargo:read_own`. `GET /cargo/shipments` tidak menyaring per-pemilik, sehingga sales
+-- yang memanggilnya tanpa `tripId` menerima kiriman SELURUH sales — dan sejak respons
+-- daftarnya ikut membawa `pickupNotes` serta selisih terima (`cargo_pickup_items`), yang
+-- bocor bukan lagi sekadar nomor resi. Jumlah izin SALES_STAFF tidak berubah (tukar
+-- satu-satu), dan itu yang dijaga `packages/mock/src/roles.test.ts`.
+-- ---------------------------------------------------------------------------
 
 -- 9.2 Users (1 per role; password = bcrypt("password123"))
 INSERT INTO users (email, password_hash, full_name, role_id)

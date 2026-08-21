@@ -137,6 +137,17 @@ public interface ReceiptRepository extends JpaRepository<Receipt, UUID> {
      * dengan {@code IN} apa pun. Itu memang benar — uang yang disetor langsung ke owner
      * bukan bagian dari rekonsiliasi setoran trip.</p>
      *
+     * <p><b>Sejak 19 Agu 2026 ia juga menjadi sumber dua KPI dashboard sales</b>
+     * ({@code totalCollected} dan {@code cashOnHand}, §14.3) lewat
+     * {@code SalesTripClient.totalsByTrip}. Varian ber-rentang
+     * {@code sumCollectedByTripsBetween} yang dulu melayani dashboard itu DIHAPUS pada
+     * tanggal yang sama, bersama {@code ?period=}: dashboard sales adalah potret trip
+     * berjalan, bukan laporan periode. Yang penting dari penyatuan itu bukan penghematan
+     * satu query melainkan bahwa "kas yang harus disetor" di ponsel sales dan angka
+     * rekonsiliasi saat trip ditutup lahir dari SATU perhitungan — dua salinan yang
+     * berselisih akan dipertengkarkan di meja setoran, dan tak ada satu pun yang bisa
+     * dibuktikan benar.</p>
+     *
      * <p>Trip tanpa penerimaan cukup ABSEN dari hasil; pemanggil menganggapnya nol.</p>
      */
     @Query("""

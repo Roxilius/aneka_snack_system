@@ -202,9 +202,8 @@ public class OutletServiceImpl implements OutletService {
     @Transactional(readOnly = true)
     public Optional<OutletClientResponse> getOutlet(UUID outletId) {
         return cache.entity(MasterDataCache.outletKey(outletId), OutletClientResponse.class,
-                () -> outletRepository.findById(outletId)
-                        .map(o -> new OutletClientResponse(o.getId(), o.getName(),
-                                o.getStatus().name())));
+                () -> outletRepository.findByIdWithProvince(outletId)
+                        .map(OutletServiceImpl::toClientResponse));
     }
 
     /**
@@ -219,9 +218,38 @@ public class OutletServiceImpl implements OutletService {
         if (outletIds == null || outletIds.isEmpty()) {
             return Map.of();
         }
-        return outletRepository.findAllById(outletIds).stream()
-                .map(o -> new OutletClientResponse(o.getId(), o.getName(), o.getStatus().name()))
+        return outletRepository.findAllWithProvinceByIdIn(outletIds).stream()
+                .map(OutletServiceImpl::toClientResponse)
                 .collect(Collectors.toMap(OutletClientResponse::id, r -> r));
+    }
+
+    /**
+     * Satu-satunya tempat entity Outlet diterjemahkan ke kontrak lintas modul.
+     *
+     * <p>Ditarik keluar dari kedua pemanggilnya saat potretnya diperlebar untuk
+     * {@code /sync/pull} (15 Agu 2026): dengan sebelas field, dua salinan susunan argumen
+     * yang berdampingan adalah undangan bagi sepasang nilai tertukar — dan
+     * {@code address} yang tertukar dengan {@code city} tidak menghasilkan galat apa pun,
+     * hanya alamat yang salah di ponsel sales.</p>
+     *
+     * <p>{@code getPriceCode()} boleh {@code null} (§4.6) — {@code getId()} pada proxy
+     * malas Hibernate tidak menyentuh database, jadi tidak ada query tersembunyi di sini
+     * selama pemanggilnya sudah mem-{@code fetch} provinsi.</p>
+     */
+    private static OutletClientResponse toClientResponse(Outlet o) {
+        return new OutletClientResponse(
+                o.getId(),
+                o.getCode(),
+                o.getName(),
+                o.getAddress(),
+                o.getCity(),
+                o.getProvince().getId(),
+                o.getProvince().getName(),
+                o.getLatitude(),
+                o.getLongitude(),
+                o.getStatus().name(),
+                o.getPriceCode() == null ? null : o.getPriceCode().getId(),
+                o.getContactPhone());
     }
 
     /**

@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Pressable, Text, type PressableProps } from "react-native";
+import { Pressable, type PressableProps } from "react-native";
 import { cva, type VariantProps } from "class-variance-authority";
 import Animated, {
   Easing,
@@ -11,6 +11,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { Feather } from "@expo/vector-icons";
 import { cn } from "@/src/shared/lib/cn";
+import { Text, type TextSize } from "./Text";
 
 /**
  * Button rnr-style (NativeWind + cva) dengan umpan-balik tekan Reanimated.
@@ -19,15 +20,33 @@ import { cn } from "@/src/shared/lib/cn";
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const AnimatedFeather = Animated.createAnimatedComponent(Feather);
 
-const box = cva("flex-row items-center justify-center gap-2.5 rounded-md px-4", {
+const box = cva("flex-row items-center justify-center gap-2.5 rounded-xl px-5", {
   variants: {
     variant: {
       default: "bg-primary",
+      /**
+       * Aksi yang MENGHILANGKAN data. Varian tersendiri, bukan `className="bg-danger"`
+       * di pemanggil: tambalan itu hanya mengganti LATAR dan membiarkan warna teksnya
+       * tetap milik varian `default`, sehingga keterbacaannya bergantung pada kebetulan
+       * bahwa warna teks hijau juga cocok di atas merah — kebetulan yang paling mudah
+       * patah di tema gelap, tempat `danger` justru salmon TERANG.
+       */
+      danger: "bg-danger",
       outline: "border-[1.5px] border-primary bg-transparent",
       ghost: "bg-transparent",
       muted: "bg-muted",
     },
-    size: { default: "h-14", md: "h-13", sm: "h-11" },
+    /**
+     * Tinggi dinaikkan 21 Agu 2026 (56/52/44 → 64/60/48 px) atas permintaan owner: pada
+     * perangkat sungguhan tombol yang lama terbaca tipis, bukan sekadar ramping.
+     *
+     * Angka-angka ini BUKAN sekadar selera. Penggunanya memakai satu tangan sambil
+     * berdiri di loket atau duduk di van yang bergoyang, kerap dengan tangan berkeringat
+     * — keadaan yang membuat ketepatan sentuh jauh di bawah keadaan meja. 44 px hanyalah
+     * BATAS BAWAH aksesibilitas, bukan ukuran yang nyaman; `sm` karena itu naik ke 48
+     * agar batas itu tetap terpenuhi bahkan saat sentuhannya meleset sedikit.
+     */
+    size: { default: "h-16", md: "h-15", sm: "h-12" },
   },
   defaultVariants: { variant: "default", size: "default" },
 });
@@ -36,6 +55,7 @@ const tint = cva("", {
   variants: {
     variant: {
       default: "text-primary-foreground",
+      danger: "text-danger-foreground",
       outline: "text-primary",
       ghost: "text-primary",
       muted: "text-muted-foreground",
@@ -44,10 +64,19 @@ const tint = cva("", {
   defaultVariants: { variant: "default" },
 });
 
-const text = cva("font-semibold", {
-  variants: { size: { default: "text-lg", md: "text-base", sm: "text-base" } },
-  defaultVariants: { size: "default" },
-});
+/**
+ * Ukuran label lewat prop `size` milik `shared/ui/Text`, BUKAN kelas `text-*`: kelas
+ * NativeWind terkunci pada piksel saat build, dan label tombol yang tidak ikut setelan
+ * "Ukuran teks" membuat satu layar memuat dua ukuran huruf untuk teks yang setara.
+ */
+const LABEL_SIZE: Record<NonNullable<VariantProps<typeof box>["size"]>, TextSize> = {
+  default: "lg",
+  // Ikut naik bersama tingginya: label 15 px di dalam kotak 60 px meninggalkan ruang
+  // kosong yang justru membuat tombolnya terbaca lebih ringan daripada sebelum
+  // dibesarkan — tinggi dan bobot huruf harus naik bersama, bukan sendiri-sendiri.
+  md: "lg",
+  sm: "base",
+};
 
 interface ButtonProps extends PressableProps, VariantProps<typeof box> {
   label: string;
@@ -92,7 +121,12 @@ export function Button({
       {...props}
     >
       {loading ? <Spinner className={fg} /> : iconLeft ? <Feather name={iconLeft} size={19} className={fg} /> : null}
-      <Text className={cn(text({ size }), fg)}>{loading ? loadingLabel : label}</Text>
+      {/* `text-center` untuk saat labelnya MEMBUNGKUS: sejak dialog menaruh dua tombol
+          berdampingan, tiap tombol hanya selebar separuh sheet, dan label seperti
+          "Kosongkan draf" turun ke baris kedua. Rata kiri di situ terbaca miring. */}
+      <Text size={LABEL_SIZE[size ?? "default"]} className={cn("text-center font-semibold", fg)}>
+        {loading ? loadingLabel : label}
+      </Text>
       {!loading && icon ? <Feather name={icon} size={19} className={fg} /> : null}
     </AnimatedPressable>
   );

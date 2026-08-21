@@ -36,6 +36,19 @@ export async function listCargoView(
   return serverApiGet<PageResponse<CargoShipment>>(path, pageResponseSchema(cargoShipmentSchema));
 }
 
+/**
+ * Satu kiriman — sumber halaman rincian `/warehouse/cargo/[id]`.
+ *
+ * `GET /cargo/shipments/{id}` (§6.2) membalas bentuk yang PERSIS sama dengan satu elemen
+ * daftarnya, jadi skema zod-nya pun sama: `cargoShipmentSchema`. Sebelumnya rincian
+ * dibaca dari respons daftar yang kebetulan sudah dimuat — bentuk yang memaksa seluruh
+ * daftar dimuat ulang hanya untuk "lihat saja", dan yang membuat kiriman di luar halaman
+ * yang sedang dibuka mustahil ditampilkan.
+ */
+export async function getCargoShipmentView(id: string): Promise<ApiResult<CargoShipment>> {
+  return serverApiGet<CargoShipment>(`/api/cargo/shipments/${id}`, cargoShipmentSchema);
+}
+
 /** Lokasi gudang aktif — asal barang pada packing list kiriman. */
 export async function listWarehouseLocationsView(): Promise<ApiResult<StockLocation[]>> {
   return serverApiGet<StockLocation[]>(

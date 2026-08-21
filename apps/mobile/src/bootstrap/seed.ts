@@ -12,6 +12,7 @@ import {
   catalogDao,
   invoicesDao,
   outletsDao,
+  priceCodesDao,
   receivablesDao,
   stockTitipsDao,
   syncMetaDao,
@@ -32,7 +33,7 @@ export function seedMockData(): void {
 
   catalogDao.upsertProducts(mockSyncPull.products);
   outletsDao.upsertMany(mockSyncPull.outletsAssigned);
-  outletsDao.upsertPrices(mockSyncPull.outletProductPrices);
+  priceCodesDao.upsertItems(mockSyncPull.priceCodeItems);
   tripsDao.setActive(mockSyncPull.activeTrip);
   invoicesDao.upsertMany(mockSyncPull.outstandingInvoices);
   receivablesDao.upsertMany(mockSyncPull.receivables);
@@ -51,7 +52,8 @@ export function seedMockData(): void {
    * bawaannya, dan justru alasan ia tak boleh dipanggil lebih dulu.
    *
    * KLASTER MOCK: seluruh blok di bawah dihapus saat BE rilis (docs/FE-MOCK-CHECKLIST.md);
-   * penggantinya `features/trip/api` yang membaca per-endpoint.
+   * penggantinya jalur baca per-endpoint milik tiap fitur lapangan, yang dirangkai
+   * `src/sync/field.ts`.
    */
   tripsDao.saveCurrent(mockActiveTrip);
   tripExpensesDao.upsertMany(mockExpenses);

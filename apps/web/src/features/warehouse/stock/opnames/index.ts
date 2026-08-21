@@ -17,7 +17,6 @@ export {
 } from "./actions";
 
 export {
-  CONDITION_LABEL,
   discrepancyLines,
   emptyOpnameForm,
   manualRow,

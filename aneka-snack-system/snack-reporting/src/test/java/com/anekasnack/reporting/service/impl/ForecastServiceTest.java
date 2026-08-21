@@ -46,7 +46,7 @@ class ForecastServiceTest {
     @BeforeEach
     void setUp() {
         karakId = UUID.randomUUID();
-        karak = new ProductClientResponse(karakId, "KKL-200G", "Karak Kaliang 200g", 15000L, 30);
+        karak = new ProductClientResponse(karakId, "KKL-200G", "Karak Kaliang 200g", null, 15000L, "pcs", true, 30);
     }
 
     private void stubStock(long sellable, long outflow) {
@@ -153,7 +153,7 @@ class ForecastServiceTest {
     @Test
     void ambangNolTidakPernahMemberiSaran() {
         when(productClient.getProduct(karakId)).thenReturn(Optional.of(
-                new ProductClientResponse(karakId, "KKL-200G", "Karak Kaliang 200g", 15000L, 0)));
+                new ProductClientResponse(karakId, "KKL-200G", "Karak Kaliang 200g", null, 15000L, "pcs", true, 0)));
         stubStock(0, 900);
 
         assertThat(forecastService.forecastProducts(30, karakId).getFirst().reorderSuggestion())
@@ -183,7 +183,7 @@ class ForecastServiceTest {
     void tanpaFilterMengurutkanYangPalingCepatHabisDiAtas() {
         UUID sanjaiId = UUID.randomUUID();
         ProductClientResponse sanjai =
-                new ProductClientResponse(sanjaiId, "KSB-100G", "Keripik Sanjai", 12000L, 50);
+                new ProductClientResponse(sanjaiId, "KSB-100G", "Keripik Sanjai", null, 12000L, "pcs", true, 50);
         when(productClient.listActiveProducts()).thenReturn(List.of(sanjai, karak));
         when(stockClient.sellableQtyByProduct(any()))
                 .thenReturn(Map.of(sanjaiId, 300L, karakId, 12L));

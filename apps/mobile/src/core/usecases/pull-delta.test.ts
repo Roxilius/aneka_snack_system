@@ -33,18 +33,22 @@ describe("pullDelta — urutan tulis", () => {
   it("menulis produk & outlet sebelum harga yang merujuk keduanya", async () => {
     const { deps, cache } = setup();
     await pullDelta(deps);
-    expect(cache.calls.indexOf("upsertProducts")).toBeLessThan(cache.calls.indexOf("upsertPrices"));
-    expect(cache.calls.indexOf("upsertOutlets")).toBeLessThan(cache.calls.indexOf("upsertPrices"));
+    expect(cache.calls.indexOf("replaceProducts")).toBeLessThan(
+      cache.calls.indexOf("replacePriceCodeItems"),
+    );
+    expect(cache.calls.indexOf("replaceOutlets")).toBeLessThan(
+      cache.calls.indexOf("replacePriceCodeItems"),
+    );
   });
 
   it("menetapkan trip aktif sebelum invoice & piutang yang menempel padanya", async () => {
     const { deps, cache } = setup();
     await pullDelta(deps);
     expect(cache.calls.indexOf("setActiveTrip")).toBeLessThan(
-      cache.calls.indexOf("upsertInvoices"),
+      cache.calls.indexOf("replaceInvoices"),
     );
     expect(cache.calls.indexOf("setActiveTrip")).toBeLessThan(
-      cache.calls.indexOf("upsertReceivables"),
+      cache.calls.indexOf("replaceReceivables"),
     );
   });
 });
@@ -66,7 +70,7 @@ describe("pullDelta — kegagalan tidak boleh memajukan syncedAt", () => {
     // Kalau syncedAt terlanjur maju, pull berikutnya meminta delta setelah titik itu
     // dan baris yang gagal tersimpan hilang selamanya tanpa jejak.
     const cache = fakeSyncCache("2026-07-29T10:00:00.000Z");
-    cache.upsertInvoices = () => {
+    cache.replaceInvoices = () => {
       throw new Error("SQLITE_FULL");
     };
     const transport = fakePullTransport(makePullData({ syncedAt: "2026-07-30T00:00:00.000Z" }));

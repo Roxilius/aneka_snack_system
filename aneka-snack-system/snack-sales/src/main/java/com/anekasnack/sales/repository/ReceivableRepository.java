@@ -10,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
 import java.util.Collection;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -65,6 +66,45 @@ public interface ReceivableRepository extends JpaRepository<Invoice, UUID> {
             ) inv
             """, nativeQuery = true)
     ReceivableSummary summarize(@Param("outletId") UUID outletId);
+
+    /**
+     * Versi BATCH {@link #summarize} — rekap piutang untuk SEKUMPULAN outlet sekaligus,
+     * bahan {@code SalesReceivableClient.summarizeByOutlets} dan paket {@code /sync/pull}
+     * (§15.1).
+     *
+     * <p><b>Aturannya WAJIB tetap identik dengan {@link #summarize}</b>: ambang
+     * {@code OVERDUE} 30 hari, definisi "beredar" {@code UNPAID}+{@code PARTIAL}, dan
+     * pemilihan status yang sama. Dua salinan aturan piutang yang menyimpang akan membuat
+     * angka di ponsel sales berbeda dari angka di layar owner — dan yang berselisih itu
+     * dibaca oleh dua orang yang saling menagih, tanpa satu pun dari keduanya melihat
+     * tanda kesalahan.</p>
+     *
+     * <p><b>Satu perbedaan yang disengaja: TIDAK ada baris untuk outlet lunas.</b>
+     * {@link #summarize} membungkus agregatnya dalam subquery tanpa {@code GROUP BY}
+     * supaya selalu melahirkan satu baris — jalur itu menjawab "berapa piutang outlet
+     * INI" dan wajib bisa menjawab nol/{@code PAID}. Yang ini {@code GROUP BY}: outlet
+     * tanpa invoice beredar tidak melahirkan grup, jadi status {@code PAID} tidak pernah
+     * muncul di sini. Pemanggil menerjemahkan absen sebagai "tidak ada piutang".</p>
+     *
+     * <p>Native dengan alasan yang sama seperti seluruh kelas ini: {@code BOOL_OR} tidak
+     * ada di JPQL.</p>
+     */
+    @Query(value = """
+            SELECT i.outlet_id                                                  AS "outletId",
+                   COUNT(*)::int                                                AS "outstandingInvoiceCount",
+                   COALESCE(SUM(i.total_amount - i.paid_amount), 0)::bigint     AS "outstandingAmount",
+                   MIN(i.due_date)                                              AS "oldestDueDate",
+                   CASE
+                       WHEN MIN(i.due_date) < CURRENT_DATE - INTERVAL '30 days' THEN 'OVERDUE'
+                       WHEN BOOL_OR(i.status = 'PARTIAL')                       THEN 'PARTIAL'
+                       ELSE 'PENDING'
+                   END                                                          AS "status"
+            FROM sales.invoices i
+            WHERE i.status IN ('UNPAID', 'PARTIAL')
+              AND i.outlet_id IN (:outletIds)
+            GROUP BY i.outlet_id
+            """, nativeQuery = true)
+    List<OutletReceivableRow> summarizeByOutlets(@Param("outletIds") Collection<UUID> outletIds);
 
     /**
      * Sisa piutang SELURUH perusahaan — KPI "Total Piutang" dashboard owner (§14.1).

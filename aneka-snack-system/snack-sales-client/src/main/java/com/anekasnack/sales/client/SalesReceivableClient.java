@@ -1,5 +1,7 @@
 package com.anekasnack.sales.client;
 
+import java.util.Collection;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -49,4 +51,26 @@ public interface SalesReceivableClient {
      * dan "seluruh invoicenya lunas" sama-sama berarti tak ada yang menahan.</p>
      */
     boolean hasOutstandingReceivable(UUID outletId);
+
+    /**
+     * Rekap piutang untuk SEKUMPULAN outlet sekaligus — bahan {@code GET /sync/pull}
+     * (§15.1), ditambahkan 15 Agu 2026.
+     *
+     * <p><b>Ada justru supaya {@link #hasOutstandingReceivable} tidak dipanggil di dalam
+     * perulangan.</b> Yang di atas dirancang untuk satu jalur hapus, satu outlet, satu
+     * permintaan; memakainya untuk membekali cache offline berarti satu query lintas modul
+     * per outlet dalam rute — N+1 yang justru paling terasa di jalur yang dipanggil setiap
+     * kali sales membuka aplikasi. Ia juga hanya menjawab ada/tidak, sedangkan yang
+     * dibutuhkan lapangan adalah angkanya.</p>
+     *
+     * <p><b>Outlet yang LUNAS cukup ABSEN dari hasil</b> (pola
+     * {@code TripClient.countActiveByRouteIds}). Rekap ini lahir dari {@code GROUP BY}
+     * atas invoice beredar, jadi outlet tanpa tagihan tidak melahirkan grup sama sekali —
+     * dan memaksanya menjadi baris nol berarti modul ini ikut memegang daftar outlet, yang
+     * bukan miliknya. Pemanggil yang menerjemahkan absen menjadi "tidak ada piutang".</p>
+     *
+     * <p>Definisi "beredar" SAMA dengan seluruh jalur piutang lain ({@code UNPAID} +
+     * {@code PARTIAL}). Koleksi kosong dijawab peta kosong, bukan galat.</p>
+     */
+    Map<UUID, OutletReceivableSlice> summarizeByOutlets(Collection<UUID> outletIds);
 }

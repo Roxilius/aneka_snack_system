@@ -1,28 +1,40 @@
 /** Bundle agregat `/sync/pull` mock (§15.1) — dirakit dari fixtures BASE. */
-import type { SyncPullResponse } from "@anekasnack/types";
+import type { SyncInvoice, SyncPullResponse } from "@anekasnack/types";
 import { IDS } from "./ids";
-import { mockOutletPrices, mockOutlets, mockProducts } from "./master";
+import { mockOutlets, mockProducts, mockSyncPriceCodeItems } from "./master";
 import { mockOutstandingInvoices, mockReceivables } from "./sales";
 
 const outletsAssigned = mockOutlets.filter((o) => o.status === "ACTIVE");
-const assignedIds = new Set(outletsAssigned.map((o) => o.id));
+
+/**
+ * `outletName` & `items` dibuang, bukan dibiarkan ikut: jalur `/sync/pull` memang tidak
+ * mengirimnya (perangkat sudah meng-cache outlet dan produk). Fixture yang membawanya
+ * akan membuat mode mock memajang nama yang mustahil ada di mode backend nyata — beda
+ * perilaku yang baru ketahuan saat env diisi.
+ */
+const toSyncInvoice = ({
+  outletName: _outletName,
+  items: _items,
+  ...invoice
+}: (typeof mockOutstandingInvoices)[number]): SyncInvoice => invoice;
 
 export const mockSyncPull: SyncPullResponse = {
   syncedAt: "2026-05-27T08:00:00",
   products: mockProducts,
   outletsAssigned,
   /**
-   * Hanya harga milik outlet yang benar-benar dikirim. Server merakit bundle ini
-   * dari price code (§4.6) lalu MERATAKANNYA per (outlet, produk); mengirim harga
-   * outlet yang tidak ada di `outletsAssigned` berarti mengisi cache sales dengan
-   * baris yang tak pernah bisa dipakai — dan menyembunyikan bug perakitannya.
+   * SELURUH isi price code ikut, tidak disaring per outlet — berbeda dari bentuk rata
+   * lama yang memang harus disaring. Yang dikirim sekarang adalah ATURAN harga (§4.6),
+   * dan perangkat memilih baris yang relevan lewat `Outlet.priceCodeId` saat menghitung
+   * harga efektif (`createPriceResolver`). Menyaringnya di sini justru berbahaya: outlet
+   * yang berpindah price code sesudah sinkron akan kehilangan seluruh harganya.
    */
-  outletProductPrices: mockOutletPrices.filter((p) => assignedIds.has(p.outletId)),
+  priceCodeItems: mockSyncPriceCodeItems,
   activeTrip: {
     id: IDS.tripAceh,
     routeId: IDS.routeAceh,
     outletsInRoute: [IDS.outletSumber, IDS.outletMaju],
   },
-  outstandingInvoices: mockOutstandingInvoices,
+  outstandingInvoices: mockOutstandingInvoices.map(toSyncInvoice),
   receivables: mockReceivables,
 };

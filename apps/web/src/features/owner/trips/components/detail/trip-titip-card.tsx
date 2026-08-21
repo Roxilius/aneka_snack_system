@@ -2,6 +2,7 @@ import { PackageOpen } from "lucide-react";
 import type { StockTitip } from "@anekasnack/types";
 import { formatDateTime, formatNumber } from "@anekasnack/format";
 import { remainingTitipQty } from "../../selectors";
+import { labelProduk } from "@/shared/lib/product-label";
 
 /**
  * Kartu titipan yang MASIH terbuka (§6.4) — baca-saja.
@@ -76,7 +77,7 @@ export function TripTitipCard({
                         key={item.id ?? `${item.productId}-${index}`}
                         className="flex items-center justify-between gap-3 text-xs text-muted-foreground"
                       >
-                        <span className="truncate">{item.productName ?? item.productId}</span>
+                        <span className="truncate">{labelProduk(item.productName)}</span>
                         {/* "40 dari 100 sudah diambil" hanya bisa ditulis karena backend
                             membawa qty AWAL berdampingan dengan pickedQty. */}
                         <span className="tabular shrink-0">

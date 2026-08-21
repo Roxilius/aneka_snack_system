@@ -46,8 +46,15 @@ pnpm mobile     # Expo start (apps/mobile)
 ```
 > Windows: bila `pnpm <task>` bentrok EPERM lockfile, jalankan `./node_modules/.bin/turbo run <task>`.
 
-> `pnpm test` & `mvn test` **tetap dijalankan** meski fitur baru tidak lagi menulis test
-> (13 Agu 2026): test lama tidak boleh pecah. Lihat [CONTRIBUTING.md §6](CONTRIBUTING.md).
+> **`pnpm test` tetap dijalankan; `mvn test` TIDAK lagi dijalankan di gate lokal**
+> (13 Agu 2026). Yang pertama hitungan detik — dan di dalamnya ada `route-permissions.test.ts`
+> yang menggagalkan build saat ada entri menu tanpa `page.tsx`. Yang kedua memakai
+> Testcontainers dan menghabiskan menit-menit yang tidak ada menjelang deadline, jadi build
+> backend lokal memakai **`mvn install -DskipTests`**. Test backend tetap ada di repo dan
+> **tetap dijalankan CI** (`backend-ci.yml`) — yang berhenti hanya gate lokalnya. Bila sebuah
+> perubahan menyentuh `SchemaValidationIT`, `SchemaBoundaryIT`, atau `ArchitectureTest`,
+> jalankan KELAS ITU saja (`mvn test -Dtest=ArchitectureTest`). Lihat
+> [CONTRIBUTING.md §6](CONTRIBUTING.md).
 
 ## 1. Backend (aneka-snack-system) — Spring Boot 4.1 / Java 21, modular monolith @ `:8080`
 

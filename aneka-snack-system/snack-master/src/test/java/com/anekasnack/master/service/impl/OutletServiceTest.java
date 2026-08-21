@@ -241,7 +241,7 @@ class OutletServiceTest {
     void getOutletMelewatiCachePerEntityDenganStatusString() {
         when(cache.entity(anyString(), eq(OutletClientResponse.class), any()))
                 .thenAnswer(inv -> ((Supplier<Optional<OutletClientResponse>>) inv.getArgument(2)).get());
-        when(outletRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+        when(outletRepository.findByIdWithProvince(pending.getId())).thenReturn(Optional.of(pending));
 
         Optional<OutletClientResponse> result = outletService.getOutlet(pending.getId());
 

@@ -111,8 +111,7 @@ class PriceServiceTest {
         when(itemRepository.findByPriceCodeIdAndProductId(grosir.getId(), product.getId()))
                 .thenReturn(Optional.empty());
         when(productClient.getProduct(product.getId())).thenReturn(Optional.of(
-                new ProductClientResponse(product.getId(), "KKL-100G", "Karak Kaliang",
-                        product.getBasePrice(), 30)));
+                new ProductClientResponse(product.getId(), "KKL-100G", "Karak Kaliang", null, product.getBasePrice(), "pcs", true, 30)));
 
         assertThat(priceService.getEffectivePrice(outlet.getId(), product.getId()))
                 .isEqualTo(12000L);
@@ -123,8 +122,7 @@ class PriceServiceTest {
     void outletTanpaPriceCodeMemakaiBasePriceTanpaMenyentuhTabelHarga() {
         when(outletRepository.findById(outlet.getId())).thenReturn(Optional.of(outlet));
         when(productClient.getProduct(product.getId())).thenReturn(Optional.of(
-                new ProductClientResponse(product.getId(), "KKL-100G", "Karak Kaliang",
-                        product.getBasePrice(), 30)));
+                new ProductClientResponse(product.getId(), "KKL-100G", "Karak Kaliang", null, product.getBasePrice(), "pcs", true, 30)));
 
         assertThat(priceService.getEffectivePrice(outlet.getId(), product.getId()))
                 .isEqualTo(12000L);

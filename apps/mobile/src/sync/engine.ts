@@ -18,6 +18,23 @@ let pushing = false;
 let pulling = false;
 
 /**
+ * Apakah satu siklus push sedang berjalan.
+ *
+ * Flag-nya sudah ada sejak awal sebagai guard re-entrancy; yang baru hanyalah membuatnya
+ * TERLIHAT dari luar. Tab Sinkron membutuhkannya untuk mematikan tombol Batalkan & Coba
+ * lagi selama pengiriman: menghapus entri di detik ia sedang dikirim membuang catatan yang
+ * mungkin sudah diterima server, dan perangkat tidak akan pernah tahu yang mana.
+ *
+ * Sengaja sebuah FUNGSI, bukan store yang dilanggan: ia guard runtime milik mesin sync,
+ * bukan state UI, dan menaikkannya jadi store berarti setiap pemicu sync (netinfo, tombol,
+ * bootstrap) ikut memikul tanggung jawab memeliharanya. Yang membutuhkannya cuma satu
+ * layar, dan layar itu yang menjajakinya.
+ */
+export function isPushing(): boolean {
+  return pushing;
+}
+
+/**
  * Guard re-entrancy: netinfo dan tombol manual bisa memicu sync bersamaan.
  * Mengembalikan null bila siklus lain sedang berjalan.
  */

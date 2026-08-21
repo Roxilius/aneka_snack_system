@@ -95,7 +95,7 @@ class SalesQueryServiceTest {
 
     private void stubOutlet() {
         when(outletClient.getOutlet(outletId)).thenReturn(Optional.of(
-                new OutletClientResponse(outletId, "Toko Sumber Rejeki", "ACTIVE")));
+                new OutletClientResponse(outletId, null, "Toko Sumber Rejeki", null, null, null, null, null, null, "ACTIVE", null, null)));
     }
 
     /**
@@ -195,7 +195,7 @@ class SalesQueryServiceTest {
                 .thenReturn(new PageImpl<>(List.of(activity), PAGE, 1));
         when(photoRepository.findByActivityIdIn(List.of(activity.getId()))).thenReturn(List.of());
         when(outletClient.getOutlets(Set.of(outletId))).thenReturn(Map.of(
-                outletId, new OutletClientResponse(outletId, "Toko Sumber Rejeki", "ACTIVE")));
+                outletId, new OutletClientResponse(outletId, null, "Toko Sumber Rejeki", null, null, null, null, null, null, "ACTIVE", null, null)));
         when(userClient.getUsers(any())).thenReturn(List.of(
                 new UserClientResponse(salesId, "Uda Budi", "sales@anekasnack.com")));
 
@@ -263,8 +263,8 @@ class SalesQueryServiceTest {
                 .thenReturn(new PageImpl<>(List.of(a1, a2), PAGE, 2));
         when(photoRepository.findByActivityIdIn(any())).thenReturn(List.of());
         when(outletClient.getOutlets(Set.of(outletId, outletLain))).thenReturn(Map.of(
-                outletId, new OutletClientResponse(outletId, "Toko Sumber Rejeki", "ACTIVE"),
-                outletLain, new OutletClientResponse(outletLain, "Kedai Uni Ros", "ACTIVE")));
+                outletId, new OutletClientResponse(outletId, null, "Toko Sumber Rejeki", null, null, null, null, null, null, "ACTIVE", null, null),
+                outletLain, new OutletClientResponse(outletLain, null, "Kedai Uni Ros", null, null, null, null, null, null, "ACTIVE", null, null)));
         when(userClient.getUsers(any())).thenReturn(List.of(
                 new UserClientResponse(salesId, "Uda Budi", "sales@anekasnack.com")));
 

@@ -36,7 +36,22 @@ const zoneOpts = (tz: IanaTimeZone | undefined, withLabel: boolean) => ({
  */
 const toUtcDate = (iso: ISODateString): Date => {
   const hasZone = /([zZ]|[+-]\d{2}:?\d{2})$/.test(iso);
-  return new Date(hasZone ? iso : `${iso}Z`);
+  if (hasZone) return new Date(iso);
+  /*
+   * Bentuk TANGGAL-SAJA ("2026-07-25") harus dilengkapi jamnya lebih dulu. Menempelkan
+   * "Z" begitu saja menghasilkan "2026-07-25Z", yang BUKAN format ISO yang sah — dan
+   * inilah jebakannya: V8 (Node, browser) memaafkannya dan tetap mengurai, sedangkan
+   * **Hermes menolaknya menjadi `Invalid Date`**. Akibatnya bug ini mustahil tertangkap
+   * test mana pun di repo ini (semuanya berjalan di Node) dan hanya muncul di perangkat —
+   * layar Trip sempat memajang "Mulai Invalid Date – Invalid Date" untuk
+   * `plannedStartDate`/`plannedEndDate` yang datanya justru baik-baik saja.
+   *
+   * Tengah malam UTC dipilih, bukan tengah malam lokal: kolom DATE di backend tidak
+   * membawa jam maupun zona, dan menafsirkannya di zona pembaca akan memundurkan
+   * tanggalnya sehari bagi siapa pun yang berada di sebelah barat UTC.
+   */
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(iso);
+  return new Date(dateOnly ? `${iso}T00:00:00Z` : `${iso}Z`);
 };
 
 /** Format Rupiah id-ID, mis. 15000 → "Rp 15.000". Tampilan saja (bukan otoritas uang). */

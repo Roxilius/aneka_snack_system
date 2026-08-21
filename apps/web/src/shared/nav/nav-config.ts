@@ -20,6 +20,7 @@ export type NavIcon =
   | "trip"
   | "receivable"
   | "report"
+  | "performance"
   | "forecast"
   | "user"
   | "audit"
@@ -109,6 +110,16 @@ export const OWNER_NAV: NavSection[] = [
     icon: "report",
     items: [
       { label: "Laporan", href: "/owner/reports", icon: "report", permission: PERMISSIONS.REPORT_EXPORT },
+      /**
+       * Entri SENDIRI, bukan bagian "Laporan" seperti peta lama OWNER_FLOW §7.
+       *
+       * Izinnya `performance:view` (§14.5), sedangkan `/owner/reports` di-gate
+       * `report:export`. Menjadikannya sub-halaman Laporan berarti pemegang
+       * `performance:view` saja tidak punya satu pun cara sah mencapainya — gate menu
+       * yang lebih sempit daripada gate endpoint, kebalikan dari kelas bug yang sudah
+       * dua kali ditambal di repo ini, dan sama merugikannya.
+       */
+      { label: "Performance", href: "/owner/performance", icon: "performance", permission: PERMISSIONS.PERFORMANCE_VIEW },
       { label: "Forecast", href: "/owner/forecast", icon: "forecast", permission: PERMISSIONS.FORECAST_VIEW },
       { label: "Pengguna", href: "/owner/users", icon: "user", permission: PERMISSIONS.USER_MANAGE },
       { label: "Audit Log", href: "/owner/audit-logs", icon: "audit", permission: PERMISSIONS.AUDIT_LOG_VIEW },

@@ -1,5 +1,6 @@
 package com.anekasnack.master.service.impl;
 
+import com.anekasnack.master.client.PriceCodeItemClientResponse;
 import com.anekasnack.master.client.ProductClient;
 import com.anekasnack.master.client.ProductClientResponse;
 import com.anekasnack.master.entity.Outlet;
@@ -14,6 +15,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -64,5 +67,27 @@ public class PriceServiceImpl implements PriceService {
                 .map(ProductClientResponse::basePrice)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Produk " + productId + " tidak ditemukan"));
+    }
+
+    /**
+     * Isi sekumpulan price code (§15.1) — SATU query, tanpa cache.
+     *
+     * <p>Sengaja TIDAK menumpang cache per-(price code, produk) yang dipakai
+     * {@link #getEffectivePrice}: kunci itu dirancang untuk pertanyaan satuan, dan
+     * membacanya sebanyak isi price code berarti puluhan round-trip Redis menggantikan
+     * satu query database. Jalur ini pun bukan jalur panas — ia dipanggil sekali per
+     * sinkronisasi perangkat, bukan sekali per baris dokumen.</p>
+     *
+     * <p>Koleksi kosong dijawab lebih awal: {@code in ()} bukan SQL yang sah, dan outlet
+     * yang seluruhnya memakai harga dasar adalah keadaan yang WAJAR (§4.6 aturan 3),
+     * bukan kekeliruan pemanggil.</p>
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public List<PriceCodeItemClientResponse> itemsByPriceCodes(Collection<UUID> priceCodeIds) {
+        if (priceCodeIds == null || priceCodeIds.isEmpty()) {
+            return List.of();
+        }
+        return itemRepository.findClientItemsByPriceCodeIds(priceCodeIds);
     }
 }

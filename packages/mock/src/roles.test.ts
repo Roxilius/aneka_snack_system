@@ -32,7 +32,13 @@ const JUMLAH_IZIN_SEED = {
   // SALES_STAFF di bawah ikut naik, artinya izin itu tersapu aturan
   // `p.resource IN (…, 'receipt')` di V003 dan itu bug seed, bukan angka yang perlu
   // disesuaikan di sini.
-  OWNER: 65,
+  // +1 pada 21 Agu 2026: `cargo:read_own` — owner ikut mendapatnya lewat sapuan
+  // `p.resource IN ('topup','cargo','titip')`, meski ia sudah melihat semua kiriman
+  // lewat `cargo:read`. SALES_STAFF di bawah TIDAK ikut naik: ia menukar `cargo:read`
+  // dengan izin ini, bukan menambahnya. Kalau WAREHOUSE_STAFF ikut naik, artinya
+  // action `read_own` tersapu aturan `p.action IN (…, 'read')` di V003 — itu bug seed,
+  // bukan angka yang perlu disesuaikan di sini.
+  OWNER: 66,
   // Master data BACA-SAJA sejak 13 Agu 2026 (amandemen PRD FR-MD-02): `outlet:create/
   // update`, `product:create/update`, `category:create/update` dicabut dari gudang.
   // Angka ini dicocokkan ke seed V003 pada 14 Agu 2026 — fixture-nya sempat tertinggal

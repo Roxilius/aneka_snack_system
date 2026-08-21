@@ -17,6 +17,7 @@ import type {
   StockTitip,
   TripSummary,
 } from "@anekasnack/types";
+import { labelProduk } from "@/shared/lib/product-label";
 
 /** Label Indonesia jenis kemasan — dipakai saat baris packing list tak berlabel sendiri. */
 export const PACKAGE_TYPE_LABEL: Record<PackageType, string> = {
@@ -113,7 +114,7 @@ export function vanStockRows(balances: StockBalance[]): VanStockRow[] {
     .filter((balance) => balance.qty !== 0)
     .map((balance) => ({
       productId: balance.productId,
-      productName: balance.productName ?? balance.productId,
+      productName: labelProduk(balance.productName),
       condition: balance.condition,
       qty: balance.qty,
     }))

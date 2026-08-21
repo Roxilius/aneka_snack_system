@@ -1,7 +1,8 @@
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import Animated, { FadeInDown, FadeOut } from "react-native-reanimated";
 import { Feather } from "@expo/vector-icons";
 import { cn } from "@/src/shared/lib/cn";
+import { Text } from "./Text";
 
 /**
  * Banner status bertoken — dipakai untuk error login, konfirmasi, dan indikator offline.
@@ -64,8 +65,16 @@ export function Banner({
     >
       <Feather name={icon ?? t.icon} size={19} className={cn("mt-0.5", t.iconClass)} />
       <View className="flex-1">
-        {title ? <Text className={cn("font-semibold text-sm", t.title)}>{title}</Text> : null}
-        <Text className={cn("text-sm leading-5", t.body, title && "mt-0.5")}>{message}</Text>
+        {title ? (
+          <Text size="sm" className={cn("font-semibold", t.title)}>
+            {title}
+          </Text>
+        ) : null}
+        {/* Tanpa `leading-*`: tinggi baris ikut diskalakan `Text`, dan mengunci angkanya
+            kembali membuat kalimat dua baris saling menindih pada mode teks Besar. */}
+        <Text size="sm" className={cn(t.body, title && "mt-0.5")}>
+          {message}
+        </Text>
       </View>
     </Animated.View>
   );

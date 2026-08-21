@@ -10,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /** @SQLRestriction pada Outlet otomatis menyaring baris ter-soft-delete. */
@@ -78,4 +79,43 @@ public interface OutletRepository extends JpaRepository<Outlet, UUID> {
             """,
             countQuery = "select count(o) from Outlet o where o.status = :status")
     Page<Outlet> findByStatus(@Param("status") OutletStatus status, Pageable pageable);
+
+    /**
+     * Satu outlet BESERTA provinsi &amp; price code-nya — bahan
+     * {@code OutletClient.getOutlet}.
+     *
+     * <p>Ada sejak {@code OutletClientResponse} ikut membawa {@code provinceName}
+     * (15 Agu 2026). {@code findById} polos akan memuat provinsi lewat proxy malas,
+     * yakni satu query TAMBAHAN yang tidak terlihat di kode pemanggilnya — dan jalur ini
+     * dipakai guard tulis lintas modul, bukan hanya layar.</p>
+     *
+     * <p>{@code left join fetch o.priceCode} — bukan inner: price code boleh kosong
+     * (§4.6), dan inner join akan membuat outlet berharga dasar terbaca sebagai TIDAK
+     * ADA oleh setiap pemanggil kontrak client.</p>
+     */
+    @Query("""
+            select o from Outlet o
+            join fetch o.province
+            left join fetch o.priceCode
+            where o.id = :id
+            """)
+    Optional<Outlet> findByIdWithProvince(@Param("id") UUID id);
+
+    /**
+     * Versi BATCH dari {@link #findByIdWithProvince} — bahan
+     * {@code OutletClient.getOutlets}.
+     *
+     * <p>{@code findAllById} polos sudah satu query, tetapi membaca {@code provinceName}
+     * dari hasilnya menambah satu query PER OUTLET: N+1 yang lahir bukan dari perulangan
+     * yang terlihat, melainkan dari akses field di dalam {@code map}. Paket
+     * {@code /sync/pull} membaca puluhan outlet sekaligus, jadi di sanalah ia paling
+     * terasa.</p>
+     */
+    @Query("""
+            select o from Outlet o
+            join fetch o.province
+            left join fetch o.priceCode
+            where o.id in :ids
+            """)
+    List<Outlet> findAllWithProvinceByIdIn(@Param("ids") Collection<UUID> ids);
 }

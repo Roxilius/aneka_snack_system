@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from "react-native";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
@@ -7,6 +7,7 @@ import { Feather } from "@expo/vector-icons";
 import { Button } from "@/src/shared/ui/Button";
 import { Input } from "@/src/shared/ui/Input";
 import { Banner } from "@/src/shared/ui/Banner";
+import { Text } from "@/src/shared/ui/Text";
 import { ThemeToggle } from "@/src/shared/ui/ThemeToggle";
 import { useOnline } from "@/src/shared/hooks/use-online";
 import { secureStorage, STORAGE_KEYS } from "@/src/services/storage";
@@ -102,11 +103,17 @@ export function LoginScreen() {
         <Animated.View entering={FadeIn.duration(260)} className="flex-row items-center justify-between pt-6">
           <View className="flex-row items-center gap-2.5">
             <View className="h-10 w-10 items-center justify-center rounded-lg bg-primary">
-              <Text className="font-bold text-lg text-primary-foreground">AS</Text>
+              <Text size="lg" className="font-bold text-primary-foreground">
+                AS
+              </Text>
             </View>
             <View>
-              <Text className="font-semibold text-base text-foreground">Aneka Snack</Text>
-              <Text className="font-medium text-xs text-hint">Sales · van canvasing</Text>
+              <Text size="base" className="font-semibold text-foreground">
+                Aneka Snack
+              </Text>
+              <Text size="xs" className="font-medium text-hint">
+                Sales · van canvasing
+              </Text>
             </View>
           </View>
           <ThemeToggle />
@@ -128,28 +135,41 @@ export function LoginScreen() {
           {remembered ? (
             <>
               <View className="h-[76px] w-[76px] items-center justify-center rounded-2xl border border-border bg-primary-soft">
-                <Text className="font-bold text-3xl text-primary">
+                <Text size="3xl" className="font-bold text-primary">
                   {remembered.slice(0, 2).toUpperCase()}
                 </Text>
               </View>
-              <Text className="mt-5 font-bold text-3xl leading-9 text-foreground">Selamat datang kembali.</Text>
-              <Text className="mt-2 text-base leading-6 text-muted-foreground">
+              <Text size="3xl" className="mt-5 font-bold text-foreground">
+                Selamat datang kembali.
+              </Text>
+              <Text size="base" className="mt-2 text-muted-foreground">
                 Masukkan password untuk melanjutkan trip Anda.
               </Text>
               <View className="mt-4 flex-row items-center gap-3 rounded-lg border border-border bg-muted px-3.5 py-3">
                 <Feather name="mail" size={17} className="text-hint" />
-                <Text className="flex-1 font-medium text-base text-foreground" numberOfLines={1}>
+                <Text size="base" className="flex-1 font-medium text-foreground" numberOfLines={1}>
                   {remembered}
                 </Text>
-                <Pressable accessibilityRole="button" hitSlop={8} onPress={gantiEmail}>
-                  <Text className="font-semibold text-sm text-primary">Ganti</Text>
+                {/* `hitSlop` melebarkan area sentuh ke ≥44×44 tanpa menambah tinggi baris —
+                    label "Ganti" sendiri lebih pendek dari ambang sentuh yang aman. */}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Ganti email"
+                  hitSlop={{ top: 14, bottom: 14, left: 16, right: 16 }}
+                  onPress={gantiEmail}
+                >
+                  <Text size="sm" className="font-semibold text-primary">
+                    Ganti
+                  </Text>
                 </Pressable>
               </View>
             </>
           ) : (
             <>
-              <Text className="font-bold text-3xl leading-9 text-foreground">Siap jalan?</Text>
-              <Text className="mt-2 text-base leading-6 text-muted-foreground">
+              <Text size="3xl" className="font-bold text-foreground">
+                Siap jalan?
+              </Text>
+              <Text size="base" className="mt-2 text-muted-foreground">
                 Masuk sekali sebelum berangkat. Setelah itu aplikasi tetap jalan walau sinyal hilang di rute.
               </Text>
             </>
@@ -199,8 +219,12 @@ export function LoginScreen() {
           ) : (
             <View className="flex-row items-center justify-center gap-2">
               <Feather name="wifi" size={15} className="text-success" />
-              <Text className="font-medium text-xs text-muted-foreground">Terhubung ke server</Text>
-              <Text className="font-mono text-xs text-hint">· v1.0.0</Text>
+              <Text size="xs" className="font-medium text-muted-foreground">
+                Terhubung ke server
+              </Text>
+              <Text size="xs" className="font-mono text-hint">
+                · v1.0.0
+              </Text>
             </View>
           )}
         </Animated.View>

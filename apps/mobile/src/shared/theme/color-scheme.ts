@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useColorScheme as useNativewindColorScheme } from "nativewind";
-import { PREFERENCE_KEYS, preferences } from "@/src/services/preferences";
+import { PREFERENCE_KEYS } from "@/src/services/preferences";
+import { createPersistedPreference } from "@/src/shared/lib/persisted-preference";
 
 /**
  * Mode terang/gelap mobile di atas NativeWind (`darkMode: "class"`).
@@ -9,14 +10,22 @@ import { PREFERENCE_KEYS, preferences } from "@/src/services/preferences";
  * Tiga nilai yang mungkin:
  * - `"light"` / `"dark"` → dipilih manual user (menang atas setelan sistem)
  * - `"system"` → ikut setelan Android (default; `app.json` → `userInterfaceStyle: "automatic"`)
+ *
+ * NativeWind hanya tahu mode yang SEDANG BERLAKU (terang atau gelap) — ia tak bisa
+ * membedakan "gelap karena dipilih" dari "gelap karena sistem sedang gelap". Karena itu
+ * PILIHANNYA disimpan terpisah di `themePreference`; layar Setelan menandai baris "Ikut
+ * sistem" dari sana, bukan dari `colorScheme`. Tanpa pemisahan itu, memilih "Ikut sistem"
+ * di perangkat bermode gelap akan langsung tampak menandai "Gelap".
  */
 export type ThemePreference = "light" | "dark" | "system";
 
-const VALID: readonly ThemePreference[] = ["light", "dark", "system"] as const;
+const THEME_PREFERENCES: readonly ThemePreference[] = ["light", "dark", "system"] as const;
 
-function isValid(v: string | null): v is ThemePreference {
-  return !!v && (VALID as readonly string[]).includes(v);
-}
+const themePreference = createPersistedPreference<ThemePreference>(
+  PREFERENCE_KEYS.colorScheme,
+  "system",
+  THEME_PREFERENCES,
+);
 
 /**
  * Dipanggil SEKALI di `app/_layout.tsx`. Membaca preferensi tersimpan lalu menerapkannya
@@ -29,9 +38,9 @@ export function useThemeBootstrap(): boolean {
 
   useEffect(() => {
     let alive = true;
-    void preferences.get(PREFERENCE_KEYS.colorScheme).then((saved) => {
+    void themePreference.load().then((saved) => {
       if (!alive) return;
-      setColorScheme(isValid(saved) ? saved : "system");
+      setColorScheme(saved);
       setReady(true);
     });
     return () => {
@@ -42,20 +51,29 @@ export function useThemeBootstrap(): boolean {
   return ready;
 }
 
-/** Dipakai ThemeToggle (Login) dan menu Setting. Setiap perubahan langsung disimpan. */
-export function useTheme() {
+/** Dipakai ThemeToggle (Login) dan layar Setelan. Setiap perubahan langsung disimpan. */
+export function useTheme(): {
+  isDark: boolean;
+  scheme: "light" | "dark";
+  preference: ThemePreference;
+  setScheme: (next: ThemePreference) => void;
+  toggle: () => void;
+} {
   const { colorScheme, setColorScheme } = useNativewindColorScheme();
+  const preference = themePreference.use();
   const isDark = colorScheme === "dark";
 
   const setScheme = (next: ThemePreference) => {
     setColorScheme(next);
-    void preferences.set(PREFERENCE_KEYS.colorScheme, next);
+    themePreference.set(next);
   };
 
   return {
     isDark,
     /** Mode yang sedang dipakai setelah resolusi `system`. */
     scheme: colorScheme ?? "light",
+    /** Yang DIPILIH user — termasuk `"system"`, yang tak terbaca dari `scheme`. */
+    preference,
     setScheme,
     /** Toggle eksplisit terang ⇄ gelap (keluar dari mode `system`). */
     toggle: () => setScheme(isDark ? "light" : "dark"),

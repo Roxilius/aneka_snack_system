@@ -1,22 +1,35 @@
 package com.anekasnack.reporting.service.impl;
 
+import com.anekasnack.auth.client.UserClient;
+import com.anekasnack.auth.client.UserClientResponse;
 import com.anekasnack.master.client.OutletClient;
 import com.anekasnack.master.client.OutletClientResponse;
 import com.anekasnack.master.client.ProductClient;
 import com.anekasnack.master.client.ProductClientResponse;
+import com.anekasnack.master.client.RouteClient;
+import com.anekasnack.master.client.RouteClientResponse;
+import com.anekasnack.master.client.RouteOutletClientResponse;
 import com.anekasnack.reporting.model.OwnerDashboardResponse;
+import com.anekasnack.reporting.model.SalesDashboardResponse;
+import com.anekasnack.reporting.model.TopSalesResponse;
 import com.anekasnack.reporting.model.WarehouseDashboardResponse;
 import com.anekasnack.reporting.service.DashboardService;
 import com.anekasnack.sales.client.RecentInvoiceSlice;
 import com.anekasnack.sales.client.SalesDashboardClient;
 import com.anekasnack.sales.client.SalesDaySlice;
+import com.anekasnack.sales.client.SalesPerformanceClient;
+import com.anekasnack.sales.client.SalesPerformanceSlice;
 import com.anekasnack.sales.client.SalesPeriodTotal;
+import com.anekasnack.sales.client.SalesTripClient;
 import com.anekasnack.sales.client.TopProductSlice;
+import com.anekasnack.sales.client.TripSalesTotals;
 import com.anekasnack.stock.client.LowStockSlice;
 import com.anekasnack.stock.client.MovementCounts;
 import com.anekasnack.stock.client.RecentMovementSlice;
 import com.anekasnack.stock.client.StockDashboardClient;
 import com.anekasnack.trip.client.TripClient;
+import com.anekasnack.trip.client.TripClientResponse;
+import com.anekasnack.trip.client.TripPerformanceClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -24,17 +37,22 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
- * Perakit dashboard owner & gudang (API_CONTRACT §14.1–§14.2).
+ * Perakit dashboard owner, gudang & sales (API_CONTRACT §14.1–§14.3).
  *
  * <p><b>Seluruh data lintas modul lewat interface {@code -client}, bukan view database</b>
  * — alasan yang sama dengan {@code ForecastServiceImpl}: view mengunci reporting dan
@@ -65,6 +83,7 @@ public class DashboardServiceImpl implements DashboardService {
     private static final int RECENT_ORDER_LIMIT = 5;
     private static final int LOW_STOCK_LIMIT = 5;
     private static final int RECENT_MOVEMENT_LIMIT = 10;
+    private static final int TOP_SALES_LIMIT = 5;
 
     /** Penjualan tanpa outlet memang ada (walk-in) — label, bukan tanda data rusak. */
     private static final String WALK_IN_LABEL = "Walk-in";
@@ -76,6 +95,32 @@ public class DashboardServiceImpl implements DashboardService {
     private final TripClient tripClient;
     private final ProductClient productClient;
     private final OutletClient outletClient;
+    /**
+     * HANYA untuk dashboard sales (§14.3): nama rute trip berjalan dan susunan
+     * perhentiannya. Rute tidak pernah muncul di dashboard owner maupun gudang.
+     */
+    private final RouteClient routeClient;
+    /*
+     * Ketiganya HANYA untuk kartu "Sales Teratas" (§14.1, UC-O-23 K9). Sengaja memakai
+     * client yang SAMA dengan layar Performance alih-alih menambah method agregat di
+     * SalesDashboardClient: dua jalur baca untuk angka yang sama akan menjawab berbeda
+     * begitu salah satunya berubah aturan — dan yang berbeda justru terpampang di dua
+     * layar yang saling menautkan.
+     */
+    private final TripPerformanceClient tripPerformanceClient;
+    private final SalesPerformanceClient salesPerformanceClient;
+    private final UserClient userClient;
+    /**
+     * HANYA untuk dashboard sales (§14.3): tiga angka uang trip berjalan
+     * ({@code totalCollected}, {@code cashOnHand}, {@code newDebt}).
+     *
+     * <p>Sengaja client yang SAMA dengan ringkasan trip (§6.1) alih-alih menambah method
+     * agregat baru ke {@link SalesPerformanceClient}: kas yang dibaca sales di ponselnya
+     * dan kas yang dihitung saat trip ditutup harus lahir dari satu perhitungan. Dua jalur
+     * baca untuk uang yang sama akan berselisih suatu saat, dan selisihnya muncul persis
+     * di meja setoran — tempat tak ada satu pun dari keduanya bisa dibuktikan benar.</p>
+     */
+    private final SalesTripClient salesTripClient;
     private final Clock clock;
 
     @Override
@@ -98,7 +143,8 @@ public class DashboardServiceImpl implements DashboardService {
                 salesTrend(range),
                 lowStock.size(),
                 lowStockItems(lowStock),
-                recentOrders());
+                recentOrders(),
+                topSales(range));
     }
 
     @Override
@@ -129,6 +175,230 @@ public class DashboardServiceImpl implements DashboardService {
                                 i.productId(), i.name(), i.qty(), i.threshold()))
                         .toList(),
                 recentMovements(movements, products));
+    }
+
+    /**
+     * Dashboard SALES — POTRET TRIP YANG SEDANG DIJALANI orang itu (§14.3).
+     *
+     * <p><b>Tanpa {@code ?period=}</b> sejak 19 Agu 2026 (keputusan owner proyek). Seluruh
+     * angka di sini berlingkup TRIP, dan pemilih periode di atasnya membuat layar terbaca
+     * sebagai laporan; yang paling merusak adalah pecahan "sudah sekian dari sekian outlet
+     * rute" — dulu pembilangnya HARI INI dan penyebutnya SEUMUR TRIP, dua lingkup berbeda
+     * yang dipajang sebagai satu pecahan, sehingga selalu salah dibaca tanpa satu pun
+     * angkanya terlihat keliru.</p>
+     *
+     * <p><b>Dua lingkup masih hidup berdampingan, dan keduanya disengaja.</b> Angka trip
+     * berlingkup trip berjalan; {@code outstandingReceivablesOutlets} TANPA lingkup trip
+     * sama sekali — ia SALDO lintas trip, sebab tagihan yang terbit tiga trip lalu tetap
+     * tanggung jawab sales yang sama, dan membatasinya membuat piutang seseorang menjadi
+     * nol setiap kali ia berangkat lagi. Satu lagi yang berlingkup HARI:
+     * {@code outletsVisitedToday}, yang memang menjawab pertanyaan lain.</p>
+     *
+     * <p><b>Tanpa trip berjalan bukan kesalahan.</b> Sales di antara dua trip mendapat
+     * {@code activeTrip} null dan seluruh angka trip 0 — tetapi piutangnya TETAP dihitung.
+     * Karena itu piutang dihitung SEBELUM trip dicari, bukan sesudah.</p>
+     *
+     * <p><b>Trip berjalan boleh berstatus {@code PLANNED}</b> — {@code findCurrentForSales}
+     * mengembalikan trip yang belum berangkat sebagai jawaban cadangan. Kartunya tetap
+     * tampil (sales perlu tahu ia akan berangkat ke rute mana), hanya {@code currentDay}-nya
+     * 0 dan seluruh angkanya nol.</p>
+     *
+     * <p><b>Muatan van sengaja TIDAK dirakit di sini.</b> Aplikasi membacanya langsung dari
+     * modul stok ({@code GET /stock/balances?locationId=}); menariknya ke sini berarti
+     * reporting memikul dependensi baru ke stok demi satu kartu, sedangkan modul ini harus
+     * tetap bisa dipisah menjadi runtime tersendiri (TECH_DEBT T-16).</p>
+     *
+     * <p><b>Batas ketelitian yang perlu diketahui pembaca angkanya:</b> sisi TULIS
+     * pencatatan penjualan lapangan belum ada (TECH_DEBT T-2). Quotation dan kuitansi
+     * lapangan belum bisa dicatat dari aplikasi, sehingga {@code totalSales},
+     * {@code totalCollected}, dan {@code cashOnHand} bernilai 0 karena BELUM ADA YANG
+     * TERCATAT, bukan karena gagal dibaca — dan layar wajib mengatakannya. Rp 0 telanjang
+     * di kartu KPI seorang sales terbaca sebagai penilaian atas dirinya, bukan sebagai data
+     * yang belum ada. {@code totalExpense} adalah satu-satunya angka uang yang sudah
+     * benar-benar hidup di sini.</p>
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public SalesDashboardResponse sales(UUID salesUserId) {
+        // TANPA lingkup trip, atas SELURUH trip miliknya: piutang adalah SALDO. Dihitung
+        // lebih dulu supaya jelas ia tidak bergantung pada ada tidaknya trip berjalan.
+        long outstandingReceivablesOutlets = outstandingReceivablesOf(salesUserId);
+        Optional<TripClientResponse> current = tripClient.findCurrentForSales(salesUserId);
+
+        if (current.isEmpty()) {
+            // activeTrip null, bukan objek berisi nol: keduanya BEDA arti, dan kartu trip
+            // yang tampil dengan rute kosong terbaca sebagai kartu rusak.
+            return new SalesDashboardResponse(null, 0L, 0L, 0L, 0L,
+                    outstandingReceivablesOutlets, 0L, 0, 0, 0, 0);
+        }
+
+        TripClientResponse trip = current.get();
+        Collection<UUID> tripIds = List.of(trip.id());
+
+        /*
+         * SATU pembacaan untuk tiga angka uang — dan sengaja lewat client yang sama dengan
+         * ringkasan trip (§6.1). `newDebt` adalah sisa tagihan invoice yang TERBIT di trip
+         * ini, jadi ia BAGIAN dari `outstandingReceivablesOutlets` di atas, bukan angka
+         * lepas: yang di atas menjumlahkan seluruh trip miliknya, yang di sini hanya trip
+         * berjalan.
+         */
+        TripSalesTotals uang = salesTripClient.totalsByTrip(trip.id());
+
+        /*
+         * Batas "hari ini" dipinjam dari periode `today` dashboard owner — sama seperti
+         * warehouse() — supaya definisi harinya (termasuk zona WIB-nya) persis sama di
+         * seluruh modul ini, dan tidak ada zona kedua yang dideklarasikan.
+         */
+        DashboardPeriodRange hariIni = DashboardPeriodRange.of("today", clock);
+
+        RouteProgress rute = routeProgress(trip.routeId(), tripIds);
+
+        return new SalesDashboardResponse(
+                activeTrip(trip),
+                salesPerformanceClient.quotationValueByTrips(tripIds),
+                uang.totalCashCollected() + uang.totalTransferCollected(),
+                uang.totalCashCollected(),
+                tripPerformanceClient.expenseTotalByTrips(tripIds).getOrDefault(trip.id(), 0L),
+                outstandingReceivablesOutlets,
+                uang.totalOutstandingReceivable(),
+                rute.visited(),
+                Math.toIntExact(salesPerformanceClient.distinctOutletsVisited(
+                        tripIds, hariIni.from(), hariIni.to())),
+                rute.total(),
+                rute.toVisit());
+    }
+
+    /**
+     * Piutang sales: SALDO atas SELURUH trip miliknya, sepanjang waktu.
+     *
+     * <p>Memakai pengelompokan yang SAMA dengan layar Performance
+     * ({@code PerformanceServiceImpl.tripIdsBySales}) dan client yang sama pula — dua jalur
+     * baca untuk angka yang sama akan menjawab berbeda begitu salah satunya berubah aturan,
+     * dan yang berbeda justru dibaca oleh dua orang yang saling menagih: owner di layar
+     * penilaian, dan sales yang bersangkutan di ponselnya.</p>
+     *
+     * <p>Sengaja BUKAN hanya trip berjalan: invoice yang terbit tiga trip lalu dan belum
+     * dibayar tetap tanggung jawab sales yang sama. Membatasinya pada trip berjalan membuat
+     * piutang seseorang menjadi nol setiap kali ia berangkat lagi — dan yang berlingkup
+     * trip berjalan sudah punya tempatnya sendiri di respons ini ({@code newDebt}).</p>
+     */
+    private long outstandingReceivablesOf(UUID salesUserId) {
+        Map<UUID, Collection<UUID>> tripIdsBySales = PerformanceServiceImpl.tripIdsBySales(
+                tripPerformanceClient.salesUserIdByAllTrips(), Set.of(salesUserId));
+        return salesPerformanceClient.outstandingByTripGroups(tripIdsBySales)
+                .getOrDefault(salesUserId, 0L);
+    }
+
+    /**
+     * Kemajuan rute trip berjalan: berapa perhentian seluruhnya, berapa yang sudah
+     * disinggahi, berapa yang belum.
+     *
+     * <p><b>Ketiganya lahir dari SATU himpunan, dan invarian
+     * {@code visited + toVisit == total} berlaku secara konstruksi</b> — bukan karena
+     * kebetulan cocok. Dua jalur hitung untuk dua sisi pecahan yang sama pasti berselisih
+     * suatu saat, dan yang terlihat di layar bukan galat melainkan aritmetika yang tidak
+     * menutup: "sudah 5, tersisa 8, dari 12" adalah tiga angka yang masing-masing terlihat
+     * wajar.</p>
+     *
+     * <p><b>{@code visited} WAJIB IRISAN dengan rute.</b> Memakai seluruh outlet yang
+     * dikunjungi membuat kunjungan ke outlet DI LUAR rute — outlet baru yang dibuka sales
+     * sendiri (UC-S-05, yang memang boleh: rute adalah rencana, bukan pagar) — menambah
+     * pembilang tanpa satu pun perhentian rute dilayani, dan invarian di atas pecah.
+     * Kunjungan di luar rute tetap terlaporkan, tempatnya {@code outletsVisitedToday} yang
+     * dipajang sebagai angka POLOS tanpa penyebut.</p>
+     *
+     * <p>Perhentian di-DEDUP lebih dulu: {@code total} adalah cacah HIMPUNAN outlet, bukan
+     * cacah baris perhentian. Rute yang memuat outlet yang sama dua kali akan membuat
+     * penyebutnya lebih besar daripada jumlah outlet yang bisa dicoret, dan pecahannya tak
+     * pernah bisa penuh.</p>
+     *
+     * <p>SATU pembacaan rute untuk ketiganya, sengaja BUKAN {@code RouteClient.countOutlets}
+     * terpisah: dua pembacaan berarti pembilang dan penyebut bisa datang dari rute yang
+     * berbeda bila perhentiannya diubah persis di antara kedua panggilan, dan "tersisa 9
+     * dari 8" tidak akan pernah bisa ditelusuri dari log.</p>
+     */
+    private RouteProgress routeProgress(UUID routeId, Collection<UUID> tripIds) {
+        Set<UUID> perhentian = routeClient.getRouteOutlets(routeId).stream()
+                .map(RouteOutletClientResponse::outletId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        if (perhentian.isEmpty()) {
+            // Rute kosong seharusnya mustahil (POST /trips menolaknya, §6.1 E2). Kalau toh
+            // terjadi, panggilan ke modul sales tidak perlu dilakukan: tak ada yang bisa
+            // dicoret, dan ketiga angkanya nol tanpa merusak invariannya.
+            return new RouteProgress(0, 0, 0);
+        }
+        Set<UUID> belum = new LinkedHashSet<>(perhentian);
+        belum.removeAll(salesPerformanceClient.visitedOutletIds(tripIds));
+        return new RouteProgress(perhentian.size(), perhentian.size() - belum.size(), belum.size());
+    }
+
+    /**
+     * Tiga sisi kemajuan rute yang WAJIB berasal dari satu perhitungan — record supaya
+     * ketiganya mustahil dipanggil terpisah dan menghasilkan angka yang tidak menutup.
+     */
+    private record RouteProgress(int total, int visited, int toVisit) {
+    }
+
+    /**
+     * Kartu trip berjalan. Nama rute diambil lewat {@code getRoutes} BATCH meski hanya satu
+     * id — kontrak per-satuan untuk rute memang tidak ada, dan menambahnya hanya demi satu
+     * pemanggil akan melahirkan method yang menggoda dipakai di dalam perulangan.
+     *
+     * <p>Rute yang tidak ditemukan dilabeli "—", kartunya tetap tampil: yang ditanyakan
+     * sales adalah "saya sedang di trip mana", dan menyembunyikan kartunya karena namanya
+     * hilang membuat trip yang jelas-jelas berjalan terbaca sebagai tidak ada.</p>
+     */
+    private SalesDashboardResponse.ActiveTrip activeTrip(TripClientResponse trip) {
+        RouteClientResponse route = routeClient.getRoutes(List.of(trip.routeId()))
+                .get(trip.routeId());
+        LocalDate today = LocalDate.ofInstant(clock.instant(), DashboardPeriodRange.ZONE);
+        Integer totalDays = totalDays(trip);
+
+        return new SalesDashboardResponse.ActiveTrip(
+                trip.id(),
+                route == null ? UNKNOWN_LABEL : route.name(),
+                trip.status(),
+                currentDay(trip.plannedStartDate(), today, totalDays),
+                totalDays);
+    }
+
+    /**
+     * Lama RENCANA perjalanan dalam hari, inklusif kedua ujungnya — atau {@code null} bila
+     * trip tidak punya tanggal selesai.
+     *
+     * <p>{@code null}, bukan 0: {@code planned_end_date} memang NULLABLE (V009), dan trip
+     * tanpa rencana selesai adalah keadaan sah. 0 hari berarti perjalanan yang tak pernah
+     * berjalan — arti yang sama sekali berbeda, dan layar memajang keduanya berbeda pula.</p>
+     */
+    private static Integer totalDays(TripClientResponse trip) {
+        if (trip.plannedEndDate() == null) {
+            return null;
+        }
+        return Math.toIntExact(
+                ChronoUnit.DAYS.between(trip.plannedStartDate(), trip.plannedEndDate()) + 1);
+    }
+
+    /**
+     * Hari ke berapa perjalanan ini berjalan, dihitung terhadap hari ini di WIB.
+     *
+     * <p><b>0 bila hari ini masih SEBELUM tanggal berangkat</b>, bukan angka negatif dan
+     * bukan 1: trip yang baru dijadwalkan besok belum menjalani hari pertamanya, dan
+     * "hari 1 dari 5" pada trip yang belum berangkat menyuruh sales bekerja hari itu juga.
+     * Skema boundary sengaja menerima 0 karena pagi hari keberangkatan justru saat layar
+     * ini paling sering dibuka.</p>
+     *
+     * <p><b>Dijepit di {@code totalDays}</b> bila lama rencananya diketahui: trip yang
+     * molor tiga hari akan berbunyi "hari 8 dari 5", dan angka yang melampaui pembaginya
+     * terbaca sebagai hitungan yang rusak. Yang melampaui rencana memang perlu diketahui,
+     * tapi tempatnya bukan di kartu ini — statusnya yang mengatakan trip masih berjalan.</p>
+     */
+    private static int currentDay(LocalDate plannedStart, LocalDate today, Integer totalDays) {
+        if (today.isBefore(plannedStart)) {
+            return 0;
+        }
+        int day = Math.toIntExact(ChronoUnit.DAYS.between(plannedStart, today) + 1);
+        return totalDays == null ? day : Math.min(day, totalDays);
     }
 
     /**
@@ -240,6 +510,53 @@ public class DashboardServiceImpl implements DashboardService {
                 .map(r -> new OwnerDashboardResponse.RecentOrder(
                         r.id(), r.docNo(), outletLabel(outlets, r.outletId()),
                         r.totalAmount(), r.issuedAt(), r.createdTz()))
+                .toList();
+    }
+
+    /**
+     * Kartu "Sales Teratas" — lima batang tertinggi pada periode dashboard.
+     *
+     * <p><b>Hanya sales dengan penjualan di atas nol.</b> Batang setinggi nol bukan "sales
+     * teratas": pada bulan yang sepi, kartu ini akan menampilkan lima nama yang tak satu
+     * pun menjual apa-apa, dan grafiknya terbaca sebagai peringkat padahal urutannya
+     * sembarang. Kartu KOSONG lebih jujur — layar yang menjelaskan sebabnya.</p>
+     *
+     * <p>Diurutkan dan dipotong DI SINI, bukan di modul sales: agregatnya sudah berbentuk
+     * peta per-sales (belasan baris), dan menambah varian "top-N" ke
+     * {@code SalesPerformanceClient} berarti aturan "hanya yang di atas nol" hidup di dua
+     * tempat.</p>
+     *
+     * <p>Nama diambil {@code getUsers} BATCH — dan sengaja bukan
+     * {@code listActiveByRole}: sales yang sudah keluar TETAP boleh muncul di sini bila
+     * penjualannya memang tertinggi periode itu. Kartu ini melaporkan apa yang TERJADI,
+     * bukan siapa yang masih bekerja; membuangnya akan membuat total dashboard tidak cocok
+     * dengan batang-batangnya. Nama yang tak ditemukan dilabeli "—", barisnya tetap ada.</p>
+     */
+    private List<TopSalesResponse> topSales(DashboardPeriodRange range) {
+        Map<UUID, Collection<UUID>> tripIdsBySales = PerformanceServiceImpl.tripIdsBySales(
+                tripPerformanceClient.salesUserIdByAllTrips());
+        Map<UUID, SalesPerformanceSlice> aggregates = salesPerformanceClient
+                .aggregateByTripGroups(tripIdsBySales, range.from(), range.to());
+
+        List<Map.Entry<UUID, SalesPerformanceSlice>> top = aggregates.entrySet().stream()
+                .filter(entry -> entry.getValue().totalSales() > 0)
+                .sorted(Comparator.comparingLong(
+                        (Map.Entry<UUID, SalesPerformanceSlice> entry) ->
+                                entry.getValue().totalSales()).reversed())
+                .limit(TOP_SALES_LIMIT)
+                .toList();
+        if (top.isEmpty()) {
+            return List.of();
+        }
+
+        Map<UUID, String> names = userClient.getUsers(top.stream().map(Map.Entry::getKey).toList())
+                .stream()
+                .collect(Collectors.toMap(UserClientResponse::id, UserClientResponse::fullName));
+
+        return top.stream()
+                .map(entry -> new TopSalesResponse(entry.getKey(),
+                        names.getOrDefault(entry.getKey(), UNKNOWN_LABEL),
+                        entry.getValue().totalSales()))
                 .toList();
     }
 

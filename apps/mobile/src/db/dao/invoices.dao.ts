@@ -1,4 +1,5 @@
 import type { Invoice } from "@anekasnack/types";
+import { and, eq, notInArray } from "drizzle-orm";
 import { db } from "../client";
 import { invoices } from "../schema/invoices";
 import { invoiceToRow, invoicesToDomain } from "../mappers/invoices.mapper";
@@ -29,6 +30,22 @@ export const invoicesDao = {
       const row = invoiceToRow(invoice);
       db.insert(invoices).values(row).onConflictDoUpdate({ target: invoices.id, set: row }).run();
     }
+  },
+
+  /**
+   * Potret `/sync/pull` — lihat alasan lengkapnya di `catalog.dao.replaceProducts`.
+   *
+   * Di sini pembuangan justru INTI persoalannya, bukan kerapian: potret hanya memuat
+   * invoice yang masih BEREDAR, sehingga invoice yang sudah lunas menghilang dari
+   * payload. Dengan upsert saja, tagihan yang sudah dibayar akan terus terpajang sebagai
+   * beredar di perangkat sales — dan ia akan menagihnya lagi ke pelanggan yang sama.
+   */
+  replaceAll(items: Invoice[]): void {
+    this.upsertMany(items);
+    const ids = items.map((invoice) => invoice.id);
+    db.delete(invoices)
+      .where(and(eq(invoices.synced, true), ids.length ? notInArray(invoices.id, ids) : undefined))
+      .run();
   },
 
   count(): number {

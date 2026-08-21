@@ -181,6 +181,22 @@ public class UserServiceImpl implements UserService {
                 .toList();
     }
 
+    /**
+     * TIDAK di-cache, alasan yang sama dengan {@link #getUser}: satu query berindeks per
+     * pembukaan layar penilaian, sementara invalidasinya harus ikut setiap perubahan nama,
+     * role, DAN status aktif user. Cache-nya baru layak dibayar bila terbukti panas.
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public List<UserClientResponse> listActiveByRole(String roleName) {
+        // Role yang tak dikenal cukup menghasilkan daftar kosong, bukan 404: pemanggilnya
+        // adalah laporan, dan laporan tanpa baris tetap laporan yang sah.
+        if (roleName == null || roleName.isBlank()) return List.of();
+        return userRepository.findActiveByRoleName(roleName).stream()
+                .map(UserServiceImpl::toClientResponse)
+                .toList();
+    }
+
     private static UserClientResponse toClientResponse(User user) {
         return new UserClientResponse(user.getId(), user.getFullName(), user.getEmail());
     }

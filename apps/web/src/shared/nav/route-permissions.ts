@@ -79,6 +79,17 @@ const UNLISTED_ROUTE_PERMISSIONS: Record<string, string> = {
    */
   "/owner/receivables/[outletId]": PERMISSIONS.INVOICE_READ,
   /**
+   * Rincian performance satu sales (UC-O-23 §14.6) — tujuan tautan dari setiap baris
+   * peringkat.
+   *
+   * `performance:view`, izin yang SAMA dengan daftarnya: kedua halaman dilayani endpoint
+   * yang dijaga izin itu, dan halaman ini tidak punya satu pun bagian yang berdiri di
+   * luarnya. Berbeda dari `/owner/outlets/[id]` yang justru menggating kartunya
+   * sendiri-sendiri — di sana halamannya masih berguna tanpa angka uang, di sini seluruh
+   * isinya memang penilaian.
+   */
+  "/owner/performance/[userId]": PERMISSIONS.PERFORMANCE_VIEW,
+  /**
    * Penyusun packing list muat van (§6.1) — tujuan tautan dari setiap baris
    * `/warehouse/trips`. Sengaja tak muncul di menu: ia selalu tentang SATU trip, dan
    * entri menu tanpa id hanya bisa membawa pengguna ke halaman yang tak tahu trip mana.
@@ -88,6 +99,17 @@ const UNLISTED_ROUTE_PERMISSIONS: Record<string, string> = {
    * banyak daripada yang dikerjakan layarnya.
    */
   "/warehouse/trips/[id]/van-loadings": PERMISSIONS.VAN_LOADING_CREATE,
+  /**
+   * Rincian satu kiriman cargo (§6.2) — tujuan tautan "Rincian" dari setiap kartu
+   * `/warehouse/cargo`. Tak bermenu: ia selalu tentang SATU kiriman, dan entri menu
+   * tanpa id hanya bisa membawa pengguna ke halaman yang tak tahu kiriman mana.
+   *
+   * `cargo:read`, izin yang SAMA dengan daftarnya: halaman ini dilayani
+   * `GET /cargo/shipments/{id}` yang dijaga izin itu, dan seluruh isinya sudah terbaca
+   * sebagian di kartu daftar. Tidak ada bagian yang berdiri di luar izin itu — tak ada
+   * satu pun aksi di halaman ini, sebab `cargo:pickup` milik SALES di lapangan.
+   */
+  "/warehouse/cargo/[id]": PERMISSIONS.CARGO_READ,
 };
 
 export const ROUTE_PERMISSIONS: Readonly<Record<string, string>> = Object.freeze({

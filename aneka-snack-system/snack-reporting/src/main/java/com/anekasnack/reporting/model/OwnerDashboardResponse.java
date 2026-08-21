@@ -13,6 +13,12 @@ import java.util.UUID;
  * <p>{@code salesComparison} BOLEH null: ia tidak punya arti bila periode pembanding tidak
  * punya satu pun transaksi ("vs bulan lalu" saat bulan lalu kosong), dan persennya menjadi
  * pembagian nol. Layar sudah menerima null dengan menyembunyikan chip-nya.</p>
+ *
+ * <p>{@code topSales} ditambahkan 15 Agu 2026 (UC-O-23 K9) dan sengaja diletakkan di
+ * AKHIR: menyisipkannya di tengah mengubah arity constructor bagi setiap pemanggil
+ * sekaligus menggeser arti argumen posisional yang sudah ada. Ia memakai periode dashboard
+ * ({@code today|month|year}), BUKAN periode layar Performance — dua layar dengan pemilih
+ * periode yang berbeda tidak boleh diam-diam saling meminjam jendelanya.</p>
  */
 public record OwnerDashboardResponse(
         long totalSales,
@@ -24,7 +30,8 @@ public record OwnerDashboardResponse(
         List<TrendPoint> salesTrend,
         int lowStockCount,
         List<LowStockItem> lowStockItems,
-        List<RecentOrder> recentOrders
+        List<RecentOrder> recentOrders,
+        List<TopSalesResponse> topSales
 ) {
 
     /**

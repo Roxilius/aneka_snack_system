@@ -51,8 +51,8 @@ class StockBalanceServiceImplTest {
         when(balanceRepository.sumGoodQtyPerProductInWarehouse()).thenReturn(List.of(
                 new ProductQty(lowProduct, 10), new ProductQty(okProduct, 500)));
         when(productClient.getProducts(anyCollection())).thenReturn(Map.of(
-                lowProduct, new ProductClientResponse(lowProduct, "KSB", "Keripik Sanjai", 12000L, 50),
-                okProduct, new ProductClientResponse(okProduct, "KKL", "Karak Kaliang", 10000L, 30)));
+                lowProduct, new ProductClientResponse(lowProduct, "KSB", "Keripik Sanjai", null, 12000L, "pcs", true, 50),
+                okProduct, new ProductClientResponse(okProduct, "KKL", "Karak Kaliang", null, 10000L, "pcs", true, 30)));
 
         List<LowStockItemResponse> result = service.lowStock();
 

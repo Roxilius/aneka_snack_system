@@ -27,6 +27,17 @@ public record CargoPickupResponse(
         String createdTz
 ) {
 
-    public record Item(UUID productId, int qty, StockCondition condition) {
+    /**
+     * Satu baris (produk, kondisi) hasil pengambilan.
+     *
+     * @param qty        pcs yang benar-benar diterima; boleh 0 — baris yang dikirim tapi
+     *                   tidak diterima sama sekali tetap dibawa, kalau tidak selisih
+     *                   terbesar justru jadi satu-satunya yang tak terlihat.
+     * @param shippedQty pcs menurut surat jalan; 0 untuk produk yang tak pernah dikirim.
+     * @param variance   {@code qty - shippedQty}, dihitung DATABASE (kolom GENERATED),
+     *                   bukan di sini: dua sumber untuk satu angka pasti menyimpang.
+     */
+    public record Item(UUID productId, int qty, StockCondition condition,
+                       int shippedQty, int variance) {
     }
 }

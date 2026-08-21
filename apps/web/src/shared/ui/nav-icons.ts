@@ -6,6 +6,7 @@ import {
   Inbox,
   LayoutDashboard,
   Layers,
+  Medal,
   Package,
   Receipt,
   Route,
@@ -31,6 +32,10 @@ export const NAV_ICONS: Record<NavIcon, LucideIcon> = {
   trip: Truck,
   receivable: Receipt,
   report: FileText,
+  // Medali, bukan grafik: layarnya PERINGKAT orang, dan `TrendingUp` sudah dipakai
+  // Forecast tepat di bawahnya — dua entri bersebelahan berikon sama membuat menu
+  // dibaca ulang setiap kali.
+  performance: Medal,
   forecast: TrendingUp,
   user: Users,
   audit: ShieldCheck,

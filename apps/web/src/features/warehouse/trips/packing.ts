@@ -9,6 +9,7 @@
 import { parseCurrency, parseDecimal } from "@anekasnack/format";
 import type { PackageType, StockBalance, StockCondition } from "@anekasnack/types";
 import type { PackingDraftRow, PackingSubmitItem } from "./types";
+import { labelProduk } from "@/shared/lib/product-label";
 
 export interface PackingTotals {
   /** Berapa BARIS kemasan — angka yang disebut bar aksi lengket. */
@@ -191,7 +192,7 @@ export function vanStockRows(balances: StockBalance[]): VanStockRow[] {
     .filter((balance) => balance.qty !== 0)
     .map((balance) => ({
       productId: balance.productId,
-      productName: balance.productName ?? balance.productId,
+      productName: labelProduk(balance.productName),
       condition: balance.condition,
       qty: balance.qty,
     }))

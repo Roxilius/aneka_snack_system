@@ -123,14 +123,14 @@ alasan untuk lahir; targetnya batas atas yang wajar, bukan kuota.)
 
 | Modul | Tanggung jawab | Punya `-client`? | Status |
 |---|---|---|---|
-| `snack-platform` | Generator nomor dokumen, idempotency (`@Idempotent`, filter, cleanup job), scheduling | ✅ | ✅ Selesai |
+| `snack-platform` | Generator nomor dokumen, idempotency (`@Idempotent`, filter, cleanup job), scheduling, **perakit `GET /sync/pull`** | ✅ | ✅ Selesai |
 | `snack-auth` | Users, roles, permissions, JWT, sesi web di Redis | ✅ | ✅ Selesai |
 | `snack-master` | Categories, products, outlets, harga per outlet, routes | ✅ | ✅ Selesai |
 | `snack-stock` | Locations, production batch, movements, balances, opname | ✅ | ✅ Selesai |
-| `snack-trip` | Trips, van loading, cargo, expenses, closure | ✅ | ⏳ Entity saja |
+| `snack-trip` | Trips, van loading, cargo (+ selisih terima), expenses, closure | ✅ | ✅ Selesai (12 Agu 2026; `cargo_pickup_items` 21 Agu 2026) |
 | `snack-notification` | Notifikasi (event-driven) | ✅ | ⏳ Entity saja |
-| `snack-sales` | Activity, quotation, invoice, receipt, FOC, swap | ✅ | ⏳ Sisi BACA saja |
-| `snack-reporting` | Dashboard, performance, forecast, export, bulk import | — | ⏳ Dashboard & forecast |
+| `snack-sales` | Activity, quotation, invoice, receipt, FOC, swap | ✅ | 🟡 Sisi BACA lengkap + dua jalur TULIS (`POST /receipts/office`, `POST /receipts/{id}/void`, 15 Agu 2026); sisi tulis penjualan menunggu T-2 |
+| `snack-reporting` | Dashboard, performance, forecast, export, bulk import | — | 🟡 Dashboard (owner/gudang/sales), forecast & performance selesai; ekspor + bulk import belum |
 | `snack-app` | `@SpringBootApplication`, `application.yml`, Swagger, `ArchitectureTest` | — | ✅ Selesai |
 
 Sumber status: [DEV_TASKS.md](DEV_TASKS.md) (tracker hidup — perbarui saat menyelesaikan item).

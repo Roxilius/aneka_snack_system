@@ -28,6 +28,29 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
+            <!-- GET /sync/pull (§15.1): ProductClient (katalog aktif), OutletClient
+                 (potret outlet untuk cache offline), PriceClient (isi price code). -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-master-client</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <!-- GET /sync/pull: SalesTripClient (invoice beredar per trip) dan
+                 SalesReceivableClient (rekap piutang per outlet). -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-sales-client</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <!-- GET /sync/pull: TripClient.findCurrentForSales — definisi "trip yang
+                 sedang dijalani" hanya boleh ada SATU (larangan eksplisit TECH_DEBT T-3),
+                 dan TripPerformanceClient.salesUserIdByAllTrips untuk mengelompokkan
+                 trip menurut pemiliknya. -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-trip-client</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>

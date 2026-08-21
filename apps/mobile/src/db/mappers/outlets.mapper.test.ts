@@ -1,13 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Outlet } from "@anekasnack/types";
-import type { OutletPriceRow, OutletRow } from "../schema/outlets";
-import {
-  outletPriceToDomain,
-  outletPriceToRow,
-  outletToDomain,
-  outletToRow,
-  outletsToDomain,
-} from "./outlets.mapper";
+import type { OutletRow } from "../schema/outlets";
+import { outletToDomain, outletToRow, outletsToDomain } from "./outlets.mapper";
 
 function makeRow(over: Partial<OutletRow> = {}): OutletRow {
   return {
@@ -18,6 +12,7 @@ function makeRow(over: Partial<OutletRow> = {}): OutletRow {
     city: "Padang",
     provinceId: "PROV-13",
     provinceName: "Sumatera Barat",
+    priceCodeId: "PC-A",
     contactPerson: "Budi",
     contactPhone: "08123",
     latitude: -0.95,
@@ -37,7 +32,8 @@ describe("outletToDomain", () => {
       address: "Jl. Merdeka 1",
       city: "Padang",
       provinceId: "PROV-13",
-    provinceName: "Sumatera Barat",
+      provinceName: "Sumatera Barat",
+      priceCodeId: "PC-A",
       contactPerson: "Budi",
       contactPhone: "08123",
       latitude: -0.95,
@@ -105,21 +101,8 @@ describe("outletToRow", () => {
   });
 });
 
-describe("harga per-outlet", () => {
-  const priceRow: OutletPriceRow = {
-    outletId: "O1",
-    productId: "P1",
-    price: 13_500,
-    effectiveFrom: "2026-07-01",
-  };
-
-  it("memetakan row ⇄ domain tanpa kehilangan field", () => {
-    expect(outletPriceToRow(outletPriceToDomain(priceRow))).toEqual(priceRow);
-  });
-
-  it("effectiveFrom null → undefined di domain, kembali null di row", () => {
-    const domain = outletPriceToDomain({ ...priceRow, effectiveFrom: null });
-    expect(domain.effectiveFrom).toBeUndefined();
-    expect(outletPriceToRow(domain).effectiveFrom).toBeNull();
-  });
-});
+/**
+ * Harga per (outlet, produk) DIHAPUS bersama modelnya (§4.6) — outlet kini hanya
+ * menunjuk price code, dan isinya diuji di `price-codes.mapper` bila kelak dibutuhkan.
+ * `priceCodeId` sendiri sudah ikut terjaga oleh roundtrip di atas.
+ */

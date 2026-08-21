@@ -53,6 +53,22 @@ export const mockOwnerDashboard: OwnerDashboard = {
     { id: IDS.invC, docNo: "IN-0726-000146", outletName: "Warung Bundo Kanduang", totalAmount: 860000, issuedAt: "2026-07-25T03:05:00", createdTz: "Asia/Jakarta" },
     { id: IDS.invD, docNo: "IN-0726-000145", outletName: "Toko Sinar Minang", totalAmount: 2140000, issuedAt: "2026-07-25T02:12:00", createdTz: "Asia/Jakarta" },
   ],
+  /**
+   * Top-5 sales (FR-PERF-04, ditambahkan 15 Agu 2026 bersama §14.5).
+   *
+   * SATU baris, bukan lima: seed hanya punya satu trip dan satu sales yang benar-benar
+   * menjual, dan fixture ini dijaga identik dengan `db-migration/V012` supaya selisih
+   * antara mode mock dan backend nyata langsung terbaca sebagai bug. Mengarang empat
+   * nama lagi akan membuat grafik di mode mock terlihat penuh sementara backend nyata
+   * memajang satu batang — persis jenis selisih yang fixture ini ada untuk mencegahnya.
+   *
+   * Sales yang belum menjual apa pun TIDAK muncul di sini (`totalSales > 0`, §14.1),
+   * berbeda dari daftar §14.5 yang justru menampilkan seluruh sales aktif termasuk yang
+   * nol: yang satu grafik "teratas", yang lain daftar penilaian.
+   */
+  topSales: [
+    { salesUserId: IDS.userSales, salesName: "Fajri Khairan Masti", totalSales: 28500000 },
+  ],
 };
 
 export const mockWarehouseDashboard: WarehouseDashboard = {
@@ -63,14 +79,38 @@ export const mockWarehouseDashboard: WarehouseDashboard = {
   recentMovements: [],
 };
 
+/**
+ * Dashboard sales (§14.3, UC-S-04). Bentuknya disusun ulang 19 Agu 2026: **`?period=`
+ * DIHAPUS** (dashboard ini potret TRIP BERJALAN, bukan laporan periode), `topProductsByMe`
+ * dan `recentOrders` dibuang, dan `myOutstandingReceivables` diganti sepasang angka yang
+ * saling memuat — `outstandingReceivablesOutlets` (saldo lintas trip) dengan `newDebt`
+ * sebagai BAGIAN di dalamnya.
+ *
+ * Tiga hubungan antar-angka sengaja dipegang fixture ini, dan ketiganya yang membuat layar
+ * yang salah membacanya langsung terlihat:
+ *
+ * 1. **`outletsVisited + outletsToVisit === routeOutletCount`** (3 + 5 = 8). Invarian yang
+ *    dijanjikan backend; fixture yang melanggarnya akan menyembunyikan layar yang
+ *    menghitung sisanya sendiri.
+ * 2. **`outletsVisitedToday` (2) BUKAN bagian dari persamaan itu** — ia mencacah distinct
+ *    hari ini tanpa dibatasi rute. Sengaja lebih kecil dari `outletsVisited` di sini, tapi
+ *    ia memang boleh melampauinya (walk-in di luar rute).
+ * 3. **`cashOnHand` ⊆ `totalCollected`** dan **`newDebt` ⊆ `outstandingReceivablesOutlets`**.
+ *    `newDebt` (240.000) tepat sama dengan `totalSales − totalCollected`, sebagaimana
+ *    seharusnya bila seluruh sisa quotation trip ini memang belum tertagih.
+ */
 export const mockSalesDashboard: SalesDashboard = {
-  todaySales: 850000,
-  monthSales: 8500000,
-  myOutstandingReceivables: 2400000,
-  outletsToVisit: 5,
-  topProductsByMe: [{ productId: IDS.prodSanjai, productName: "Keripik Sanjai Balado 100g", totalQty: 220, totalRevenue: 2640000 }],
-  recentOrders: [
-    { id: IDS.invA, docNo: "IN-0526-000001", outletName: "Toko Sumber Rejeki", totalAmount: 340000, issuedAt: "2026-05-30T10:00:00", createdTz: "Asia/Jakarta" },
-  ],
   activeTrip: { id: IDS.tripAceh, routeName: "Rute Aceh", status: "IN_PROGRESS", currentDay: 3, totalDays: 14 },
+  totalSales: 850000,
+  totalCollected: 610000,
+  // Bagian TUNAI dari 610.000 di atas; sisanya (160.000) masuk lewat transfer.
+  cashOnHand: 450000,
+  totalExpense: 175000,
+  // SALDO lintas trip — sengaja jauh lebih besar dari `newDebt` yang termuat di dalamnya.
+  outstandingReceivablesOutlets: 2400000,
+  newDebt: 240000,
+  outletsVisited: 3,
+  outletsVisitedToday: 2,
+  routeOutletCount: 8,
+  outletsToVisit: 5,
 };

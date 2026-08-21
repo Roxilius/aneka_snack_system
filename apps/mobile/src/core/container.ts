@@ -1,6 +1,6 @@
 import { env } from "@/src/config/env";
 import { cryptoId, systemClock } from "@/src/adapters/system";
-import { fieldDocsCache, tripContext } from "@/src/adapters/field-docs";
+import { fieldDocsCache, stockSnapshot, tripContext } from "@/src/adapters/field-docs";
 import { httpTransport, mockTransport } from "@/src/adapters/http-transport";
 import { outboxAdapter } from "@/src/adapters/outbox";
 import { syncCache } from "@/src/adapters/sync-cache";
@@ -8,7 +8,8 @@ import { syncPullTransport } from "@/src/adapters/sync-pull-transport";
 import type { PushOutboxDeps } from "./usecases/push-outbox";
 import type { EnqueueMutationDeps } from "./usecases/enqueue-mutation";
 import type { PullDeltaDeps } from "./usecases/pull-delta";
-import type { RecordExpenseDeps } from "./usecases/record-expense";
+import type { CreateTitipDeps } from "./usecases/create-titip";
+import type { RetryMutationDeps } from "./usecases/retry-mutation";
 
 /**
  * Composition root — SATU-SATUNYA tempat yang tahu implementasi konkret di balik
@@ -37,6 +38,22 @@ export const enqueueMutationDeps: EnqueueMutationDeps = {
 };
 
 /**
+ * Tindakan pemilik antrean atas entrinya sendiri — batalkan & coba lagi (tab Sinkron).
+ *
+ * SATU objek untuk kedua usecase: `cancelMutation` hanya butuh `outbox`, dan bentuk yang
+ * lebih lebar tetap memenuhi kontraknya. Konstanta kedua yang nyaris identik hanya menambah
+ * tempat yang bisa menyimpang saat port-nya bertambah.
+ *
+ * Yang TIDAK ada di sini adalah pagar konkurensi terhadap siklus push yang sedang berjalan:
+ * `sync/` berada di ATAS `core/`, jadi usecase tidak boleh mengenalnya. Pagar itu dipasang
+ * di layar (`features/sync`), yang memang boleh membaca `isPushing()`.
+ */
+export const outboxEntryDeps: RetryMutationDeps = {
+  outbox: outboxAdapter,
+  clock: systemClock,
+};
+
+/**
  * Mutasi lapangan sales (§6.2–6.4, §12).
  *
  * SATU objek untuk keempat usecase — biaya, titip, ambil titip, ambil cargo — karena
@@ -45,14 +62,19 @@ export const enqueueMutationDeps: EnqueueMutationDeps = {
  *
  * Tak ada percabangan `env.useMock` di sini: mode mock ditangani di lapisan yang TEPAT —
  * `transport` pada `pushOutboxDeps` (mutasi dianggap terkirim) dan short-circuit pada
- * jalur baca `features/trip/api`. Menambahkannya di sini akan membuat mode mock melewati
+ * jalur baca data lapangan (`src/sync/field.ts`). Menambahkannya di sini akan membuat mode
+ * mock melewati
  * jalur data yang berbeda dari mode nyata, dan justru itu yang membuat mock kehilangan
  * artinya sebagai pembuktian.
  */
-export const fieldMutationDeps: RecordExpenseDeps = {
+export const fieldMutationDeps: CreateTitipDeps = {
   outbox: outboxAdapter,
   cache: fieldDocsCache,
   trip: tripContext,
   clock: systemClock,
   id: cryptoId,
+  // Hanya `createTitip` yang memakainya — ia satu-satunya jalur yang MENGELUARKAN barang
+  // dari van, jadi satu-satunya yang bisa ditolak server karena stok kurang. Tetap
+  // dirakit di objek yang sama supaya tidak ada konstanta kedua yang nyaris identik.
+  stock: stockSnapshot,
 };

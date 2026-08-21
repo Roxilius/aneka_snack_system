@@ -73,14 +73,62 @@ public class CargoController {
                 "Cargo berhasil diambil", http.getRequestURI());
     }
 
+    /**
+     * Daftar kiriman — dilihat gudang &amp; owner secara penuh, sales hanya miliknya.
+     *
+     * <p>Dua izin, satu endpoint. {@code cargo:read} (owner &amp; gudang) melihat seluruh
+     * kiriman; {@code cargo:read_own} (sales) dipaksa tersaring ke trip miliknya. Yang
+     * menentukan lingkup adalah TOKEN, tidak pernah {@code tripId} — parameter itu bisa
+     * diisi id trip orang lain, dan sebelum 21 Agu 2026 menghilangkannya justru
+     * mengembalikan seluruh kiriman semua sales dalam satu permintaan. Sejak daftar ini
+     * ikut membawa {@code pickupNotes} dan selisih terima, yang bocor lewat celah itu
+     * bukan lagi sekadar surat jalan.</p>
+     *
+     * <p>Bukan endpoint terpisah seperti {@code /trips/current}: mobile sudah memanggil
+     * rute ini dengan {@code ?tripId=} trip berjalan, dan hasilnya identik sebelum maupun
+     * sesudah penyaringan — jadi bentuk ini menutup celahnya tanpa mengubah satu pun
+     * layar.</p>
+     */
     @GetMapping
-    @PreAuthorize("hasAuthority('cargo:read')")
+    @PreAuthorize("hasAnyAuthority('cargo:read', 'cargo:read_own')")
     public ApiResponse<PageResponse<CargoShipmentResponse>> list(
             @RequestParam(required = false) UUID tripId,
             @RequestParam(required = false) CargoShipmentStatus status,
             @ParameterObject @PageableDefault(size = 20) Pageable pageable,
+            Authentication authentication,
             HttpServletRequest http) {
-        return ApiResponse.ok(cargoService.list(tripId, status, pageable),
+        return ApiResponse.ok(
+                cargoService.list(tripId, status, ownershipScope(authentication), pageable),
+                "Operation successful", http.getRequestURI());
+    }
+
+    /**
+     * Batas kepemilikan pemanggil: {@code null} = boleh melihat semua.
+     *
+     * <p>Ia diturunkan dari OTORITAS, bukan dari nama peran — peran bisa ditambah lewat
+     * layar Pengguna, dan cek ber-nama-peran akan diam-diam menutup akses staf baru yang
+     * izinnya sudah benar. Tinggal di controller karena inilah satu-satunya lapisan yang
+     * mengenal Spring Security; yang diterima service sudah berupa fakta biasa.</p>
+     */
+    private static UUID ownershipScope(Authentication authentication) {
+        boolean melihatSemua = authentication.getAuthorities().stream()
+                .anyMatch(a -> "cargo:read".equals(a.getAuthority()));
+        return melihatSemua ? null : UUID.fromString(authentication.getName());
+    }
+
+    /**
+     * Satu kiriman — sumber halaman rincian di web gudang.
+     *
+     * <p>Izin {@code cargo:read}, sama dengan daftarnya: isinya bagian dari daftar yang
+     * sama, jadi gate yang lebih ketat di sini hanya akan menolak pengguna yang barusan
+     * membaca angka itu juga di kartunya.</p>
+     */
+    @GetMapping("/{id}")
+    @PreAuthorize("hasAnyAuthority('cargo:read', 'cargo:read_own')")
+    public ApiResponse<CargoShipmentResponse> get(@PathVariable UUID id,
+                                                  Authentication authentication,
+                                                  HttpServletRequest http) {
+        return ApiResponse.ok(cargoService.get(id, ownershipScope(authentication)),
                 "Operation successful", http.getRequestURI());
     }
 }

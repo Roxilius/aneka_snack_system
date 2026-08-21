@@ -1,13 +1,9 @@
-import type { Outlet, OutletProductPrice, OutletStatus } from "@anekasnack/types";
-import type {
-  OutletInsert,
-  OutletPriceInsert,
-  OutletPriceRow,
-  OutletRow,
-} from "../schema/outlets";
+import type { Outlet, OutletStatus } from "@anekasnack/types";
+import type { OutletInsert, OutletRow } from "../schema/outlets";
 
 /**
- * Terjemahan bentuk TABEL ⇄ DOMAIN untuk Outlet & harga per-outlet.
+ * Terjemahan bentuk TABEL ⇄ DOMAIN untuk Outlet. Isi price code punya mapper-nya
+ * sendiri (`price-codes.mapper.ts`) sejak harga berhenti menempel pada outlet (§4.6).
  * SATU-SATUNYA titik mapping untuk entity ini — lihat catatan di `catalog.mapper.ts`.
  *
  * File ini MURNI (hanya impor tipe, tak menyentuh `db/client` maupun driver) sehingga
@@ -24,6 +20,10 @@ export function outletToDomain(row: OutletRow): Outlet {
     provinceId: row.provinceId,
     // Kolom nullable → field opsional; `null` bukan bagian kontrak domain.
     provinceName: row.provinceName ?? undefined,
+    // NULL di sini BERARTI sesuatu: outlet tanpa golongan harga memakai `basePrice`
+    // untuk seluruh produk (§4.6 aturan 3). Dipetakan ke `undefined` mengikuti pola
+    // field opsional lain di file ini — keduanya dibaca sama oleh resolver harga.
+    priceCodeId: row.priceCodeId ?? undefined,
     code: row.code ?? undefined,
     contactPerson: row.contactPerson ?? undefined,
     contactPhone: row.contactPhone ?? undefined,
@@ -48,33 +48,12 @@ export function outletToRow(outlet: Outlet): OutletInsert {
     city: outlet.city,
     provinceId: outlet.provinceId,
     provinceName: outlet.provinceName ?? null,
+    priceCodeId: outlet.priceCodeId ?? null,
     contactPerson: outlet.contactPerson ?? null,
     contactPhone: outlet.contactPhone ?? null,
     latitude: outlet.latitude ?? null,
     longitude: outlet.longitude ?? null,
     status: outlet.status,
     synced: true,
-  };
-}
-
-export function outletPriceToDomain(row: OutletPriceRow): OutletProductPrice {
-  return {
-    outletId: row.outletId,
-    productId: row.productId,
-    price: row.price,
-    effectiveFrom: row.effectiveFrom ?? undefined,
-  };
-}
-
-export function outletPricesToDomain(rows: OutletPriceRow[]): OutletProductPrice[] {
-  return rows.map(outletPriceToDomain);
-}
-
-export function outletPriceToRow(price: OutletProductPrice): OutletPriceInsert {
-  return {
-    outletId: price.outletId,
-    productId: price.productId,
-    price: price.price,
-    effectiveFrom: price.effectiveFrom ?? null,
   };
 }

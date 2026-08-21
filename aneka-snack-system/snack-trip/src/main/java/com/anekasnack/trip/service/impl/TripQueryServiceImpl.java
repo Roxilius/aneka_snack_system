@@ -3,14 +3,19 @@ package com.anekasnack.trip.service.impl;
 import com.anekasnack.trip.client.TripClientResponse;
 import com.anekasnack.trip.entity.Trip;
 import com.anekasnack.trip.entity.TripStatus;
+import com.anekasnack.trip.model.TripResponse;
 import com.anekasnack.trip.repository.RouteTripCount;
 import com.anekasnack.trip.repository.TripClosureRepository;
 import com.anekasnack.trip.repository.TripRepository;
 import com.anekasnack.trip.service.TripQueryService;
+import com.anekasnack.trip.service.TripService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +39,15 @@ public class TripQueryServiceImpl implements TripQueryService {
 
     private final TripRepository tripRepository;
     private final TripClosureRepository tripClosureRepository;
+    /*
+     * Sisi TULIS trip dipakai dari sisi BACA, dan itu memang arah yang benar di sini:
+     * `findCurrentForSales` adalah SATU-SATUNYA definisi "trip yang sedang dijalani" di
+     * sistem ini (TECH_DEBT T-3 melarang definisi kedua), dan menyalin kueri-nya ke kelas
+     * ini akan membuat GET /trips/current dan GET /dashboard/sales bisa menunjuk trip yang
+     * berbeda tanpa satu pun galat. Tidak ada siklus: TripServiceImpl tidak mengenal
+     * TripQueryService.
+     */
+    private final TripService tripService;
 
     @Override
     @Transactional(readOnly = true)
@@ -100,9 +114,45 @@ public class TripQueryServiceImpl implements TripQueryService {
                 .collect(Collectors.toMap(Trip::getId, TripQueryServiceImpl::toClientResponse));
     }
 
+    /**
+     * Mendelegasi bulat-bulat ke {@code TripService.findCurrentForSales} — lihat javadoc
+     * {@code TripClient.findCurrentForSales} untuk alasan larangan menulis definisi kedua.
+     *
+     * <p>Yang dilakukan di sini hanya penyempitan bentuk: {@code TripResponse} membawa nama
+     * rute &amp; sales yang sudah dilengkapi batch, sedangkan pemanggil lintas modul cukup
+     * menerima id-nya dan melabelinya lewat {@code RouteClient}/{@code UserClient} sendiri.
+     * Membocorkan {@code TripResponse} keluar modul berarti {@code TripStatus} — enum milik
+     * modul ini — ikut dipikul setiap pemanggil.</p>
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<TripClientResponse> findCurrentForSales(UUID salesUserId) {
+        return tripService.findCurrentForSales(salesUserId)
+                .map(TripQueryServiceImpl::toClientResponse);
+    }
+
     private static TripClientResponse toClientResponse(Trip t) {
         return new TripClientResponse(t.getId(), t.getRouteId(), t.getSalesUserId(),
                 t.getVanLocationId(), t.getStatus().name(), t.getPlannedStartDate(),
-                t.getPlannedEndDate());
+                t.getPlannedEndDate(), instant(t.getActualStartAt()));
+    }
+
+    private static TripClientResponse toClientResponse(TripResponse t) {
+        return new TripClientResponse(t.id(), t.routeId(), t.salesUserId(),
+                t.vanLocationId(), t.status().name(), t.plannedStartDate(),
+                t.plannedEndDate(), instant(t.actualStartAt()));
+    }
+
+    /**
+     * Jam dinding UTC dari database → momen yang tak bergantung zona.
+     *
+     * <p>Kolom waktu di schema {@code trip} bertipe {@code timestamp without time zone}
+     * berisi UTC (DB_SCHEMA §1). Kontrak {@code -client} membawa {@link Instant} supaya
+     * pemanggilnya — reporting, yang menghitung batas harinya di WIB — tidak perlu
+     * mengetahui perjanjian tak tertulis "angka ini UTC". Pola yang sama dipakai
+     * {@code PerformanceTripSlice}.</p>
+     */
+    private static Instant instant(LocalDateTime utcWallClock) {
+        return utcWallClock == null ? null : utcWallClock.toInstant(ZoneOffset.UTC);
     }
 }

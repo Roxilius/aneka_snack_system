@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/shared/lib/cn";
 import { RejectTopupDialog } from "./reject-topup-dialog";
+import { labelProduk } from "@/shared/lib/product-label";
 
 const STATUS_LABEL: Record<TopupStatus, string> = {
   PENDING: "Menunggu",
@@ -115,7 +116,7 @@ export function TopupInboxView({
                     key={item.id ?? item.productId}
                     className="flex items-center justify-between gap-3 py-2 text-sm"
                   >
-                    <span className="truncate">{item.productName ?? item.productId}</span>
+                    <span className="truncate">{labelProduk(item.productName)}</span>
                     <span className="tabular shrink-0 text-muted-foreground">
                       {/* Diminta vs terkirim berdampingan — "terpenuhi sebagian" harus
                           bisa dibaca sebagai ANGKA, bukan hanya sebagai label status. */}

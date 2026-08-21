@@ -23,12 +23,6 @@ export function emptyOpnameForm(): OpnameFormValues {
   };
 }
 
-export const CONDITION_LABEL: Record<StockCondition, string> = {
-  GOOD: "Baik",
-  OBBF: "OBBF",
-  SPOILED: "Rusak",
-};
-
 /**
  * Baris draf dari saldo sebuah lokasi.
  *

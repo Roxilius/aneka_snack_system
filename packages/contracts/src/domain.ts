@@ -496,6 +496,19 @@ export const salesComparisonSchema = z.object({
   direction: z.enum(TREND_DIRECTIONS),
 });
 
+/**
+ * Satu batang grafik "sales teratas" (§14.1, UC-O-23 K9).
+ *
+ * `totalSales` lewat `rupiahSchema`: backend HANYA menyertakan sales yang `totalSales > 0`,
+ * jadi nilai negatif di sini berarti hitungannya rusak — dan itu memang harus gagal
+ * validasi, bukan tampil sebagai batang yang menghadap ke bawah.
+ */
+export const topSalesSchema = z.object({
+  salesUserId: uuidSchema,
+  salesName: z.string(),
+  totalSales: rupiahSchema,
+});
+
 export const ownerDashboardSchema = z.object({
   totalSales: rupiahSchema,
   salesComparison: salesComparisonSchema.nullish(),
@@ -507,6 +520,185 @@ export const ownerDashboardSchema = z.object({
   lowStockCount: z.number().int().nonnegative(),
   lowStockItems: z.array(lowStockItemSchema),
   recentOrders: z.array(recentOrderSchema),
+  /**
+   * WAJIB hadir (boleh array kosong), TIDAK `.nullish()`. Kartunya menjelaskan sendiri
+   * kenapa kosong; membuat fieldnya opsional membuat "backend belum mengirim" dan "belum
+   * ada yang menjual" terbaca sama persis di layar, padahal yang pertama adalah kerusakan.
+   */
+  topSales: z.array(topSalesSchema),
+});
+
+// ── Performance per sales (UC-O-23, §2.1–2.2) ────────────────────────────────
+/**
+ * Satu baris `GET /performance/sales`.
+ *
+ * Dua hal yang mudah "diperbaiki" keliru oleh kontributor berikutnya:
+ *
+ * 1. **`marginTrip` = `z.number().int()`, BUKAN `rupiahSchema`.** `rupiahSchema` menolak
+ *    nilai negatif, sedangkan `totalSales − expenseTotal` yang minus adalah keadaan
+ *    normal — sales sudah mengeluarkan biaya sebelum (atau tanpa) menjual. Selama sisi
+ *    tulis penjualan belum ada (TECH_DEBT T-2) itu bahkan keadaan BAKU, sehingga
+ *    `rupiahSchema` akan membuat layar gagal muat persis pada data yang ada sekarang.
+ *    Jebakan yang sama sudah tertulis di `salesComparisonSchema.deltaAmount` dan
+ *    `tripSummarySchema`.
+ * 2. **`avgActivityDurationMinutes` `.nullable()`, bukan `.nullish()`.** `null` berarti
+ *    tak ada satu pun kunjungan selesai — berbeda dari 0 menit (kunjungan yang selesai
+ *    seketika). Kuncinya SELALU dikirim (record Java tanpa `@JsonInclude(NON_NULL)`),
+ *    jadi ketiadaannya menandakan DTO lain, bukan sales tanpa kunjungan.
+ */
+export const salesPerformanceSchema = z.object({
+  salesUserId: uuidSchema,
+  salesName: z.string(),
+  tripCount: z.number().int().nonnegative(),
+  totalSales: rupiahSchema,
+  invoiceCount: z.number().int().nonnegative(),
+  outletVisited: z.number().int().nonnegative(),
+  focValue: rupiahSchema,
+  expenseTotal: rupiahSchema,
+  marginTrip: z.number().int(),
+  avgActivityDurationMinutes: z.number().int().nonnegative().nullable(),
+  outstandingReceivable: rupiahSchema,
+});
+
+/**
+ * Rekap yang dihitung server atas SELURUH sales, bukan atas baris yang tampil.
+ *
+ * **`avgActivityDurationMinutes` sengaja TIDAK ADA di sini** — rata-rata dari rata-rata
+ * bukan rata-rata. Menambahkannya "biar seragam dengan baris" akan memajang angka yang
+ * tak punya arti, dan tak ada yang terlihat salah karena satuannya tetap menit.
+ *
+ * `outletVisited` adalah distinct SE-PERUSAHAAN, bukan Σ kolom per baris: outlet yang
+ * dilayani dua sales hanya dihitung sekali.
+ */
+export const salesPerformanceSummarySchema = z.object({
+  salesCount: z.number().int().nonnegative(),
+  periodFrom: isoDate,
+  periodTo: isoDate,
+  totalSales: rupiahSchema,
+  invoiceCount: z.number().int().nonnegative(),
+  outletVisited: z.number().int().nonnegative(),
+  focValue: rupiahSchema,
+  expenseTotal: rupiahSchema,
+  /** BOLEH negatif — alasan identik dengan `salesPerformanceSchema.marginTrip`. */
+  marginTrip: z.number().int(),
+  outstandingReceivable: rupiahSchema,
+});
+
+/**
+ * Amplop `{ content, summary }` — pola yang sama dengan `receivableAgingPageSchema` dan
+ * `expenseListSchema`, tapi `content` SENGAJA `z.array(...)` polos dan **bukan
+ * `pageResponseSchema`**.
+ *
+ * Alasannya bukan kemalasan backend: daftar ini PERINGKAT (`?sortBy=&order=`) atas
+ * seluruh `SALES_STAFF` aktif, dan peringkat yang terpotong halaman bukan peringkat —
+ * "sales terbaik bulan ini" yang kebetulan ada di halaman 2 tidak akan pernah terlihat.
+ * Barisnya pun sebanyak jumlah staf, bukan sebanyak tabel transaksi. Menambahkan
+ * `metadata` di sini akan menuntut backend memalsukannya.
+ */
+export const salesPerformanceListSchema = z.object({
+  content: z.array(salesPerformanceSchema),
+  summary: salesPerformanceSummarySchema,
+});
+
+/** KPI drill-down: kolom yang sama dengan satu baris daftar, tanpa identitas sales. */
+export const salesPerformanceKpiSchema = z.object({
+  tripCount: z.number().int().nonnegative(),
+  totalSales: rupiahSchema,
+  invoiceCount: z.number().int().nonnegative(),
+  outletVisited: z.number().int().nonnegative(),
+  focValue: rupiahSchema,
+  expenseTotal: rupiahSchema,
+  /** BOLEH negatif — alasan identik dengan `salesPerformanceSchema.marginTrip`. */
+  marginTrip: z.number().int(),
+  avgActivityDurationMinutes: z.number().int().nonnegative().nullable(),
+  outstandingReceivable: rupiahSchema,
+});
+
+/**
+ * Trip pada drill-down. Skema TERSENDIRI, bukan `tripSchema` yang ditambahi agregat:
+ * bentuknya lebih ramping (tanpa `salesUserId`/`vanLocationId`/`notes`) dan `routeName`
+ * di sini WAJIB — server sudah melabelinya `"—"` bila rutenya hilang, sedangkan
+ * `tripSchema.routeName` justru `.nullish()`. Menyeragamkan keduanya akan memindahkan
+ * keputusan label itu ke layar.
+ */
+export const performanceTripSchema = z.object({
+  tripId: uuidSchema,
+  routeId: uuidSchema,
+  routeName: z.string(),
+  // `z.enum(TRIP_STATUSES)` langsung, bukan `tripStatusSchema` — alias itu baru
+  // dideklarasikan di bawah (§6) dan memakainya di sini akan meledak saat modul dimuat.
+  status: z.enum(TRIP_STATUSES),
+  plannedStartDate: isoDate,
+  actualStartAt: z.string().nullish(),
+  actualEndAt: z.string().nullish(),
+  totalSales: rupiahSchema,
+  invoiceCount: z.number().int().nonnegative(),
+  expenseTotal: rupiahSchema,
+  /** BOLEH negatif — alasan identik dengan `salesPerformanceSchema.marginTrip`. */
+  marginTrip: z.number().int(),
+  createdTz: createdTzSchema,
+});
+
+/**
+ * Baris invoice pada drill-down (20 terbaru). Bukan `invoiceSchema`: di sini tak ada
+ * `tripId`/`outletId`/`items`, dan `outletName` WAJIB — server melabelinya `"Walk-in"`
+ * saat invoice tanpa outlet dan `"—"` saat outletnya dihapus, sama seperti `recentOrders`
+ * §14.1. Membuatnya `.nullish()` mengembalikan keputusan label itu ke layar, dan dua
+ * layar akan memutuskannya berbeda.
+ */
+export const performanceInvoiceSchema = z.object({
+  id: uuidSchema,
+  docNo: z.string(),
+  outletName: z.string(),
+  totalAmount: rupiahSchema,
+  paidAmount: rupiahSchema,
+  status: invoiceStatusSchema,
+  issuedAt: z.string(),
+  createdTz: createdTzSchema,
+});
+
+/** Baris FOC pada drill-down (20 terbaru menurut `givenAt`). `outletName` sudah dilabeli server. */
+export const performanceFocSchema = z.object({
+  id: uuidSchema,
+  docNo: z.string(),
+  outletName: z.string(),
+  reason: z.enum(FOC_REASONS),
+  totalValue: rupiahSchema,
+  givenAt: z.string(),
+  createdTz: createdTzSchema,
+});
+
+/**
+ * Baris biaya pada drill-down (20 terbaru menurut `spentAt`). Tanpa outlet — biaya
+ * melekat pada TRIP, bukan pada kunjungan. `amount` `positiveIntSchema` mengikuti
+ * `expenseSchema`: sumbernya kolom yang sama dan backend menolak nol (`@Positive`).
+ */
+export const performanceExpenseSchema = z.object({
+  id: uuidSchema,
+  docNo: z.string(),
+  category: z.enum(EXPENSE_CATEGORIES),
+  amount: positiveIntSchema,
+  spentAt: z.string(),
+  createdTz: createdTzSchema,
+});
+
+/**
+ * `GET /performance/sales/{userId}` (§2.2). Keempat daftar WAJIB hadir (boleh kosong):
+ * sales tanpa trip pada periode itu tetap punya halaman, dan array yang absen akan
+ * membuat layar gagal muat pada sales yang justru paling perlu dilihat.
+ *
+ * TIDAK ADA field foto di mana pun (K11, TECH_DEBT T-13).
+ */
+export const salesPerformanceDetailSchema = z.object({
+  salesUserId: uuidSchema,
+  salesName: z.string(),
+  periodFrom: isoDate,
+  periodTo: isoDate,
+  kpi: salesPerformanceKpiSchema,
+  trips: z.array(performanceTripSchema),
+  invoices: z.array(performanceInvoiceSchema),
+  focTransactions: z.array(performanceFocSchema),
+  expenses: z.array(performanceExpenseSchema),
 });
 
 /**
@@ -597,6 +789,117 @@ export const warehouseDashboardSchema = z.object({
   }),
   lowStockItems: z.array(lowStockItemSchema),
   recentMovements: z.array(warehouseRecentMovementSchema),
+});
+
+// ── Dashboard sales (§14.3, UC-S-04) ─────────────────────────────────────────
+
+/**
+ * Trip yang sedang dijalani sales, pada `GET /dashboard/sales`.
+ *
+ * SENGAJA bukan `tripSchema` yang dipangkas: bentuk ini hanya lima field dan salah satunya
+ * (`currentDay`) bahkan tidak ada di tabel trip — ia dihitung server terhadap hari ini.
+ * Memakai skema trip penuh akan menuntut `salesUserId`/`vanLocationId`/`createdTz` yang
+ * memang tidak pernah datang di kartu ini.
+ *
+ * `status` memakai `z.enum(TRIP_STATUSES)` langsung, BUKAN alias `tripStatusSchema` —
+ * alias itu baru dideklarasikan di §6 di bawah, dan memakainya di sini akan meledak saat
+ * modul dimuat (jebakan yang sama sudah tertulis di `performanceTripSchema`).
+ */
+export const salesDashboardActiveTripSchema = z.object({
+  id: uuidSchema,
+  routeName: z.string(),
+  status: z.enum(TRIP_STATUSES),
+  /**
+   * `nonnegative()`, bukan `positive()`: **0 berarti trip belum berangkat** (hari ini
+   * masih sebelum `plannedStartDate`). Menolak 0 akan menggagalkan seluruh dashboard
+   * pada pagi hari keberangkatan — persis saat sales paling sering membukanya.
+   */
+  currentDay: z.number().int().nonnegative(),
+  /**
+   * `.nullable()`, dan `null` BUKAN 0: trip tanpa `plannedEndDate` memang tak punya
+   * lama rencana. `.nullable()` bukan `.nullish()` — kuncinya SELALU dikirim (record
+   * Java tanpa `@JsonInclude(NON_NULL)`), jadi ketiadaan kunci menandakan DTO lain,
+   * bukan trip tanpa rencana selesai. Alasan yang sama dengan
+   * `salesPerformanceSchema.avgActivityDurationMinutes`.
+   */
+  totalDays: z.number().int().nonnegative().nullable(),
+});
+
+/**
+ * `GET /dashboard/sales` (§14.3) — **TANPA `?period=`**.
+ *
+ * Parameter periode DIHAPUS, dan itu keputusan bentuk. Dashboard ini potret TRIP
+ * BERJALAN, bukan laporan periode: yang ditanyakan sales adalah "sudah berapa yang
+ * terkumpul sejak berangkat, dan berapa uang fisik yang harus saya setor nanti".
+ * Memotong satu trip menjadi hari/bulan tidak menjawab satu pun dari keduanya, dan
+ * pemilih periode di atas angka-angka ini membuat setiap angka harus disertai
+ * keterangan lingkup yang berbeda-beda.
+ *
+ * **Tiga lingkup berbeda hidup berdampingan, dan itu bukan kelalaian:**
+ * - trip berjalan → `totalSales`, `totalCollected`, `cashOnHand`, `totalExpense`,
+ *   `newDebt`, `outletsVisited`, `routeOutletCount`, `outletsToVisit`;
+ * - HARI INI → `outletsVisitedToday`, dan hanya itu;
+ * - sepanjang waktu, LINTAS trip → `outstandingReceivablesOutlets`.
+ *
+ * Tanpa trip berjalan: `activeTrip` null dan seluruh angka trip 0, TETAPI
+ * `outstandingReceivablesOutlets` tetap terisi.
+ *
+ * **Dua pasang angka saling MEMUAT**, dan kontrak ini tidak bisa menegakkannya — layar
+ * yang wajib mengatakannya: `cashOnHand ⊆ totalCollected` (tunai adalah bagian dari
+ * seluruh penagihan) dan `newDebt ⊆ outstandingReceivablesOutlets` (utang baru adalah
+ * bagian dari saldo). Dua angka bersebelahan yang saling memuat akan dijumlahkan
+ * pembacanya bila tidak dikatakan.
+ *
+ * **Tidak ada satu pun `.catch()`/toleransi di sini**, mengikuti keputusan yang sama
+ * dengan `ownerDashboardSchema` dan `warehouseDashboardSchema` — tak ada satu pun skema
+ * di paket ini yang memakainya. Kartu yang diam-diam diganti nilai cadangan akan memajang
+ * "Rp 0" yang tak bisa dibedakan dari hari tanpa penjualan, dan itu persis angka yang
+ * dipakai sales memutuskan apakah setorannya sudah benar. Kegagalan bentuk harus terlihat
+ * di boundary, bukan menjadi nol yang meyakinkan.
+ *
+ * Dua hal yang SENGAJA tidak ada di respons ini:
+ * - **muatan van** — dibaca layar langsung dari `GET /stock/balances?locationId=`
+ *   (izin `stock:view` sudah dipegang sales) dan di-cache per (produk, kondisi); ringkasan
+ *   qty tanpa rincian kondisi tidak cukup untuk menawarkan barang di depan outlet;
+ * - **jumlah antrean outbox** — keadaan PERANGKAT, dan server tak pernah tahu ada berapa
+ *   mutasi yang belum terkirim.
+ */
+export const salesDashboardSchema = z.object({
+  /** `null` = sales sedang tidak bertrip. Keadaan SAH, bukan gagal muat. */
+  activeTrip: salesDashboardActiveTripSchema.nullable(),
+  /** Σ quotation trip ini — barang yang KELUAR ke outlet, bukan uang tertagih. */
+  totalSales: rupiahSchema,
+  /** Σ receipt trip ini (tunai + transfer). */
+  totalCollected: rupiahSchema,
+  /** Σ receipt TUNAI trip ini — uang fisik yang harus disetor saat tutup trip. */
+  cashOnHand: rupiahSchema,
+  totalExpense: rupiahSchema,
+  /**
+   * SALDO seluruh tagihan belum lunas, LINTAS trip. Sengaja `rupiahSchema`: piutang yang
+   * negatif berarti hitungan backend rusak (sistem ini tak mengenal saldo kredit outlet),
+   * dan itu memang harus gagal validasi alih-alih tampil.
+   */
+  outstandingReceivablesOutlets: rupiahSchema,
+  /** Invoice terbit di trip ini yang belum lunas — BAGIAN dari angka di atas. */
+  newDebt: rupiahSchema,
+  /**
+   * Keempatnya CACAHAN outlet, bukan uang — `nonnegative()` karena himpunan tak pernah
+   * beranggota negatif.
+   *
+   * `outletsVisited` dan `outletsToVisit` keduanya diukur terhadap RUTE sepanjang trip,
+   * sehingga `outletsVisited + outletsToVisit === routeOutletCount`. Invarian itu dipegang
+   * BACKEND dan sengaja tidak ditegakkan `.refine()` di sini: sebuah respons yang
+   * melanggarnya adalah bug hitungan yang harus terlihat sebagai angka ganjil di layar,
+   * bukan dashboard yang gagal muat seluruhnya di tangan sales yang sedang di jalan.
+   *
+   * `outletsVisitedToday` mencacah himpunan yang BERBEDA — distinct hari ini, tanpa
+   * dibatasi rute (walk-in dan outlet luar rute ikut). Ia karena itu tidak punya penyebut
+   * dan tidak boleh dipasangkan dengan `routeOutletCount`.
+   */
+  outletsVisited: z.number().int().nonnegative(),
+  outletsVisitedToday: z.number().int().nonnegative(),
+  routeOutletCount: z.number().int().nonnegative(),
+  outletsToVisit: z.number().int().nonnegative(),
 });
 
 // ── Stock & Produksi (§9, §11) ───────────────────────────────────────────────
@@ -861,6 +1164,27 @@ export const tripClosureSchema = z.object({
 });
 
 /**
+ * Satu baris jumlah TERIMA — `CargoShipmentResponse.ReceivedItem` /
+ * `CargoPickupResponse.Item` (§6.2).
+ *
+ * `qty` sengaja **non-negatif, bukan `positiveIntSchema`**: baris yang dikirim tetapi
+ * tidak diterima sama sekali tetap terbit dengan `qty: 0`. Menolaknya di sini akan
+ * membuang justru selisih yang paling besar — "0 dari 60" hilang sementara "50 dari 60"
+ * lolos, sehingga kegagalan terburuk jadi satu-satunya yang tak terlihat.
+ *
+ * `variance` = `qty - shippedQty`, dihitung DATABASE (kolom GENERATED) dan boleh negatif
+ * (kurang terima) maupun positif (lebih terima). Layar TIDAK menghitungnya ulang dari
+ * kedua angka di sebelahnya — dua sumber untuk satu angka pasti menyimpang suatu hari.
+ */
+export const cargoReceivedItemSchema = z.object({
+  productId: uuidSchema,
+  condition: conditionSchema,
+  qty: z.number().int().nonnegative(),
+  shippedQty: z.number().int().nonnegative(),
+  variance: z.number().int(),
+});
+
+/**
  * `CargoShipmentResponse` (§6.2).
  *
  * `CARGO_STATUSES` hanya memuat `IN_TRANSIT`/`PICKED_UP`/`CANCELED` — **tidak ada
@@ -882,8 +1206,25 @@ export const cargoShipmentSchema = z.object({
   /** Dasar tarif ekspedisi, bukan angka stok — kilogram, boleh pecahan. */
   totalWeightKg: z.number().nullish(),
   status: z.enum(CARGO_STATUSES),
+  /** Catatan GUDANG, ditulis saat kiriman dibuat — bukan catatan sales. */
   notes: z.string().nullish(),
   items: z.array(packingListItemSchema),
+  /** Kapan sales mengambilnya; absen selama masih `IN_TRANSIT`. */
+  pickedAt: z.string().nullish(),
+  /**
+   * Catatan SALES saat mengambil. Namanya sengaja BUKAN `notes`: dua field bernama sama
+   * di satu respons adalah cara termurah membuat catatan sales terbaca sebagai catatan
+   * gudang, dan keduanya memang berdampingan di kartu riwayat.
+   */
+  pickupNotes: z.string().nullish(),
+  /**
+   * Jumlah terima per (produk, kondisi); absen selama belum diambil — **dan juga pada
+   * kiriman yang diambil SEBELUM `trip.cargo_pickup_items` ada**. Layar wajib mengaku
+   * tidak tahu untuk keduanya, bukan menyamakan `items` (surat jalan) dengan jumlah
+   * terima. Array KOSONG tak pernah dikirim backend: ia akan terbaca "diambil, tidak
+   * menerima apa pun".
+   */
+  receivedItems: z.array(cargoReceivedItemSchema).nullish(),
   createdTz: createdTzSchema,
 });
 
@@ -907,10 +1248,12 @@ export const cargoPickupSchema = z.object({
    * Diterima per (produk, kondisi) — BUKAN per kemasan. Barang yang dibuka di loket
    * sudah kehilangan identitas kardusnya, dan memaksa label di sini berarti sales
    * mengarang nomor kemasan yang tak lagi bisa dicocokkan dengan apa pun.
+   *
+   * Berisi GABUNGAN kunci surat jalan dan yang diterima, jadi barisnya bisa lebih banyak
+   * daripada yang dikirim sales: produk yang dikirim tapi tidak diterima sama sekali
+   * kembali sebagai `qty: 0`, dan produk yang tak pernah dikirim sebagai `shippedQty: 0`.
    */
-  receivedItems: z.array(
-    z.object({ productId: uuidSchema, qty: positiveIntSchema, condition: conditionSchema }),
-  ),
+  receivedItems: z.array(cargoReceivedItemSchema),
   createdTz: createdTzSchema,
 });
 

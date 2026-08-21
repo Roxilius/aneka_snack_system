@@ -11,6 +11,15 @@ import * as SecureStore from "expo-secure-store";
  */
 export const PREFERENCE_KEYS = {
   colorScheme: "asnack.pref.colorScheme",
+  /** Pengali ukuran teks UI (`kecil` | `normal` | `besar`) — lihat shared/theme/text-scale.ts. */
+  textScale: "asnack.pref.textScale",
+  /**
+   * Sinkron otomatis saat konektivitas kembali (`on` | `off`). Disimpan sebagai STRING,
+   * bukan boolean: `SecureStore` hanya menyimpan string, dan menyimpan `"false"` yang
+   * kemudian dibaca sebagai nilai truthy adalah kesalahan yang tak terlihat sampai
+   * kuota sales habis di jalan.
+   */
+  autoSync: "asnack.pref.autoSync",
 } as const;
 
 export type PreferenceKey = (typeof PREFERENCE_KEYS)[keyof typeof PREFERENCE_KEYS];

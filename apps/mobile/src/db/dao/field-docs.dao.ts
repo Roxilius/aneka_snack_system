@@ -1,5 +1,11 @@
 import { and, desc, eq, isNotNull } from "drizzle-orm";
-import type { CargoShipment, Expense, StockTitip, TopupRequest } from "@anekasnack/types";
+import type {
+  CargoReceivedItem,
+  CargoShipment,
+  Expense,
+  StockTitip,
+  TopupRequest,
+} from "@anekasnack/types";
 import { db } from "../client";
 import {
   cargoShipments,
@@ -180,16 +186,36 @@ export const cargoShipmentsDao = {
   },
 
   /**
-   * Tandai kiriman sudah diambil, sebelum servernya tahu.
+   * Tandai kiriman sudah diambil, sebelum servernya tahu — berikut apa yang diterima.
    *
-   * Pengambilan cargo tidak punya tabel sendiri: efek yang perlu diingat perangkat hanyalah
-   * status baris ini. `synced: false` menahannya sebagai klaim lokal sampai outbox
-   * benar-benar terkirim — tanpa itu, sales yang offline akan melihat kiriman kembali
-   * berstatus `IN_TRANSIT` setiap kali layarnya dimuat ulang, dan mencoba mengambilnya lagi.
+   * Pengambilan cargo tidak punya tabel sendiri; yang diingat perangkat adalah keempat
+   * kolom di baris kiriman itu sendiri. Jumlah terima ikut disimpan karena perangkat sudah
+   * memegangnya saat mutasinya mengantre: membuangnya membuat riwayat hanya bisa memajang
+   * isi surat jalan sampai ada jaringan, tepat pada keadaan yang paling sering terjadi di
+   * lapangan.
+   *
+   * `synced: false` menahan semuanya sebagai klaim lokal sampai outbox benar-benar
+   * terkirim — tanpa itu, sales yang offline akan melihat kiriman kembali berstatus
+   * `IN_TRANSIT` setiap kali layarnya dimuat ulang, dan mencoba mengambilnya lagi.
    */
-  markPickedUp(id: string): void {
+  markPickedUp(
+    id: string,
+    pickup: {
+      pickedAt?: string | null;
+      notes?: string | null;
+      receivedItems: CargoReceivedItem[];
+    },
+  ): void {
     db.update(cargoShipments)
-      .set({ status: "PICKED_UP", synced: false })
+      .set({
+        status: "PICKED_UP",
+        pickedAt: pickup.pickedAt ?? null,
+        // Kolomnya `pickup_notes`, BUKAN `notes`: yang terakhir itu catatan gudang, dan
+        // menimpanya akan menghapus keterangan yang justru dipakai sales membaca kiriman.
+        pickupNotes: pickup.notes ?? null,
+        receivedItems: JSON.stringify(pickup.receivedItems),
+        synced: false,
+      })
       .where(eq(cargoShipments.id, id))
       .run();
   },

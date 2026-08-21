@@ -15,4 +15,6 @@ export const outboxAdapter: OutboxPort = {
   listAll: () => outboxDao.listAll(),
   enqueue: (entry) => outboxDao.enqueue(entry),
   update: (entry) => outboxDao.update(entry),
+  find: (clientId) => outboxDao.find(clientId),
+  remove: (clientId) => outboxDao.remove(clientId),
 };

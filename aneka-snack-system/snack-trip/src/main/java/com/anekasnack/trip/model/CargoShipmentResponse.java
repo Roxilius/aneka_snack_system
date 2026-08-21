@@ -18,6 +18,15 @@ import java.util.UUID;
  *
  * @param topupRequestId permintaan top-up yang dipenuhi kiriman ini; null bila cargo
  *                       dikirim tanpa diminta.
+ * @param notes          catatan GUDANG, ditulis saat kiriman dibuat.
+ * @param pickedAt       kapan sales mengambilnya; null selama masih {@code IN_TRANSIT}.
+ * @param pickupNotes    catatan SALES saat mengambil. Sengaja BUKAN {@code notes}: dua
+ *                       field bernama sama di satu respons adalah cara termurah membuat
+ *                       catatan sales terbaca sebagai catatan gudang.
+ * @param receivedItems  jumlah yang benar-benar diterima per (produk, kondisi); null
+ *                       selama belum diambil. Kiriman yang diambil SEBELUM tabel
+ *                       {@code cargo_pickup_items} ada juga null — dan layar harus
+ *                       MENGAKU tidak tahu alih-alih menyamakannya dengan surat jalan.
  * @param createdTz      zona (id IANA) tempat pengiriman dicatat; {@code shippedAt} di
  *                       atasnya UTC. Klien menampilkan {@code shippedAt} MEMAKAI zona ini.
  */
@@ -36,6 +45,9 @@ public record CargoShipmentResponse(
         CargoShipmentStatus status,
         String notes,
         List<Item> items,
+        LocalDateTime pickedAt,
+        String pickupNotes,
+        List<ReceivedItem> receivedItems,
         String createdTz
 ) {
 
@@ -47,6 +59,23 @@ public record CargoShipmentResponse(
             int qty,
             StockCondition condition,
             BigDecimal weightKg
+    ) {
+    }
+
+    /**
+     * Satu baris jumlah terima — per (produk, kondisi), BUKAN per kemasan: kardus yang
+     * sudah dibuka di loket tidak lagi punya identitas yang bisa dicocokkan.
+     *
+     * @param qty        pcs diterima; boleh 0 (dikirim, tidak diterima sama sekali).
+     * @param shippedQty pcs menurut surat jalan; 0 untuk produk yang tak pernah dikirim.
+     * @param variance   {@code qty - shippedQty} dari kolom GENERATED di database.
+     */
+    public record ReceivedItem(
+            UUID productId,
+            StockCondition condition,
+            int qty,
+            int shippedQty,
+            int variance
     ) {
     }
 }

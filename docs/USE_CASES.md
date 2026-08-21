@@ -262,7 +262,7 @@ Kolom **Ref** menunjuk padanan di [PDD.md](PDD.md) §3.2; tanda — berarti use 
 | UC-G-01 | Login | Semua | UC-01 | FR-AUTH-01, FR-RBAC-06 | — (publik) | ✅ |
 | UC-G-02 | Perpanjang Sesi | Sales | — | FR-AUTH-02 | — (refresh token) | ✅ |
 | UC-G-03 | Logout | Semua | — | FR-AUTH-04 | (terautentikasi) | ✅ |
-| UC-G-04 | Ganti Password Sendiri | Semua | — | FR-AUTH-03 | (terautentikasi) | ✅ |
+| UC-G-04 | Ganti Password Sendiri | Semua | — | FR-AUTH-03 | (terautentikasi) | 🟡 |
 | UC-G-05 | Lihat Notifikasi In-App | Semua | — | FR-NOTIF-* | `notification:read` | ⏳ |
 
 ### 4.2 UC-O — Owner (27)
@@ -282,7 +282,7 @@ Kolom **Ref** menunjuk padanan di [PDD.md](PDD.md) §3.2; tanda — berarti use 
 | UC-O-11 | Susun Urutan Outlet dalam Rute | — | FR-MD-05 | `route:update` | ✅ |
 | UC-O-12 | Kelola Pengguna | — | FR-MD-06 | `user:manage` | ✅ |
 | UC-O-13 | Reset Password Pengguna | — | FR-MD-06 | `user:manage` | ✅ |
-| UC-O-14 | Atur Izin Role | — | FR-RBAC-03 | `user:manage` | ✅ |
+| UC-O-14 | Atur Izin Role | — | FR-RBAC-03 | `user:manage` | 🟡 |
 | UC-O-15 | Lihat Detail & Riwayat Outlet | — | FR-AR-01 | `outlet:read` + `invoice:read` | ✅ |
 | UC-O-16 | Buat Trip | UC-12 | FR-TRIP-01 | `trip:create` (baca: `trip:read`) | ✅ |
 | UC-O-17 | Tutup Trip & Rekonsiliasi Setoran | UC-23 | FR-TRIP-03 | `trip:close` | ✅ |
@@ -290,12 +290,19 @@ Kolom **Ref** menunjuk padanan di [PDD.md](PDD.md) §3.2; tanda — berarti use 
 | UC-O-20 | Pantau Piutang & Umur Utang | — | FR-AR-02, FR-AR-03, FR-AR-04 | `invoice:read` | ✅ |
 | UC-O-21 | Lihat Forecast & Saran Reorder | UC-06 | FR-FCST-* | `forecast:view` | ✅ |
 | UC-O-22 | Lihat Laporan FOC | — | FR-FOC-08 | `report:export` (halaman) + `activity:read` (data) | ✅ |
-| UC-O-23 | Lihat Performance per Sales | — | FR-PERF-* | `performance:view` | ⏳ |
+| UC-O-23 | Lihat Performance per Sales | — | FR-PERF-* | `performance:view` | ✅ |
 | UC-O-24 | Lihat Audit Log | — | FR-AUDIT-* | `audit_log:view` | ⏳ |
 | UC-O-25 | Kelola Pengaturan Sistem | — | FR-SET-* | `settings:read/manage` | ⏳ |
 | UC-O-26 | Export Laporan | — | FR-EXPORT-* | `report:export` | ⏳ |
 | UC-O-28 | Batalkan Pembayaran (Void Receipt) | — | FR-PAY-09, FR-PAY-10 | `receipt:void` | ✅ |
 | UC-O-29 | Catat Pembayaran Masuk Rekening Owner | — | FR-PAY-*, FR-AR-* | `receipt:create_office` | ✅ |
+
+> **Dua baris diturunkan 21 Agu 2026, karena ✅-nya menyembunyikan yang belum ada.**
+> **UC-O-14** (Atur Izin Role) → 🟡: backend-nya lengkap & ber-test, tetapi **tidak ada
+> layarnya** — ia satu-satunya sisa "backend siap, layar belum" di web (TECH_DEBT T-8), dan
+> ✅ di sini membuatnya tak pernah muncul saat orang mencari sisa pekerjaan. **UC-G-04**
+> (Ganti Password Sendiri) → 🟡 di §4.1: berjalan penuh di web, tetapi aplikasi mobile
+> belum menawarkannya sama sekali, jadi sales praktis belum bisa mengganti passwordnya.
 
 ### 4.3 UC-W — Warehouse Staff (12)
 
@@ -335,14 +342,14 @@ Kolom **Ref** menunjuk padanan di [PDD.md](PDD.md) §3.2; tanda — berarti use 
 > Catatan yang berlaku untuk kelima layar baru: dibangun **tanpa route mock** — hanya
 > berjalan dengan `API_BASE_URL` terisi (keputusan 13 Agu 2026, lihat `CLAUDE.md`).
 
-### 4.4 UC-S — Sales Staff (22)
+### 4.4 UC-S — Sales Staff (23)
 
 | ID | Nama | Ref | FR | Permission | Status |
 |---|---|---|---|---|---|
 | UC-S-01 | Lihat Katalog Produk & Harga Outlet | — | FR-OFFLINE-01 | `product:read` | ✅ |
-| UC-S-02 | Tarik Data Sinkronisasi (Pull) | — | FR-OFFLINE-02 | (terautentikasi) | 🟡 |
+| UC-S-02 | Tarik Data Sinkronisasi (Pull) | — | FR-OFFLINE-02 | (terautentikasi) | ✅ |
 | UC-S-03 | Bekerja Offline & Kirim Antrian Outbox | — | FR-OFFLINE-03, FR-OFFLINE-04 | (per endpoint) | 🟡 |
-| UC-S-04 | Lihat Dashboard Sales | UC-02 | FR-DASH-03 | `dashboard:view_sales` | ⏳ |
+| UC-S-04 | Lihat Dashboard Sales | UC-02 | FR-DASH-03 |   `dashboard:view_sales` | ✅ |
 | UC-S-05 | Daftarkan Outlet Baru dari Lapangan | — | FR-MD-04 | `outlet:create` | 🟡 |
 | UC-S-06 | Check-in Outlet (+ hasil kunjungan) | UC-13 | FR-ACT-01a, FR-ACT-01d | `activity:create` | ⏳ |
 | UC-S-07 | Unggah Foto Bukti Kunjungan | — | FR-ACT-02 | `activity:create` | ⏳ |
@@ -353,14 +360,28 @@ Kolom **Ref** menunjuk padanan di [PDD.md](PDD.md) §3.2; tanda — berarti use 
 | UC-S-12 | Tukar Barang (Swap) | — | FR-SWAP-01 | `quotation:create` | ⏳ |
 | UC-S-14 | Checkout Kunjungan + FOC | — | FR-CHK-*, FR-FOC-* | `activity:create` / `walk_in_sale:create` | ⏳ |
 | UC-S-15 | Walk-in Sale | UC-17 | FR-SALES-06 | `walk_in_sale:create` | ⏳ |
-| UC-S-16 | Catat Biaya Trip | UC-20 | FR-EXP-* | `expense:create` (baca: `expense:read`) | 🟡 |
-| UC-S-17 | Ajukan Permintaan Top-up | — | FR-TOPUP-01 | `topup:create` | ⏳ |
-| UC-S-18 | Ambil Cargo di Loket | UC-16 | FR-CARGO-02 | `cargo:pickup` | ⏳ |
-| UC-S-19 | Titip Barang | — | FR-CARGO-03 | `titip:create` (baca: `titip:read`) | 🟡 |
-| UC-S-20 | Ambil Barang Titipan | — | FR-CARGO-04 | `titip:pickup` | ⏳ |
+| UC-S-16 | Catat Biaya Trip | UC-20 | FR-EXP-* | `expense:create` (baca: `expense:read`) | ✅ |
+| UC-S-17 | Ajukan Permintaan Top-up | — | FR-TOPUP-01 | `topup:create` | ✅ |
+| UC-S-18 | Ambil Cargo di Loket | UC-16 | FR-CARGO-02 | `cargo:pickup` (baca: `cargo:read_own`) | ✅ |
+| UC-S-19 | Titip Barang | — | FR-CARGO-03 | `titip:create` (baca: `titip:read`) | ✅ |
+| UC-S-20 | Ambil Barang Titipan | — | FR-CARGO-04 | `titip:pickup` | ✅ |
 | UC-S-21 | Cetak Struk Thermal | UC-21 | FR-PRINT-* | — (lokal, tanpa server) | ⏳ |
 | UC-S-22 | Lihat Piutang & Invoice Outlet | — | FR-AR-01 | `invoice:read` | 🟡 |
-| UC-S-23 | Lihat Sisa Muatan Van | — | FR-WH-02 | `stock:view` | ⏳ |
+| UC-S-23 | Lihat Sisa Muatan Van | — | FR-WH-02 | `stock:view` | ✅ |
+| UC-S-24 | Lihat Trip yang Sedang Berjalan | — | FR-TRIP-* | `trip:read_own` | ✅ |
+
+> **Disamakan dengan kenyataan 21 Agu 2026.** Tujuh baris di tabel ini tertinggal di
+> belakang kodenya: UC-S-16, UC-S-17, UC-S-19, dan UC-S-20 sudah selesai sejak **13 Agu
+> 2026**, UC-S-18 selesai hari itu juga (dan pencatatan selisih terima menyusul 21 Agu),
+> UC-S-23 selesai **19–21 Agu 2026**, dan UC-S-24 sama sekali belum terdaftar meski
+> layarnya jalan sejak 13 Agu. Blok rincinya di §8 sudah menyebut "SELESAI" sejak awal —
+> yang salah tabel ringkasannya, dan tabel ringkasan itulah yang dibaca lebih dulu.
+>
+> **Yang MASIH belum di sisi sales, dan sebabnya berbeda-beda:** UC-S-06…S-15 menunggu
+> sisi tulis modul penjualan (TECH_DEBT T-2) — bukan menunggu layar; UC-S-05 dan UC-S-22
+> menunggu LAYARNYA (backend & cache-nya sudah ada); UC-S-21 menunggu jalur cetak yang
+> belum ada sama sekali di aplikasi. UC-S-03 tetap 🟡 karena entity outbox untuk dokumen
+> penjualan baru bisa ditambahkan setelah T-2.
 
 ---
 
@@ -742,7 +763,7 @@ lalu bacaan analitik.
 | **Exception E2 — Owner mencabut `user:manage` dari role OWNER** | Akan mengunci semua orang keluar dari layar ini. Belum dijaga server; layar wajib memperingatkan. |
 | **Permission** | `user:manage` |
 | **Endpoint** | `GET /roles`, `GET /permissions`, `PUT /roles/{id}/permissions` (§4.2) |
-| **Status** | ✅ TERSEDIA (mode mock **sengaja** tidak mendukung `PUT` — lihat `mock-store.ts`) |
+| **Status** | 🟡 SEBAGIAN — **backend lengkap & ber-test, LAYARNYA belum ada** (TECH_DEBT T-8). Sengaja BUKAN bagian `/owner/users`: 40+ izin × 3 peran, dan pola drafnya lebih dekat ke `owner/pricing/[id]` (tahan perubahan lalu kirim sekali) daripada ke daftar pengguna; bila digarap, buat `/owner/roles` terpisah. Mode mock **sengaja** tidak mendukung `PUT` — lihat `mock-store.ts`. Ini satu-satunya sisa "backend siap, layar belum" di sisi web |
 
 #### UC-O-15: Lihat Detail & Riwayat Outlet
 
@@ -957,11 +978,29 @@ lalu bacaan analitik.
 | **Nama** | Lihat Performance per Sales |
 | **Aktor Primer** | Owner |
 | **Tujuan** | Menilai sales secara berkala dengan beberapa KPI sekaligus, sebagai dasar insentif. |
-| **Main Flow** | 1. Owner memilih periode.<br/>2. Server merakit per sales: nilai penjualan, jumlah kunjungan, tingkat penagihan, biaya trip, FOC yang diberikan.<br/>3. Ditampilkan sebagai peringkat. |
-| **Alternative Flow A — Sales yang baru bergabung** | Ditandai, tidak diperingkat bersama yang sudah setahun — perbandingan periode yang tak setara adalah perbandingan yang menyesatkan. |
+| **Main Flow** | 1. Owner memilih periode (hari ini / minggu ini / bulan ini / rentang sendiri).<br/>2. Server merakit per sales: nilai penjualan, jumlah invoice, outlet dikunjungi, nilai FOC, biaya trip, margin, rata-rata durasi kunjungan, piutang beredar.<br/>3. Ditampilkan sebagai peringkat, dapat diurut per KPI, dengan grafik lima teratas di atasnya. |
+| **Alternative Flow A — Sales yang baru bergabung** | **DICABUT 15 Agu 2026.** Satu-satunya tanggal yang dimiliki sistem adalah `auth.users.created_at` — tanggal AKUN dibuat, bukan tanggal orangnya bergabung; seluruh akun seed lahir pada detik yang sama saat migrasi berjalan. Menandai berdasarkan itu akan menandai orang yang salah, dan penandaan yang salah lebih buruk daripada tidak ada penandaan. Bila kelak dikerjakan, yang dibutuhkan lebih dulu adalah kolom tanggal bergabung yang sungguhan, bukan layarnya. |
+| **Alternative Flow B — Sales tanpa satu pun trip** | Tetap muncul sebagai baris bernilai nol, bukan dihilangkan. Ini daftar ORANG, bukan daftar pekerjaan (berbeda dari UC-O-20): yang dicari owner saat menilai justru siapa yang tidak bergerak, dan baris yang hilang tak bisa dibedakan dari orang yang tidak ada. |
+| **Exception E1 — Angka yang masih nol** | `expenseTotal` dan karenanya `marginTrip` bernilai nol sampai pencatatan biaya perjalanan ada (T-2, dan `trip_expenses` belum punya baris seed). Layar MENYEBUTKAN sebabnya, dan keterangan itu hilang sendiri begitu salah satu angka terisi — kartu yang diam saat nol terbaca sama persis dengan kartu yang rusak. |
 | **Permission** | `performance:view` |
-| **Endpoint** | `GET /performance/sales` — **BELUM ADA** |
-| **Status** | ⏳ BELUM ADA |
+| **Endpoint** | `GET /performance/sales` (§14.5) + `GET /performance/sales/{userId}` (§14.6) — **TERSEDIA (15 Agu 2026)** |
+| **Layar** | `/owner/performance` + `/owner/performance/{userId}` |
+| **Status** | ✅ TERSEDIA (15 Agu 2026) — endpoint + layar dibuat bersamaan. Daftarnya **tidak berpaginasi** (satu-satunya di repo: peringkat yang terpotong halaman bukan peringkat) dan urutannya ditetapkan SERVER lewat `?sortBy=&order=`, supaya grafik lima teratas dan lima baris teratas tabel mustahil berselisih |
+
+> **Sebuah dokumen milik sales PEMILIK TRIP-nya**, bukan milik pembuatnya. `invoices` punya
+> `created_by_user_id` dan `foc_transactions` punya `given_by_user_id`, tetapi memakai
+> keduanya berarti dua definisi "sales" hidup berdampingan di satu layar penilaian —
+> sementara biaya perjalanan tidak punya pilihan lain sama sekali (`trip_expenses` hanya
+> tahu `trip_id`). Satu definisi untuk seluruh kolom, dan definisi itu `trip.trips.sales_user_id`.
+>
+> **Foto outlet (FR-PERF-03) sengaja tidak ada.** Backend belum punya satu pun jalur
+> penyimpanan berkas (TECH_DEBT T-13), jadi setiap field foto akan dijamin kosong.
+> Halaman rinciannya menyebutkan itu alih-alih memajang galeri kosong yang terbaca sebagai
+> gagal muat — keputusan yang sama dengan layar biaya di mobile (T-17).
+>
+> **Ekspor (tombol di wireframe OWNER_FLOW §F-18) tidak dibuat**: ia milik UC-O-26 yang
+> belum ada, dan tombol yang tidak melakukan apa-apa lebih buruk daripada tombol yang
+> belum muncul.
 
 #### UC-O-24: Lihat Audit Log
 
@@ -1104,7 +1143,7 @@ satu-satunya yang boleh memindahkan stok antar lokasi secara manual. Di luar itu
 | **Exception E1 — Sebagian sumber gagal** | Kartu tetap dirender dengan "—". |
 | **Permission** | `dashboard:view_warehouse` |
 | **Endpoint** | `GET /dashboard/warehouse` (§14.2) |
-| **Status** | 🟡 SEBAGIAN — backend jalan, layar belum |
+| **Status** | ✅ TERSEDIA (13 Agu 2026) — layar `/warehouse/dashboard`, layar PERTAMA yang dibangun **tanpa route mock**. Di atas ringkasannya ada **banner antrean** (top-up `PENDING` + trip `PLANNED` yang menunggu vannya dimuat) yang dirakit di lapisan `app` dari fitur lain — angkanya memang bukan bagian §14.2, dan `features/*` dilarang saling impor |
 
 #### UC-W-02: Catat Batch Produksi
 
@@ -1123,7 +1162,7 @@ satu-satunya yang boleh memindahkan stok antar lokasi secara manual. Di luar itu
 | **Exception E2 — Gagal membangkitkan `doc_no`** | **500 `DOC_NO_GENERATION_FAILED`**; seluruh transaksi dibatalkan sehingga tidak ada batch tanpa nomor. |
 | **Permission** | `stock:movement` (tulis), `stock:view` (baca riwayat) |
 | **Endpoint** | `POST /production-batches`, `GET /production-batches` (§5.1) |
-| **Status** | 🟡 SEBAGIAN |
+| **Status** | ✅ TERSEDIA (13 Agu 2026) — layar `/warehouse/production-batches`. Layar MENYEBUT efek sampingnya sebelum disimpan ("menambah stok baik sebanyak … di Gudang Utama"): staf yang mengira ini sekadar buku catatan tidak akan mengerti kenapa saldo berubah. Kode batch **diusulkan, bukan dipaksakan** (`SNJ-0813`) — backend menuntutnya terisi tetapi tidak menentukan bentuknya, dan isian kosong memaksa staf mengarang kode berbeda tiap hari padahal kode itulah yang dicocokkan ke fisik |
 
 #### UC-W-03: Catat Pergerakan Stok Manual
 
@@ -1141,7 +1180,7 @@ satu-satunya yang boleh memindahkan stok antar lokasi secara manual. Di luar itu
 | **Exception E2 — Izin ini tidak diberikan ke sales** | Disengaja. Sales memindahkan stok hanya lewat dokumen yang punya jejak (quotation, titip, cargo) — bukan lewat pintu bebas yang bisa dipakai mengarang mutasi. |
 | **Permission** | `stock:movement` |
 | **Endpoint** | `POST /stock/movements`, `GET /stock/movements` (§5.2) |
-| **Status** | 🟡 SEBAGIAN |
+| **Status** | ✅ TERSEDIA (13 Agu 2026) — layar `/warehouse/stock/movements`. Formnya mengikuti **MAKSUD, bukan enum backend**: staf memilih "Pindah lokasi / Barang masuk / Penyesuaian tambah…", lalu hanya isian lokasi yang relevan yang muncul — sehingga kombinasi bertentangan (`IN` dengan hanya lokasi asal) tak bisa diketik. `refType` dikunci `MANUAL` dan tidak ditanyakan: sepuluh nilai lain menerbitkan dokumennya sendiri ber-`refId`, sedangkan jalur ini selalu ber-`refId` null, jadi memilihnya melahirkan baris riwayat yang mengaku berasal dari dokumen yang tak pernah ada |
 
 #### UC-W-04: Lihat Saldo Stok per Lokasi & Kondisi
 
@@ -1158,7 +1197,7 @@ satu-satunya yang boleh memindahkan stok antar lokasi secara manual. Di luar itu
 | **Exception E1 — Produk tanpa saldo** | Ditampilkan sebagai 0, bukan disembunyikan: "nol" adalah jawaban yang berguna di layar stok. |
 | **Permission** | `stock:view` |
 | **Endpoint** | `GET /stock/balances`, `GET /stock/balances/summary` (§5.3) |
-| **Status** | 🟡 SEBAGIAN |
+| **Status** | ✅ TERSEDIA (13 Agu 2026) — layar `/warehouse/stock/balances`, **BACA-SAJA tanpa satu pun Server Action**: saldo adalah AKIBAT dari batch, muat van, penjualan, opname, dan mutasi, dan `StockMovementService` satu-satunya pintu perubahannya — tombol "ubah saldo" di sana akan jadi jalur mutasi kedua |
 
 #### UC-W-05: Pantau Produk Stok Menipis
 
@@ -1174,7 +1213,7 @@ satu-satunya yang boleh memindahkan stok antar lokasi secara manual. Di luar itu
 | **Exception E1 — Ambang belum diisi** | Produk itu tidak pernah muncul di daftar. Layar produk perlu menandai produk tanpa ambang, karena diam bukan berarti aman. |
 | **Permission** | `stock:view` |
 | **Endpoint** | `GET /stock/balances/low-stock` (§5.3) |
-| **Status** | 🟡 SEBAGIAN |
+| **Status** | ✅ TERSEDIA (13 Agu 2026) — **bukan layar tersendiri**: bannernya didatangkan ke ATAS `/warehouse/stock/balances` (pola `/owner/outlets`). Daftar saldo diurut backend, bukan menurut kegentingan, jadi produk yang hampir habis bisa terkubur di halaman ketiga justru saat ia paling perlu dilihat. Tiga keadaan dibedakan: gagal dimuat tetap MENGAKU tidak tahu, kosong berarti semua di atas ambang |
 
 #### UC-W-06: Stock Opname Gudang
 
@@ -1192,7 +1231,7 @@ satu-satunya yang boleh memindahkan stok antar lokasi secara manual. Di luar itu
 | **Exception E1 — Selisih sangat besar** | Tidak diblokir, tetapi tercatat apa adanya dan terlihat owner. Opname yang menolak angka mengejutkan akan mendorong orang membulatkan angkanya. |
 | **Permission** | `stock:opname` (tulis), `stock:view` (baca riwayat) |
 | **Endpoint** | `POST /stock/opnames`, `GET /stock/opnames` (§5.4) |
-| **Status** | 🟡 SEBAGIAN |
+| **Status** | ✅ TERSEDIA (13 Agu 2026) — layar `/warehouse/stock/opnames`. **Isian kosong BUKAN nol**: baris yang terlewat dihitung akan MENGHAPUS seluruh saldonya, jadi Simpan menolak selama masih ada baris kosong. Selisih dipajang lewat `computeOpnameDiscrepancies` di `@anekasnack/calc`, tidak dihitung ulang di layar |
 
 #### UC-W-07: Lihat Riwayat Pergerakan & Opname
 
@@ -1206,7 +1245,7 @@ satu-satunya yang boleh memindahkan stok antar lokasi secara manual. Di luar itu
 | **Alternative Flow A — Baris `MANUAL`** | `docNo`-nya null; yang terbaca adalah keterangan yang diketik pencatatnya. Karena itulah keterangan pada UC-W-03 penting. |
 | **Permission** | `stock:view` |
 | **Endpoint** | `GET /stock/movements`, `GET /stock/opnames` (§5.2, §5.4) |
-| **Status** | 🟡 SEBAGIAN |
+| **Status** | ✅ TERSEDIA (13 Agu 2026) — riwayatnya hidup di dua layar yang sama dengan pencatatannya (`/warehouse/stock/movements` dan `/warehouse/stock/opnames`), bukan di layar "riwayat" tersendiri: yang dicari staf setelah mencatat adalah barisnya sendiri |
 
 #### UC-W-09: Muat Van H-1 (Van Loading)
 
@@ -1244,7 +1283,7 @@ satu-satunya yang boleh memindahkan stok antar lokasi secara manual. Di luar itu
 | **Exception E1 — Trip sudah `CLOSED`** | **422 `TRIP_NOT_ACTIVE`**. Opname van harus mendahului penutupan (UC-O-17). |
 | **Permission** | `stock:opname` |
 | **Endpoint** | `POST /stock/opnames` dengan `tripId` (§5.4) |
-| **Status** | 🟡 SEBAGIAN — endpoint sudah menerima `tripId`; layarnya belum ada |
+| **Status** | ✅ TERSEDIA (13 Agu 2026) — di layar `/warehouse/stock/opnames`: isian trip muncul **hanya bila lokasinya bertipe `VAN`**, dan pilihannya disaring lagi ke trip yang memakai van ITU (`vanLocationId`). Sebelum layar ini ada, van yang sudah dimuat tak bisa dikosongkan lewat UI mana pun, sehingga trip buntu di langkah terakhirnya (tutup trip menuntut saldo van nol) |
 
 #### UC-W-11: Kembalikan Sisa Stok Van ke Gudang
 
@@ -1261,7 +1300,7 @@ satu-satunya yang boleh memindahkan stok antar lokasi secara manual. Di luar itu
 | **Exception E1 — Saldo van belum nol saat penutupan** | Penutupan trip ditolak (UC-O-17 E1). |
 | **Permission** | `stock:movement` |
 | **Endpoint** | `POST /stock/movements` (§5.2) |
-| **Status** | 🟡 SEBAGIAN |
+| **Status** | ✅ TERSEDIA (13 Agu 2026) — di layar `/warehouse/stock/movements`, lewat maksud "Pindah lokasi" (van → gudang) dan "Penyesuaian kurang" (hapus buku `SPOILED`). Bersama UC-W-10 inilah yang membuat trip bisa ditutup: sebelum kedua layar itu ada, van yang sudah dimuat tak bisa dikosongkan lewat UI mana pun |
 
 #### UC-W-12: Kirim Cargo ke Titik Rute
 
@@ -1277,11 +1316,12 @@ satu-satunya yang boleh memindahkan stok antar lokasi secara manual. Di luar itu
 | **Post-condition** | (1) `CargoShipment` tercatat dengan `doc_no` `CG-MMyy-NNNNNN`, status `IN_TRANSIT`. (2) Movement gudang → `CARGO_IN_TRANSIT`. (3) Bila menyebut `topupRequestId`, permintaan itu menjadi `FULFILLED`/`PARTIALLY_FULFILLED`. |
 | **Main Flow** | 1. Staf membuka Cargo → Tambah.<br/>2. Mengisi ekspedisi, nomor resi, loket tujuan, berat total, dan daftar muat per bungkus.<br/>3. `POST /cargo/shipments`.<br/>4. Stok berpindah ke lokasi transit — **tidak lagi terhitung sebagai stok gudang**, dan belum terhitung sebagai stok van. |
 | **Alternative Flow A — Memenuhi sebagian** | Jumlah yang dikirim boleh kurang dari yang diminta; permintaannya menjadi `PARTIALLY_FULFILLED`. Gudang yang menetapkan tujuan sebenarnya, karena gudang yang tahu loket mana yang dilayani ekspedisinya. |
+| **Alternative Flow B — Melihat apa yang benar-benar diterima (21 Agu 2026)** | Halaman rincian `/warehouse/cargo/[id]` memajang packing list bersanding dengan jumlah terima per (produk, kondisi) berikut `variance`. **Empat keadaan dipisah, bukan tiga**: belum diambil · terima TAK TERCATAT · terima cocok · N selisih. Yang kedua dan ketiga sama-sama berarti "tak ada selisih yang terlihat", tetapi yang satu karena sudah dihitung dan yang satu karena tak pernah dihitung — dan gudang yang mencari barang hilang butuh persis pembedaan itu. Kiriman yang diambil sebelum `trip.cargo_pickup_items` ada masuk ke keadaan kedua (`receivedItems` **null**, bukan array kosong). |
 | **Exception E1 — Stok tidak cukup** | **422 `STOCK_INSUFFICIENT`**. |
 | **Exception E2 — Tidak ada status `ARRIVED`** | Disengaja: gudang tidak punya cara mengetahui kapan barang tiba. Statusnya langsung `PICKED_UP` saat sales mengambilnya (UC-S-18). |
-| **Permission** | `cargo:create` (kirim), `cargo:read` (lihat) |
-| **Endpoint** | `POST /cargo/shipments`, `GET /cargo/shipments` (§6.2) |
-| **Status** | ✅ TERSEDIA (12 Agu 2026) — layar `/warehouse/cargo`. Panel buat-cargo menerima `?topupRequestId=` dari kotak masuk dan menurunkan packing list-nya dari permintaan itu, tetap dapat disunting |
+| **Permission** | `cargo:create` (kirim), `cargo:read` (lihat semua) / `cargo:read_own` (sales, tersaring ke tripnya sendiri sejak 21 Agu 2026) |
+| **Endpoint** | `POST /cargo/shipments`, `GET /cargo/shipments`, `GET /cargo/shipments/{id}` (§6.2) |
+| **Status** | ✅ TERSEDIA (12 Agu 2026; rincian + selisih terima 21 Agu 2026) — layar `/warehouse/cargo` + `/warehouse/cargo/[id]`. Panel buat-cargo menerima `?topupRequestId=` dari kotak masuk dan menurunkan packing list-nya dari permintaan itu, tetap dapat disunting. Rincian dibuat sebagai HALAMAN, bukan panel `?shipment=`: bentuk lama membacanya dari respons daftar yang kebetulan sudah dimuat, sehingga kiriman di luar halaman yang sedang dibuka tak bisa ditampilkan sama sekali dan tautan yang dikirim ke staf lain diam-diam membuka daftar tanpa panel |
 
 #### UC-W-13: Tanggapi Permintaan Top-up
 
@@ -1325,7 +1365,7 @@ menggandakan data**. Itulah sebabnya hampir semua mutasi di sini idempoten.
 | **Post-condition** | Murni baca, seluruhnya dari SQLite lokal. |
 | **Main Flow** | 1. Sales membuka tab Produk.<br/>2. Daftar dibaca dari cache lokal, bukan jaringan.<br/>3. Saat outlet dipilih, harga yang tampil adalah harga **efektif** untuk outlet itu. |
 | **Alternative Flow A — Outlet tanpa golongan harga** | Harga jatuh balik ke `product.basePrice`. |
-| **Alternative Flow B — Kenapa sales tidak memegang `price_code:read`** | `/sync/pull` mengirim harga yang **sudah diratakan** server per (outlet, produk). Sales tidak perlu — dan tidak boleh — melihat daftar golongan harga beserta aturannya. |
+| **Alternative Flow B — Kenapa sales tidak memegang `price_code:read`** | `/sync/pull` mengirim **item price code ber-id anonim** (`priceCodeItems`: `priceCodeId` + `productId` + `price`) beserta `priceCodeId` pada tiap outlet — **tanpa kode, nama, maupun keterangan golongan harganya**, dan hanya price code yang benar-benar dipakai outlet yang ikut terkirim. Maksudnya TIDAK berubah: sales tidak perlu — dan tidak boleh — melihat daftar golongan harga beserta aturannya; yang dibutuhkan aplikasi hanya kunci untuk memasangkan outlet dengan angkanya. **Diperbarui 15 Agu 2026:** sebelumnya server mengirim harga yang sudah DIRATAKAN per (outlet, produk). Bentuk itu berukuran (jumlah outlet × jumlah produk) — ribuan baris tiap sinkron di jaringan pelosok — sehingga diganti bentuk price code yang berukuran puluhan. Konsekuensinya aturan fallback §4.6 kini diterapkan ulang di perangkat lewat `@anekasnack/calc` yang ber-test, sedangkan server tetap satu-satunya kebenaran aturannya (Alt Flow A di atas tetap berlaku apa adanya). |
 | **Exception E1 — Cache kosong (belum pernah sinkron)** | Layar mengarahkan ke Sinkron, bukan menampilkan daftar kosong yang terbaca sebagai "tidak ada produk". |
 | **Permission** | `product:read` |
 | **Endpoint** | (lokal; sumbernya `GET /sync/pull` §15.1) |
@@ -1341,15 +1381,16 @@ menggandakan data**. Itulah sebabnya hampir semua mutasi di sini idempoten.
 | **Tujuan** | Mengisi cache lokal dengan bekal kerja satu trip dalam **satu** perjalanan jaringan. |
 | **Trigger** | Aplikasi dibuka, sinkronisasi otomatis, atau tombol Sinkron. |
 | **Pre-condition** | Ada sinyal dan sesi masih sah. |
-| **Post-condition** | Cache SQLite berisi: produk, outlet yang ditugaskan, harga efektif per (outlet, produk), trip aktif beserta susunan rutenya, invoice beredar, dan piutang — **semuanya pada satu `syncedAt` yang sama**. (Saldo kredit dicabut 14 Agu 2026.) |
+| **Post-condition** | Cache SQLite berisi: produk aktif, outlet yang ditugaskan, **item price code** (bukan lagi harga yang sudah diratakan per outlet×produk), trip aktif beserta susunan rutenya, invoice beredar **beserta baris & nama outletnya**, dan piutang — **semuanya pada satu `syncedAt` yang sama**. (Saldo kredit dicabut 14 Agu 2026.) |
 | **Main Flow** | 1. Aplikasi memanggil `GET /sync/pull?since=<syncedAt terakhir>`.<br/>2. Server mengembalikan potret yang konsisten pada satu titik waktu.<br/>3. Aplikasi menulisnya ke SQLite dan menyimpan `syncedAt` baru. |
-| **Alternative Flow A — Kenapa satu agregat, bukan tujuh endpoint** | Bekal kerja satu trip terbatas dan saling terkait; tujuh panggilan berarti tujuh titik gagal dan tujuh potret dengan waktu berbeda — invoice bisa merujuk outlet yang belum ikut terunduh. Kompromi yang diterima: `since` bersifat global, tanpa kursor per koleksi. |
+| **Alternative Flow A — Kenapa satu agregat, bukan tujuh endpoint** | Bekal kerja satu trip terbatas dan saling terkait; tujuh panggilan berarti tujuh titik gagal dan tujuh potret dengan waktu berbeda — invoice bisa merujuk outlet yang belum ikut terunduh. Kompromi yang diterima: `since` bersifat global, tanpa kursor per koleksi. **Itu jugalah sebabnya `outletsAssigned` merupakan GABUNGAN** outlet di rute trip aktif ∪ outlet yang masih punya tagihan beredar milik sales ini — tagihan tanpa nama di layar piutang offline persis kelas cacat yang ingin dicegah bentuk agregat. |
 | **Alternative Flow B — Sinkronisasi pertama** | Tanpa `since` → seluruh potret ditarik. |
+| **Alternative Flow C — `since` diterima, tetapi tidak menyaring** | Server **selalu** mengirim potret penuh, juga saat `since` diisi (§15.1). Keputusan sadar, bukan delta yang belum jadi: delta menuntut `updated_at` yang terawat di **setiap** tabel sumber PLUS tombstone untuk baris yang dihapus, dan tanpa keduanya perubahan di tabel yang luput tidak pernah sampai sementara produk yang dinonaktifkan menetap selamanya di ponsel — keduanya **tanpa satu pun tanda di layar**. Klien tetap mengirim `since` sejak sekarang supaya delta bisa ditegakkan kelak tanpa mengubah bentuk respons. |
 | **Exception E1 — Jaringan mati** | Aplikasi tetap bekerja dari cache yang ada. Layar Sinkron menampilkan **kapan** terakhir berhasil — data lapangan selalu berumur, dan umurnya harus terlihat. |
 | **Exception E2 — Sesi kedaluwarsa** | Ditangani UC-G-02 (refresh single-flight), bukan dengan memaksa login ulang. |
 | **Permission** | (terautentikasi) |
-| **Endpoint** | `GET /sync/pull` (§15.1) — **BELUM ADA** di backend |
-| **Status** | 🟡 SEBAGIAN — mesin sinkronisasi & cache mobile sudah ada dan ber-test; controllernya belum ditulis (TECH_DEBT T-3), jadi mode mock memintasnya. **Modul Trip TIDAK menunggu utang ini** (13 Agu 2026): layar §6/§12 membaca per-endpoint lewat `features/trip/api` memakai izin yang memang sudah dipegang sales. Saat perakit pull akhirnya dibuat, `activeTrip` WAJIB memakai `TripService.findCurrentForSales` yang sama — bukan definisi "trip aktif" kedua |
+| **Endpoint** | `GET /sync/pull` (§15.1) |
+| **Status** | ✅ TERSEDIA (15 Agu 2026, melunasi TECH_DEBT T-3) — perakitnya di `snack-platform`, seluruh datanya lewat interface `-client` tanpa menyentuh tabel modul lain. `activeTrip` memakai `TripClient.findCurrentForSales` yang SAMA, bukan definisi "trip aktif" kedua. **Yang tetap berlaku sesudahnya:** modul Trip di mobile tetap membaca per-endpoint lewat `features/trip/api` (pull tidak menggantikannya, dan empat tabel dokumen lapangan tidak ikut di paket ini), dan jalur baris optimistic (`insertPending`/`prunePending`) tetap dibutuhkan — ia menjawab "apa yang sudah saya catat tapi belum terkirim", pertanyaan yang berbeda dari pull. **Batas ketelitian:** `outstandingInvoices` & `receivables` masih kosong sampai penerbitan invoice mendarat (T-2) |
 
 #### UC-S-03: Bekerja Offline & Kirim Antrian Outbox
 
@@ -1369,9 +1410,11 @@ menggandakan data**. Itulah sebabnya hampir semua mutasi di sini idempoten.
 | **Exception E1 — Server menolak 4xx (mis. stok kurang)** | Ditandai perlu ditinjau, **bukan** dicoba ulang lima kali. Penolakan 4xx tidak akan membaik dengan diulang. |
 | **Exception E2 — Muatan antrean rusak** | Dilempar sebagai `PermanentDispatchError` → langsung `needs_review`, tanpa menghabiskan jatah percobaan yang pasti gagal. |
 | **Exception E3 — Dikirim dua kali karena jaringan putus di tengah** | Server mengembalikan jawaban yang tersimpan (200/201 dengan badan yang sama). Aplikasi tidak menggandakan data lokal. |
+| **Alternative Flow E — Sales salah mencatat (21 Agu 2026)** | Entri antrean bisa **DIBATALKAN**, lalu dicatat ulang lewat layar asalnya. Bentuknya batal-lalu-catat-ulang, **BUKAN pengeditan payload**: `idempotencyKey` lahir bersama entrinya dan merupakan janji kepada server bahwa percobaan berikutnya membawa badan yang SAMA — mengubah isi sambil mempertahankan kuncinya membuat server mengembalikan respons percobaan pertama untuk badan yang berbeda, sedangkan mengganti kuncinya membuang satu-satunya pengaman duplikat. Sebelum ini tab Sinkron baca-saja, dan saran "catat ulang saja" justru menggandakan: entri lamanya tetap mengantre. |
+| **Alternative Flow F — "Coba lagi" hanya untuk entri MACET** | Entri yang menunggu memang akan dicoba sendiri; tombol yang menjanjikan sesuatu yang toh terjadi membuat sales mengira antreannya macet. Percobaan ulang **tidak mengganti `idempotencyKey`** — kunci yang sama itulah yang membuatnya aman, dan cache idempotency backend hanya menyimpan respons 2xx sehingga percobaan yang gagal tak meninggalkan jejak yang menelan kiriman berikutnya. |
 | **Permission** | (mengikuti izin tiap endpoint tujuannya) |
 | **Endpoint** | §15.2, §15.3 — endpoint mutasi biasa + `X-Idempotency-Key` |
-| **Status** | 🟡 SEBAGIAN — outbox, `pushOutbox`, dan penanganan galat permanen sudah ada & ber-test. Empat entity §6 (`TOPUP_REQUEST`, `CARGO_PICKUP`, `TITIP`, `TITIP_PICKUP`) ditambahkan 13 Agu 2026 dan sudah punya layar pemakainya; sisanya (penjualan) masih menunggu T-2 |
+| **Status** | 🟡 SEBAGIAN — outbox, `pushOutbox`, dan penanganan galat permanen sudah ada & ber-test. Empat entity §6 (`TOPUP_REQUEST`, `CARGO_PICKUP`, `TITIP`, `TITIP_PICKUP`) ditambahkan 13 Agu 2026 dan sudah punya layar pemakainya; **tab Sinkron jadi penuh 21 Agu 2026** (ringkasan isi tiap entri dalam bahasa orang yang mencatatnya + Batalkan + Coba lagi, usecase `core/usecases/{cancel,retry}-mutation.ts`); sisanya (penjualan) masih menunggu T-2 |
 
 #### UC-S-04: Lihat Dashboard Sales
 
@@ -1380,14 +1423,29 @@ menggandakan data**. Itulah sebabnya hampir semua mutasi di sini idempoten.
 | **ID** | UC-S-04 |
 | **Nama** | Lihat Dashboard Sales |
 | **Aktor Primer** | Sales Staff |
-| **Tujuan** | Mengetahui capaian hari ini: sudah berapa outlet dikunjungi, berapa penjualan, berapa tertagih. |
+| **Tujuan** | Mengetahui keadaan TRIP yang sedang dijalani: sudah berapa outlet didatangi, berapa yang keluar dari van, berapa tertagih, berapa kas di tangan, dan apa yang masih menunggu dikerjakan. |
 | **Pre-condition** | Punya `dashboard:view_sales`. |
-| **Main Flow** | 1. Sales membuka dashboard.<br/>2. Ditampilkan: kunjungan hari ini vs rencana rute, penjualan, penagihan, biaya, dan jumlah antrean yang belum terkirim. |
-| **Alternative Flow A — Saat offline** | Angka dihitung dari cache lokal dan diberi keterangan "belum tersinkron", bukan disembunyikan. |
-| **Exception E1 — Tidak ada trip aktif** | Keadaan kosong yang menjelaskan bahwa trip belum dimulai. |
-| **Permission** | `dashboard:view_sales` |
-| **Endpoint** | `GET /dashboard/sales` (§14.3) — **BELUM ADA** |
-| **Status** | ⏳ BELUM ADA |
+| **Main Flow** | 1. Sales membuka aplikasi; Beranda adalah tab **pertama** (Beranda · Trip · Sinkron · Profil).<br/>2. `GET /dashboard/sales` — **tanpa parameter apa pun**; identitas salesnya dari TOKEN.<br/>3. Ditampilkan: trip yang sedang dijalani (rute, hari ke-berapa), uang trip ini (penjualan, penagihan, kas di tangan, biaya), tagihan (piutang lintas trip + utang baru dari trip ini), kunjungan (outlet rute yang sudah didatangi berbanding jumlah outlet rute, plus angka hari ini), dan sisa outlet.<br/>4. Muatan van dibaca TERPISAH dari modul stok (`GET /stock/balances?locationId=`) lalu di-cache; Beranda memajang ringkasannya per kondisi beserta peringatan produk yang hampir habis.<br/>5. Pekerjaan yang menunggu — cargo siap diambil, top-up belum ditanggapi, titipan masih di loket — didatangkan sebagai baris yang menuju layarnya masing-masing. |
+| **Alternative Flow A — Saat offline** | Respons terakhir **di-cache ke SQLite**, jadi angka yang tampil adalah angka terakhir yang diketahui, berlabel "belum tersinkron" — bukan layar kosong. Sales bekerja di daerah tanpa sinyal; dashboard yang hilang saat itu adalah dashboard yang hilang justru ketika dibutuhkan. Muatan van pun tersimpan lokal, sehingga isi van tetap terbaca saat menawarkan barang di depan outlet. |
+| **Alternative Flow B — Hanya SATU pecahan di layar** | Kunjungan dipajang `outletsVisited/routeOutletCount`, keduanya se-trip; angka hari ini ditulis POLOS tanpa penyebut. Pecahan yang pembilangnya harian dan penyebutnya se-trip ("3 dari 30" pada sales yang sudah mendatangi 15 outlet) bukan sekadar membingungkan — ia salah, dan itulah yang membuat `?period=` dicabut 19 Agu 2026. |
+| **Alternative Flow C — Kunjungan ke outlet di luar rute** | Sisa outlet dihitung sebagai **selisih himpunan** rute vs yang sudah dikunjungi, dan `outletsVisited` adalah IRISAN dengan rute — bukan pengurangan dua angka. Outlet baru (UC-S-05) yang dilayani tidak boleh mengurangi sisa rute yang belum satu pun disentuh. Invarian yang dijaga: `outletsVisited + outletsToVisit == routeOutletCount`. |
+| **Alternative Flow D — Angka yang saling MEMUAT** | `cashOnHand` adalah bagian tunai dari `totalCollected`; `newDebt` adalah bagian dari `outstandingReceivablesOutlets` yang lahir di trip ini. Kartunya menyebut hubungan itu — dua angka bersebelahan yang saling memuat akan dijumlahkan pembacanya bila tidak dikatakan. |
+| **Exception E1 — Tidak ada trip aktif** | Angka-angka trip bernilai 0 dan layar menampilkan keadaan kosong yang **menjelaskan trip belum dimulai**, bukan deretan nol polos. Piutang TETAP ditampilkan — ia saldo lintas trip, bukan angka trip. |
+| **Exception E2 — Angka yang masih nol** | Penjualan, penagihan, kas, dan utang baru bernilai 0 selama sisi tulis penjualan belum ada (TECH_DEBT T-2). Layar mengatakan sebabnya, dan keterangan itu **hilang sendiri** begitu salah satu angkanya terisi. |
+| **Permission** | `dashboard:view_sales`; muatan van memakai `stock:view` yang memang sudah dipegang sales (V003). |
+| **Endpoint** | `GET /dashboard/sales` (§14.3) — **TERSEDIA (15 Agu 2026, dirombak 19 Agu 2026)**; muatan van lewat `GET /stock/balances?locationId=` (§5.3) |
+| **Layar** | mobile — tab **Beranda**, dengan tautan ke Rencana kunjungan, Muatan van, dan Ajukan top-up |
+| **Status** | ✅ TERSEDIA |
+
+> **Jumlah antrean outbox sengaja TIDAK ada di dashboard ini** — baris "jumlah antrean yang
+> belum terkirim" pada Main Flow versi lama dibuang 15 Agu 2026. Angka itu murni lokal di
+> perangkat dan mustahil diketahui server, jadi menaruhnya di respons §14.3 hanya melahirkan
+> angka kedua yang bisa berselisih dengan tab Sinkron di aplikasi yang sama. Yang berhak
+> menjawabnya satu tempat: SQLite, lewat tab Sinkron (UC-S-03).
+
+> **Owner juga berhak memanggil endpoint ini** (ia memegang seluruh izin) dan menerima
+> dashboard atas dirinya sendiri — nol, tanpa trip. Bukan lubang: menolaknya menuntut gating
+> lewat NAMA PERAN, sedangkan seluruh sistem ini menggating lewat izin granular.
 
 #### UC-S-05: Daftarkan Outlet Baru dari Lapangan
 
@@ -1435,7 +1493,7 @@ cetak dokumen → checkout**. Pembayaran (UC-S-11) sengaja berdiri di luar uruta
 | **Exception E4 — Mencatat transaksi pada activity `CLOSED`** | Ditolak. Outlet yang tertutup tidak menerima barang maupun membayar; mengizinkannya membuat `CLOSED` kehilangan arti. |
 | **Permission** | `activity:create` |
 | **Endpoint** | `POST /activities` (§7.1) |
-| **Status** | ⏳ BELUM ADA |
+| **Status** | ⏳ BELUM ADA — sisi TULIS-nya yang belum (T-2). **Sisi BACA-nya sudah dipakai sejak 19–21 Agu 2026**: layar Rencana kunjungan di mobile (`trip/outlets`) menandai outlet yang sudah dikunjungi dari `GET /activities?tripId=` (§7.5, `activity:read` yang memang dipegang sales). Penandanya dihitung `visit-status.ts` yang SAMA dengan kartu Beranda — dua cara menghitung berarti dua angka yang berselisih tanpa ada yang tampak salah |
 
 > **Metrik yang harus hati-hati.** Karena satu outlet bisa punya beberapa activity dalam
 > satu trip, *"berapa outlet dikunjungi hari ini"* dihitung sebagai outlet **berbeda**
@@ -1691,14 +1749,15 @@ cetak dokumen → checkout**. Pembayaran (UC-S-11) sengaja berdiri di luar uruta
 | **Tujuan** | Memindahkan barang kiriman ekspedisi ke van, sehingga ia terhitung sebagai muatan yang boleh dijual. |
 | **Trigger** | Sales tiba di loket tujuan. |
 | **Pre-condition** | Punya `cargo:pickup`; ada pengiriman berstatus `IN_TRANSIT`. |
-| **Post-condition** | (1) Pengiriman berstatus `PICKED_UP`. (2) Movement `CARGO_IN_TRANSIT` → van, `refType = CARGO_PICKUP`. |
+| **Post-condition** | (1) Pengiriman berstatus `PICKED_UP`. (2) Movement `CARGO_IN_TRANSIT` → van, `refType = CARGO_PICKUP`. (3) **Jumlah yang benar-benar diterima TERSIMPAN** per (produk, kondisi) di `trip.cargo_pickup_items`, berikut `shippedQty` dan `variance` (21 Agu 2026). |
 | **Main Flow** | 1. Sales membuka Cargo, memilih pengiriman yang menunggu.<br/>2. Mencocokkan fisik terhadap daftar muat.<br/>3. `POST /cargo/shipments/{id}/pickup` dengan kunci idempotensi. |
 | **Alternative Flow A — Van sudah penuh** | Sisanya dititipkan (UC-S-19), bukan dipaksakan masuk. |
 | **Alternative Flow B — Tidak ada status `ARRIVED`** | Disengaja: tidak ada pihak yang bisa memberitahu sistem kapan barang tiba di loket. Yang teramati adalah pengambilannya. |
+| **Alternative Flow C — Fisik tidak sama dengan surat jalan** | Yang dicatat adalah yang benar-benar naik van. Per (produk, kondisi): `TRANSFER` transit→van sebesar `min(dikirim, diterima)`, lalu **`ADJUSTMENT` ber-`refType` `CARGO_PICKUP` untuk selisihnya** — kelebihan MASUK ke van, kekurangan KELUAR dari transit. Membesarkan transfernya BUKAN pilihan: lokasi transit hanya satu untuk seluruh sistem dan saldonya menumpuk lintas-kiriman tanpa sekat, jadi memindahkan lebih banyak daripada yang dikirim memakan jatah kiriman lain yang masih di jalan — dan bila tak ada kiriman lain, gerakannya gagal `STOCK_INSUFFICIENT`, sehingga sales tak bisa mencatat kenyataan. |
 | **Exception E1 — Pengiriman sudah diambil** | Ditolak; layar menyegarkan statusnya. |
-| **Permission** | `cargo:pickup` — izin **baru**; kontrak lama tidak menyebut izin apa pun untuk endpoint ini |
+| **Permission** | `cargo:pickup` — izin **baru**; kontrak lama tidak menyebut izin apa pun untuk endpoint ini. Sisi BACA-nya `cargo:read_own` sejak 21 Agu 2026 (sebelumnya `cargo:read`, yang tidak menyaring per-pemilik) |
 | **Endpoint** | `POST /cargo/shipments/{id}/pickup` (§6.2) |
-| **Status** | ✅ SELESAI (13 Agu 2026) — layar `apps/mobile` Trip → Ambil cargo; usecase `core/usecases/pickup-cargo.ts` (ber-test). Jumlah diterima boleh berbeda dari yang dikirim: yang dicatat adalah apa yang benar-benar naik van, bukan apa yang tertulis di surat jalan |
+| **Status** | ✅ SELESAI (13 Agu 2026; selisih terima ditambahkan 21 Agu 2026) — layar `apps/mobile` Trip → Ambil cargo; usecase `core/usecases/pickup-cargo.ts` (ber-test). Layar memajang pecahan "50 dari 60 pcs diterima" **hanya bila kedua sisinya ada**; kiriman tanpa data terima MENGAKU tidak tahu. Kurang dan lebih tidak pernah dijumlahkan jadi satu angka bersih — +10 dan −10 pada dua produk menghasilkan 0, dan "0" pada kiriman yang punya DUA kesalahan hitung menyembunyikan tepat apa yang dicari |
 
 #### UC-S-19: Titip Barang
 
@@ -1717,7 +1776,7 @@ cetak dokumen → checkout**. Pembayaran (UC-S-11) sengaja berdiri di luar uruta
 | **Exception E1 — Stok asal tidak cukup** | **422 `STOCK_INSUFFICIENT`**. |
 | **Permission** | `titip:create` — izin **baru**; kontrak lama menuntut `stock:movement` yang tidak dimiliki sales — dan izin itu juga membuka `POST /stock/movements` manual |
 | **Endpoint** | `POST /stock/titips` (§6.4) |
-| **Status** | ✅ SELESAI (13 Agu 2026) — layar `apps/mobile` Trip → Titipan; usecase `core/usecases/create-titip.ts` (ber-test). Draf ber-BARIS seperti packing list gudang: beberapa baris untuk produk yang sama adalah bentuk yang benar (dua kardus), dan penggabungannya jadi movement per (produk, kondisi) tetap urusan backend |
+| **Status** | ✅ SELESAI (13 Agu 2026; drafnya diperbaiki 21 Agu 2026) — layar `apps/mobile` Trip → Titipan; usecase `core/usecases/create-titip.ts` (ber-test). Draf ber-BARIS seperti packing list gudang: beberapa baris untuk produk yang sama adalah bentuk yang benar (dua kardus), dan penggabungannya jadi movement per (produk, kondisi) tetap urusan backend. Perbaikan 21 Agu: baris baru **mewarisi setelan baris terakhir** (dan itu DIKATAKAN di layar), kendali massal muncul hanya sejak baris kedua, aksi yang membuang ketikan lewat dialog konfirmasi sedangkan yang hanya menimpa setelan tidak, dan riwayat dibatasi 5 kartu dengan judul yang menyebut berapa yang disembunyikan. Pesan penolakan skema kini lewat `core/validation.ts` — layar ini yang dulu memajang *"Too small: expected string to have >=1 characters"* kepada sales |
 
 #### UC-S-20: Ambil Barang Titipan
 
@@ -1783,11 +1842,13 @@ cetak dokumen → checkout**. Pembayaran (UC-S-11) sengaja berdiri di luar uruta
 | **Pre-condition** | Punya `stock:view`; trip `IN_PROGRESS`. |
 | **Post-condition** | Murni baca. |
 | **Main Flow** | 1. Sales membuka Muatan Van.<br/>2. Ditampilkan saldo per produk & kondisi pada lokasi van tripnya.<br/>3. Angka berkurang seiring penjualan dan bertambah seiring retur/top-up. |
-| **Alternative Flow A — Saat offline** | Dihitung dari cache lokal ditambah antrean yang belum terkirim, sehingga angkanya mencerminkan yang benar-benar ada di van — bukan yang terakhir diketahui server. |
+| **Alternative Flow A — Saat offline** | Dibaca dari cache lokal: responsnya ditulis TEMBUS ke SQLite setiap kali berhasil ditarik. Sales membuka daftar ini justru saat berdiri di depan outlet, yaitu saat sinyal paling sering tidak ada — layar kosong tanpa jaringan berarti menawarkan barang dari ingatan. **Van kosong dibedakan dari van yang belum tertarik**: keduanya menghasilkan daftar kosong, tetapi hanya yang kedua bisa diperbaiki sales sendiri lewat tarik-untuk-segarkan. |
+| **Alternative Flow B — `GOOD` tidak pernah digabung dengan `OBBF`/`SPOILED`** | Yang boleh ditawarkan ke outlet hanya `GOOD`; satu angka gabungan membuat sales menjanjikan barang yang tak boleh dijual — kesalahan yang baru ketahuan setelah kesepakatan dibuat di depan pemilik toko. |
+| **Alternative Flow C — Saldo MINUS dipajang apa adanya** | Ia hasil sah opname selisih kurang (§5.4) dan justru baris yang paling perlu dilaporkan ke gudang; membulatkannya ke nol menyembunyikan selisih yang sedang dicari orang. |
 | **Exception E1 — Tanpa `stock:view`** | **403 `PERMISSION_DENIED`**. Izin ini **baru diberikan** ke sales pada 11 Agu 2026; sebelumnya pembacaan stok van pasti gagal. |
 | **Permission** | `stock:view` |
-| **Endpoint** | `GET /stock/balances` (§5.3) |
-| **Status** | ⏳ BELUM ADA |
+| **Endpoint** | `GET /stock/balances?locationId=<van>` (§5.3) |
+| **Status** | ✅ SELESAI (19–21 Agu 2026) — layar `apps/mobile` Trip → Muatan van. **Dibaca dari modul STOK, bukan ditempelkan ke respons dashboard**: `snack-reporting` tidak perlu memikul dependensi baru ke `snack-stock` demi satu kartu (T-16), dan daftar barang yang diringkas jadi satu angka tak bisa dipakai menawarkan apa pun. `vanLocationId` datang dari cache trip; bila kosong (baris cache lama) layar DIAM alih-alih menebak lokasi — saldo lokasi yang salah lebih buruk daripada tidak ada saldo |
 
 ---
 
@@ -1860,6 +1921,7 @@ dilakukan aktor:
 | `/owner/users` | UC-O-12, UC-O-13, UC-G-04 | ✅ |
 | `/owner/trips` (+ `[id]`) | UC-O-16, UC-O-17 | ✅ (UC-O-18 live-monitor di luar cakupan, T-12) |
 | `/owner/forecast` | UC-O-21 | ✅ |
+| `/owner/performance` (+ `[userId]`) | UC-O-23 | ✅ |
 | `/owner/receivables` (+ `[outletId]`) | UC-O-20, UC-O-28, UC-O-29 | ✅ |
 | `/owner/invoices` | — (daftar penjualan se-perusahaan, T-4) | `under-construction` |
 | `/owner/reports` | UC-O-22 ✅, UC-O-26 ⏳ | sebagian: bagian FOC hidup, laporan lain menunggu modul reporting |
@@ -1871,19 +1933,39 @@ dilakukan aktor:
 | `/warehouse/stock/balances` | UC-W-04, UC-W-05 | ✅ |
 | `/warehouse/stock/opnames` | UC-W-06, UC-W-10 | ✅ |
 | `/warehouse/trips` (+ van-loadings) | UC-W-09 | ✅ |
-| `/warehouse/cargo` | UC-W-12 | ✅ |
+| `/warehouse/cargo` (+ `[id]`) | UC-W-12 | ✅ (rincian + selisih terima, 21 Agu 2026) |
 | `/warehouse/topup-requests` | UC-W-13 | ✅ |
+| mobile — tab Beranda | UC-S-04 | ✅ |
 | mobile — tab Produk | UC-S-01 | ✅ |
-| mobile — tab Sinkron | UC-S-02, UC-S-03 | ✅ |
-| mobile — tab Trip (+ biaya, top-up, titip, ambil cargo) | UC-S-16, UC-S-19 | ✅ |
-| mobile — sisanya | UC-S-04…UC-S-23 | belum ada layarnya |
+| mobile — tab Sinkron | UC-S-02, UC-S-03 | ✅ (Batalkan & Coba lagi, 21 Agu 2026) |
+| mobile — tab Trip | UC-S-24 | ✅ |
+| mobile — Trip → Biaya trip | UC-S-16 | ✅ (tanpa foto struk, T-17) |
+| mobile — Trip → Ajukan top-up | UC-S-17 | ✅ |
+| mobile — Trip → Ambil cargo | UC-S-18 | ✅ |
+| mobile — Trip → Titipan | UC-S-19, UC-S-20 | ✅ |
+| mobile — Trip → Muatan van | UC-S-23 | ✅ (19–21 Agu 2026) |
+| mobile — Trip → Rencana kunjungan | UC-S-06 (sisi BACA saja) | 🟡 penanda kunjungan terbaca; mencatat kunjungan menunggu T-2 |
+| mobile — tab Profil + Setelan | — (identitas, keadaan perangkat, keluar; tema/ukuran teks/sinkron otomatis/hapus data lokal) | ✅ (19 Agu 2026) |
+| mobile — sisanya | UC-S-05, UC-S-07…UC-S-15, UC-S-21, UC-S-22 | belum ada layarnya |
 
 **Peran GUDANG lengkap 9/9 sejak 13 Agu 2026** — peran pertama tanpa satu pun layar
 `under-construction`. Placeholder yang tersisa semuanya milik owner, dan semuanya
 menunggu BACKEND (bukan menunggu layar).
 
-Belum ada layar untuk UC-O-14 (Atur Izin Role) — endpointnya sudah jalan — dan UC-O-23
-(Performance), yang endpointnya belum ada. **UC-O-22 (Laporan FOC) turun dari daftar ini
+**Di sisi mobile, peta layar di atas disamakan dengan kenyataan 21 Agu 2026**: sebelumnya
+ia meringkas seluruh tab Trip menjadi satu baris ber-UC-S-16/S-19 dan menyapu sisanya ke
+"belum ada layarnya", padahal lima layar di bawah tab itu sudah jalan sejak 13 Agu dan dua
+lagi menyusul 19–21 Agu.
+
+Belum ada layar untuk UC-O-14 (Atur Izin Role) — endpointnya sudah jalan. **UC-S-04
+(Dashboard Sales) turun dari daftar ini 15 Agu 2026**: `GET /dashboard/sales` (§14.3)
+dibuat BERSAMA tab Beranda di mobile, melunasi TECH_DEBT T-11 yang menahannya justru karena
+belum ada pemakainya. Ia jadi tab **pertama**, dan responsnya di-cache ke SQLite supaya
+layar lapangan tetap terisi tanpa sinyal. **UC-O-23
+(Performance per Sales) turun dari daftar ini 15 Agu 2026**: endpointnya dibuat
+(§14.5 + §14.6) BERSAMA layarnya (`/owner/performance` + rincian per sales), urutan yang
+sama dengan UC-O-20 — endpoint tanpa pemakai adalah kode yang tidak pernah dibuktikan
+benar. **UC-O-22 (Laporan FOC) turun dari daftar ini
 14 Agu 2026**: sisi BACA-nya dibuka (`GET /foc-transactions`) dan layarnya dibangun di
 dalam `/owner/reports`, yang karenanya berhenti menjadi placeholder utuh — satu bagian
 hidup, sisanya (penjualan, aging piutang, trip closure, ekspor) masih menunggu modul
@@ -1897,9 +1979,16 @@ reporting.
 
 | Simbol | Arti | Jumlah |
 |---|---|---|
-| ✅ TERSEDIA | Endpoint jalan **dan** ada layar yang memakainya | 34 |
-| 🟡 SEBAGIAN | Satu sisi sudah ada, sisi lain belum | 7 |
-| ⏳ BELUM ADA | Baru spesifikasi | 26 |
+| ✅ TERSEDIA | Endpoint jalan **dan** ada layar yang memakainya | 46 |
+| 🟡 SEBAGIAN | Satu sisi sudah ada, sisi lain belum | 6 |
+| ⏳ BELUM ADA | Baru spesifikasi | 15 |
+
+> Dihitung ulang 21 Agu 2026 dari tabel §4.1–§4.4 (67 use case), bukan dari angka yang
+> diwariskan — angka sebelumnya (35/7/25) sudah tidak cocok dengan tabelnya sendiri.
+> Keenam yang 🟡 dan sebabnya masing-masing: **UC-G-04** (mobile belum punya layar ganti
+> password), **UC-O-14** (backend siap, layar belum — T-8), **UC-O-18** (live-monitor,
+> T-12), **UC-S-03** (entity outbox dokumen penjualan menunggu T-2), **UC-S-05** &
+> **UC-S-22** (backend siap, layar mobile belum).
 
 ### B. Konvensi nomor dokumen
 

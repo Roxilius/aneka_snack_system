@@ -152,6 +152,16 @@ export const semanticColors = {
     danger: palette.danger.DEFAULT,
     dangerSoft: palette.danger.soft,
     dangerStrong: palette.danger.strong,
+    /**
+     * Teks/ikon DI ATAS `danger` — pasangan yang dirancang, bukan kebetulan.
+     *
+     * Tanpa token ini tombol merusak terpaksa meminjam `primaryForeground`, dan
+     * keterbacaannya lalu bergantung pada kebetulan bahwa warna teks milik hijau
+     * kebetulan juga cocok di atas merah. Begitu salah satu brand color digeser,
+     * yang pertama patah adalah tombol yang paling tidak boleh salah dibaca.
+     * Putih di atas #b3372c = 6,0:1 (lolos WCAG AA).
+     */
+    dangerForeground: palette.white,
     info: palette.info.DEFAULT,
     infoSoft: palette.info.soft,
     infoStrong: palette.info.strong,
@@ -182,6 +192,12 @@ export const semanticColors = {
     danger: palette.dangerDark.DEFAULT,
     dangerSoft: palette.dangerDark.soft,
     dangerStrong: palette.dangerDark.strong,
+    /**
+     * GELAP, bukan putih. `danger` tema gelap adalah salmon terang (#e96b5c) — teks putih
+     * di atasnya cuma 2,2:1 dan praktis tak terbaca. Nilai ini 5,7:1, dan polanya sama
+     * dengan `primaryForeground` gelap yang juga hampir hitam di atas hijau terang.
+     */
+    dangerForeground: "#2a100c",
     info: palette.infoDark.DEFAULT,
     infoSoft: palette.infoDark.soft,
     infoStrong: palette.infoDark.strong,

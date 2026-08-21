@@ -2,6 +2,8 @@ package com.anekasnack.trip.repository;
 
 import com.anekasnack.trip.entity.Trip;
 import com.anekasnack.trip.entity.TripStatus;
+import com.anekasnack.trip.repository.projection.SalesTripCount;
+import com.anekasnack.trip.repository.projection.TripSalesUser;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -10,6 +12,8 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -125,4 +129,76 @@ public interface TripRepository extends JpaRepository<Trip, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from Trip t where t.id = :id")
     Optional<Trip> findForUpdate(@Param("id") UUID id);
+
+    /**
+     * Pasangan {@code tripId → salesUserId} untuk SELURUH trip — menopang
+     * {@code TripPerformanceClient.salesUserIdByAllTrips}.
+     *
+     * <p>Tanpa filter apa pun, dengan sengaja: pemakainya adalah piutang, yang merupakan
+     * SALDO, sehingga trip dari periode mana pun tetap harus bisa ditemukan pemiliknya
+     * (lihat javadoc method client-nya).</p>
+     *
+     * <p>Constructor expression, bukan {@code findAll()}: yang dibutuhkan cuma dua kolom,
+     * dan ini satu-satunya query modul trip yang tumbuh seiring umur sistem — menarik
+     * entity penuh berarti membawa {@code notes} dan seluruh kolom waktu setiap trip yang
+     * pernah ada, hanya untuk dibuang.</p>
+     */
+    @Query("""
+            select new com.anekasnack.trip.repository.projection.TripSalesUser(
+                       t.id, t.salesUserId)
+            from Trip t
+            """)
+    List<TripSalesUser> findAllSalesUserIds();
+
+    /**
+     * Jumlah trip per sales yang BERIRISAN dengan sebuah periode — satu query
+     * {@code group by}, bukan satu query per sales.
+     *
+     * <p><b>Definisi "beririsan"</b> (UC-O-23 §3.2, dipakai bersama
+     * {@link #findBySalesOverlapping}):
+     * {@code planned_start_date < plannedBefore} DAN
+     * ({@code actual_end_at IS NULL} ATAU {@code actual_end_at >= from}).
+     * {@code plannedBefore} sudah berupa tanggal WIB batas-atas-eksklusif yang dihitung
+     * service — repository tidak ikut menebak zona.</p>
+     *
+     * <p>Bagian kedua sengaja meloloskan {@code actual_end_at IS NULL}: trip yang masih
+     * berjalan belum punya tanggal selesai, dan membuangnya berarti sales yang sedang di
+     * jalan justru hilang dari laporan kinerja bulan ini.</p>
+     *
+     * <p>Sales tanpa trip tidak muncul sebagai baris (sifat {@code group by}); pemanggil
+     * yang menerjemahkan absen menjadi nol.</p>
+     */
+    @Query("""
+            select new com.anekasnack.trip.repository.projection.SalesTripCount(
+                       t.salesUserId, count(t))
+            from Trip t
+            where t.plannedStartDate < :plannedBefore
+              and (t.actualEndAt is null or t.actualEndAt >= :from)
+            group by t.salesUserId
+            """)
+    List<SalesTripCount> countBySalesOverlapping(@Param("plannedBefore") LocalDate plannedBefore,
+                                                 @Param("from") LocalDateTime from);
+
+    /**
+     * Trip SATU sales yang beririsan dengan sebuah periode, terbaru dulu — daftar trip
+     * pada layar drill-down performance. Definisi "beririsan" sama persis dengan
+     * {@link #countBySalesOverlapping}, dan memang harus: kalau keduanya berbeda, jumlah
+     * di kolom KPI tidak akan cocok dengan banyaknya baris tepat di bawahnya.
+     *
+     * <p>Urutannya DETERMINISTIK — {@code plannedStartDate} saja tidak cukup, sebab dua
+     * trip yang dijadwalkan pada tanggal sama akan berganti-ganti urutan antar permintaan
+     * dan membuat daftar seolah mengacak dirinya sendiri saat halaman di-refresh.
+     * {@code id} menjadi tie-break-nya (alasan yang sama dengan
+     * {@link #findFirstBySalesUserIdAndStatusOrderByPlannedStartDateAscIdAsc}).</p>
+     */
+    @Query("""
+            select t from Trip t
+            where t.salesUserId = :salesUserId
+              and t.plannedStartDate < :plannedBefore
+              and (t.actualEndAt is null or t.actualEndAt >= :from)
+            order by t.plannedStartDate desc, t.id desc
+            """)
+    List<Trip> findBySalesOverlapping(@Param("salesUserId") UUID salesUserId,
+                                      @Param("plannedBefore") LocalDate plannedBefore,
+                                      @Param("from") LocalDateTime from);
 }

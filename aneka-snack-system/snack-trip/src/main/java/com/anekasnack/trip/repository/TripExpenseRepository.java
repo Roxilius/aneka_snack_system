@@ -3,6 +3,7 @@ package com.anekasnack.trip.repository;
 import com.anekasnack.trip.entity.ExpenseCategory;
 import com.anekasnack.trip.entity.TripExpense;
 import com.anekasnack.trip.repository.projection.ExpenseCategoryTotal;
+import com.anekasnack.trip.repository.projection.SalesAmount;
 import com.anekasnack.trip.repository.projection.TripAmount;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -94,4 +95,81 @@ public interface TripExpenseRepository extends JpaRepository<TripExpense, UUID> 
             group by e.trip.id
             """)
     List<TripAmount> sumByTrips(@Param("tripIds") Collection<UUID> tripIds);
+
+    /**
+     * Total biaya per SALES pada {@code [from, to)} — kolom {@code expenseTotal} layar
+     * performance (UC-O-23 §2.1).
+     *
+     * <p>Pengelompokannya lewat {@code e.trip.salesUserId}: atribusi "per sales" di
+     * seluruh laporan ini seragam mengikuti pemilik TRIP, bukan
+     * {@code created_by_user_id} biaya itu (keputusan K2). Biaya yang diketik kernet atau
+     * owner atas nama sales tetap biaya perjalanannya.</p>
+     *
+     * <p>Yang disaring {@code spent_at}, BUKAN irisan trip-nya: trip ±14 hari kerap
+     * melintasi batas bulan, dan solar yang dibeli tanggal 2 bukan biaya bulan lalu hanya
+     * karena tripnya berangkat tanggal 28.</p>
+     *
+     * <p>Batasnya TIDAK ber-{@code cast} seperti {@link #search}: di sana parameternya
+     * boleh null sehingga hanya muncul di sisi kiri {@code is null} dan PostgreSQL
+     * kehilangan konteks tipe; di sini keduanya wajib terisi dan langsung dibandingkan
+     * dengan kolom, jadi tipenya jelas.</p>
+     *
+     * <p>Sales tanpa biaya cukup absen dari hasil; pemanggil yang menerjemahkan absen
+     * menjadi nol.</p>
+     */
+    @Query("""
+            select new com.anekasnack.trip.repository.projection.SalesAmount(
+                       e.trip.salesUserId, coalesce(sum(e.amount), 0L))
+            from TripExpense e
+            where e.spentAt >= :from and e.spentAt < :to
+            group by e.trip.salesUserId
+            """)
+    List<SalesAmount> sumBySalesBetween(@Param("from") LocalDateTime from,
+                                        @Param("to") LocalDateTime to);
+
+    /**
+     * Varian {@link #sumByTrips} yang DIBATASI periode — {@code marginTrip} per baris
+     * trip pada drill-down.
+     *
+     * <p>Method tersendiri, bukan menambahkan batas opsional ke {@link #sumByTrips}:
+     * yang lama menjawab "berapa total biaya trip ini seumur hidupnya" (ringkasan trip
+     * §6.1) dan itu memang harus tanpa batas. Melonggarkannya jadi satu method
+     * berparameter-null membuat pemanggil berikutnya mengira sudah memilih periode
+     * padahal belum — persis jebakan yang sudah dicatat di {@code countByStatus}.</p>
+     */
+    @Query("""
+            select new com.anekasnack.trip.repository.projection.TripAmount(
+                       e.trip.id, coalesce(sum(e.amount), 0L))
+            from TripExpense e
+            where e.trip.id in :tripIds
+              and e.spentAt >= :from and e.spentAt < :to
+            group by e.trip.id
+            """)
+    List<TripAmount> sumByTripsBetween(@Param("tripIds") Collection<UUID> tripIds,
+                                       @Param("from") LocalDateTime from,
+                                       @Param("to") LocalDateTime to);
+
+    /**
+     * Dokumen biaya SATU sales pada {@code [from, to)}, terbaru dulu — daftar biaya pada
+     * drill-down performance.
+     *
+     * <p>{@code Pageable} dipakai semata sebagai {@code LIMIT}: pemotongan dilakukan
+     * database, bukan dengan menarik seluruh biaya lalu memotong list di service (pola
+     * {@code InvoiceRepository.findRecent}).</p>
+     *
+     * <p>Urutannya ditambah {@code id} sebagai tie-break — dua biaya yang dicatat pada
+     * detik yang sama (satu tarikan sinkron dari outbox offline melakukan persis itu)
+     * akan berganti-ganti urutan antar permintaan, dan yang ke-21 bisa muncul-hilang dari
+     * potongan "20 terbaru" tanpa ada yang berubah.</p>
+     */
+    @Query("""
+            select e from TripExpense e
+            where e.trip.salesUserId = :salesUserId
+              and e.spentAt >= :from and e.spentAt < :to
+            order by e.spentAt desc, e.id desc
+            """)
+    List<TripExpense> findRecentBySales(@Param("salesUserId") UUID salesUserId,
+                                        @Param("from") LocalDateTime from,
+                                        @Param("to") LocalDateTime to,
+                                        Pageable pageable);
 }

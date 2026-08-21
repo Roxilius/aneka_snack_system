@@ -155,6 +155,29 @@ CREATE TABLE trip.cargo_pickups (
     created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta'
 );
 
+-- Jumlah yang BENAR-BENAR diterima sales, per (produk, kondisi) — bukan per kemasan:
+-- kardus yang sudah dibuka di loket tidak lagi punya identitas yang bisa dicocokkan.
+-- Tanpa tabel ini angka terima tidak tersimpan di mana pun (yang tersisa hanya
+-- stock_movements yang sudah teragregasi), sehingga selisih kirim-vs-terima — yang
+-- sumbernya human error gudang — tak pernah bisa dilaporkan.
+CREATE TABLE trip.cargo_pickup_items (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    pickup_id   UUID NOT NULL REFERENCES trip.cargo_pickups(id) ON DELETE CASCADE,
+    product_id  UUID NOT NULL /* -> master.products (FK lintas modul dilepas) */,
+    condition   VARCHAR(20) NOT NULL DEFAULT 'GOOD'
+                CHECK (condition IN ('GOOD', 'OBBF', 'SPOILED')),
+    -- qty >= 0, BUKAN > 0 seperti cargo_shipment_items: baris yang dikirim tapi TIDAK
+    -- diterima sama sekali harus tetap punya baris, kalau tidak "0 dari 60" hilang dan
+    -- selisih terbesar justru jadi satu-satunya yang tak terlihat.
+    qty         INTEGER NOT NULL CHECK (qty >= 0),
+    shipped_qty INTEGER NOT NULL DEFAULT 0 CHECK (shipped_qty >= 0),
+    -- GENERATED, bukan kolom biasa yang diisi service: dua sumber untuk satu angka
+    -- pasti menyimpang suatu hari, dan yang menyimpang diam-diam adalah angka selisih.
+    variance    INTEGER GENERATED ALWAYS AS (qty - shipped_qty) STORED
+);
+
+CREATE INDEX idx_cargo_pickup_items_pickup ON trip.cargo_pickup_items(pickup_id);
+
 -- =====================================================================
 -- §3.12 Amandemen business-flow (19 Juli 2026): titip barang generik,
 --       permintaan top-up, swap tukar barang

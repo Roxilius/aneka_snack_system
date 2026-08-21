@@ -163,6 +163,21 @@ export const PERMISSIONS = {
   CARGO_CREATE: "cargo:create",
   CARGO_PICKUP: "cargo:pickup",
   CARGO_READ: "cargo:read",
+  /**
+   * Kiriman cargo untuk trip SENDIRI — izin sales, menggantikan `CARGO_READ` yang
+   * sempat dipegangnya (V003, 21 Agu 2026).
+   *
+   * `GET /cargo/shipments` tidak menyaring per-pemilik dan `tripId`-nya cuma query
+   * param dari klien, jadi `cargo:read` di tangan sales berarti seluruh kiriman semua
+   * sales bisa disapu dalam satu permintaan — termasuk catatan pengambilan dan selisih
+   * terima milik orang lain. Pemegang izin ini dipaksa tersaring ke tripnya sendiri di
+   * service, dan `tripId` tak pernah bisa melebarkan lingkupnya.
+   *
+   * Action-nya `read_own`, bukan `read`: aturan seed V003 menyapu
+   * `p.action IN (…, 'read')` untuk gudang & sales, sehingga izin ber-action `read`
+   * akan terbagi ke keduanya diam-diam. Polanya sama persis dengan `TRIP_READ_OWN`.
+   */
+  CARGO_READ_OWN: "cargo:read_own",
   TITIP_CREATE: "titip:create",
   TITIP_PICKUP: "titip:pickup",
   TITIP_READ: "titip:read",

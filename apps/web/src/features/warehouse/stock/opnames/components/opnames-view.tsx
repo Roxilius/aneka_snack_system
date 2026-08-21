@@ -8,7 +8,7 @@ import { formatDate, formatNumber } from "@anekasnack/format";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/shared/lib/cn";
-import { CONDITION_LABEL } from "../form";
+import { CONDITION_LABEL } from "@/shared/lib/stock-labels";
 import { OpnamePanel } from "./opname-panel";
 
 /**

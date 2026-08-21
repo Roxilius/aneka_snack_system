@@ -38,6 +38,8 @@
   --danger: #b3372c;
   --danger-soft: #f8e1de;
   --danger-strong: #8b2a21;
+  /* Teks di atas --danger. Putih = 6,0:1 (AA). */
+  --danger-foreground: #ffffff;
   --info: #26658f;
   --info-soft: #e0ebf3;
   --info-strong: #1f5478;
@@ -61,7 +63,13 @@
   --accent: var(--muted);
   --accent-foreground: var(--foreground);
   --destructive: var(--danger);
-  --destructive-foreground: var(--primary-foreground);
+  /*
+   * Menunjuk `--danger-foreground`, BUKAN `--primary-foreground` (diperbaiki 21 Agu 2026).
+   * Sebelumnya teks di atas merah meminjam warna teks milik hijau, sehingga keterbacaannya
+   * bergantung pada kebetulan bahwa keduanya cocok — dan di tema gelap `--danger` adalah
+   * salmon terang, tempat kebetulan itu paling mudah patah.
+   */
+  --destructive-foreground: var(--danger-foreground);
 }
 
 .dark {
@@ -92,6 +100,8 @@
   --danger: #e96b5c;
   --danger-soft: #33201c;
   --danger-strong: #efa097;
+  /* GELAP — --danger di sini salmon terang; putih di atasnya cuma 2,2:1. */
+  --danger-foreground: #2a100c;
   --info: #5fa8d6;
   --info-soft: #152634;
   --info-strong: #5fa8d6;
@@ -125,6 +135,7 @@
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
   --color-danger-strong: var(--danger-strong);
+  --color-danger-foreground: var(--danger-foreground);
   --color-info: var(--info);
   --color-info-soft: var(--info-soft);
   --color-info-strong: var(--info-strong);

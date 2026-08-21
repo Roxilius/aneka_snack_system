@@ -20,6 +20,17 @@ Penghapusan file mock di bawah bersifat OPSIONAL (kebersihan), dilakukan setelah
 > keadaan gagal-muat — mis. `/warehouse/dashboard` (13 Agu 2026), layar pertama yang lahir
 > di bawah aturan ini. Untuk mencobanya: isi env dan nyalakan backend.
 >
+> **Pembaruan 21 Agu 2026 — apa yang berubah sejak daftar ini dibekukan.**
+> (a) **`GET /sync/pull` sudah ADA di backend** sejak 15 Agu 2026 (`snack-platform`), jadi
+> mode mock mobile bukan lagi satu-satunya cara menjalankan sinkronisasi: begitu
+> `EXPO_PUBLIC_API_BASE_URL` terisi, blok `if (env.useMock)` pada `pullDelta` adalah
+> satu-satunya yang menghalangi. (b) **`features/trip` dipecah** jadi sepuluh fitur, jadi
+> blok mock jalur baca dokumen lapangan ikut berpindah berkas — daftar mobile di bawah
+> sudah disesuaikan. (c) **Layar mobile yang lahir 19–21 Agu 2026** (Beranda, Muatan van,
+> Rencana kunjungan, Profil, Setelan, tab Sinkron penuh) **tidak punya mode mock** sama
+> sekali, sama seperti layar web sejak 13 Agu: dengan env kosong ia tidak menampilkan data
+> palsu, ia tidak menampilkan apa-apa.
+>
 > **`/owner/receivables` (+ `[outletId]`, 14 Agu 2026) adalah kasus yang paling mudah
 > disalahpahami di daftar ini.** Route mock `api/receivables/` yang ada di bawah melayani
 > `GET /receivables?outletId=` (kartu piutang di halaman detail outlet) — ia TIDAK melayani
@@ -140,10 +151,17 @@ Setelah env terisi: web BFF forward ke Spring Boot; mobile sync engine pull `/sy
   (Dulu berupa blok `if (env.useMock)` di dalam loop push; kini adapter, jadi menghapusnya
   cukup mengganti satu baris — tanpa bedah di tengah logic.)
 - Baris `if (env.useMock) return;` pada `pullDelta()` di `apps/mobile/src/sync/engine.ts`.
-- Baris `if (env.useMock) return;` pada SETIAP fungsi di
-  `apps/mobile/src/features/trip/api/index.ts` (6 fungsi) — pola yang sama dengan
-  `pullDelta`. Berkasnya sendiri PERMANEN: ia jalur baca nyata modul Trip selama
-  `/sync/pull` belum ada (TECH_DEBT T-3).
+- Baris `if (env.useMock) return;` pada `refreshFieldData()` di
+  `apps/mobile/src/sync/field.ts` **dan** pada jalur baca dokumen lapangan yang
+  dipanggilnya. **Letaknya berpindah 19–21 Agu 2026** karena `features/trip` dipecah:
+  keenam fungsi yang dulu berkumpul di `features/trip/api/index.ts` kini tinggal di
+  `features/{trip,cargo,expenses,titip,topup}/api/index.ts` — satu blok per berkas.
+  Berkas-berkasnya sendiri PERMANEN: itulah jalur baca nyata dokumen lapangan, yang
+  **tetap per-endpoint meski `/sync/pull` sudah mendarat 15 Agu 2026** (paket pull sengaja
+  tidak memuat keempat tabel dokumen lapangan). Dua jalur baca yang lahir setelah
+  13 Agu 2026 — `features/van-stock` dan `features/visits` — sengaja **tidak punya blok
+  itu sama sekali**; dalam mode mock keduanya tak pernah tercapai sebab `refreshFieldData`
+  sudah berhenti lebih dulu.
 - Blok seed modul Trip di `apps/mobile/src/bootstrap/seed.ts` — `tripsDao.saveCurrent(
   mockActiveTrip)` + keempat `upsertMany` dokumen lapangan. **`tripsDao.setActive` di
   atasnya JANGAN ikut dihapus** selama seed masih ada: `saveCurrent` mempertahankan

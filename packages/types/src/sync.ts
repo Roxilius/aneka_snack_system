@@ -3,38 +3,46 @@
  * Keputusan terkunci: pull AGREGAT (bukan per-resource). Push tetap per-endpoint
  * normal + `X-Idempotency-Key` (§15.2–15.3).
  */
-import type { ISODate, ISODateString, Rupiah, UUID } from "./primitives";
+import type { ISODateString, Rupiah, UUID } from "./primitives";
 import type {
   Invoice,
   Outlet,
+  PriceCodeItem,
   Product,
   Receivable,
 } from "./domain";
 
 /**
- * Harga satu produk di satu outlet — bentuk yang DIRATAKAN server (§15.1).
+ * Satu baris isi price code, seperti yang dibawa `/sync/pull` (§15.1).
  *
- * Ada di sini, bukan di `domain.ts`, karena ia bukan lagi entity master: sejak harga
- * ditetapkan lewat `PriceCode`, baris ini adalah HASIL perakitan backend
- * (outlet → price code → item, jatuh ke `basePrice` bila tak terdaftar), bukan sesuatu
- * yang tersimpan sebagai tabel. Bentuknya sengaja TIDAK berubah — ia cermin
- * `SyncPullResponse.PriceItem` di backend.
+ * PROYEKSI dari `PriceCodeItem` (§4.6), bukan entity baru: yang dibuang adalah label
+ * untuk mata manusia (`priceCodeCode/Name`, `productSku/Name`) — mobile sudah punya
+ * katalog produknya sendiri, jadi mengirim ulang namanya hanya menggandakan payload.
  *
- * Alasannya: sales offline hanya perlu tahu "harga produk X di outlet Y". Mengirim
- * price code beserta aturan fallback-nya berarti memindahkan logika harga ke perangkat
- * yang tak bisa diperbaiki cepat saat ia salah.
+ * Menggantikan `OutletProductPrice` — harga yang sudah DIRATAKAN server per
+ * (outlet, produk). Perataan itu dicabut karena UKURANNYA: bentuk rata berukuran
+ * (jumlah outlet × jumlah produk), ribuan baris tiap sinkron di jaringan lapangan,
+ * sedangkan bentuk ini puluhan.
+ *
+ * Konsekuensinya aturan fallback §4.6 kini dijalankan DI PERANGKAT. Itu aman bukan
+ * karena aturannya sepele, melainkan karena ia dijalankan lewat
+ * `createPriceResolver` di `@anekasnack/calc` — satu fungsi ber-test yang dipakai web
+ * dan mobile bersama. Yang dilarang tetap sama seperti dulu: menyalin aturannya ke
+ * layar, tempat ia menyimpang diam-diam.
  */
-export interface OutletProductPrice {
-  outletId: UUID;
-  productId: UUID;
-  price: Rupiah;
-  /**
-   * Peninggalan model harga lama, dipertahankan OPSIONAL supaya kolom cache SQLite
-   * mobile tidak perlu bermigrasi. Price code tidak punya dimensi waktu, jadi backend
-   * tidak lagi mengisinya.
-   */
-  effectiveFrom?: ISODate;
-}
+export type SyncPriceCodeItem = Pick<PriceCodeItem, "priceCodeId" | "productId" | "price">;
+
+/**
+ * Invoice versi `/sync/pull`. Bukan `Invoice` apa adanya, dan bedanya bukan kosmetik:
+ *
+ * - `paidAmount`/`outstandingAmount` WAJIB di sini meski opsional di `Invoice`. Daftar
+ *   ini adalah masukan alokasi pembayaran OFFLINE (`allocateReceiptFifo`); tanpa sisa
+ *   tagihan, sales di lapangan tak bisa menerima setoran sama sekali.
+ * - `outletName` & `items` tidak ikut: perangkat sudah meng-cache outlet dan produk,
+ *   dan baris item invoice lama tak pernah dibaca offline.
+ */
+export type SyncInvoice = Omit<Invoice, "outletName" | "items"> &
+  Required<Pick<Invoice, "paidAmount" | "outstandingAmount">>;
 
 export interface SyncActiveTrip {
   id: UUID;
@@ -45,10 +53,11 @@ export interface SyncActiveTrip {
 export interface SyncPullResponse {
   syncedAt: ISODateString;
   products: Product[];
+  /** `priceCodeId` di tiap outlet adalah kunci masuk ke `priceCodeItems` (§4.6). */
   outletsAssigned: Outlet[];
-  outletProductPrices: OutletProductPrice[];
+  priceCodeItems: SyncPriceCodeItem[];
   activeTrip: SyncActiveTrip | null;
-  outstandingInvoices: Invoice[];
+  outstandingInvoices: SyncInvoice[];
   receivables: Receivable[];
 }
 

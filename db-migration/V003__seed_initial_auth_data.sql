@@ -224,6 +224,24 @@ INSERT INTO auth.permissions (resource, action, description) VALUES
   ('cargo', 'create',  'Kirim cargo via ekspedisi'),
   ('cargo', 'pickup',  'Ambil cargo di loket tujuan'),
   ('cargo', 'read',    'Lihat pengiriman cargo'),
+  -- Sisi baca cargo TRIP SENDIRI (21 Agu 2026). Sales dulu memegang `cargo:read`
+  -- yang di atas, dan `GET /cargo/shipments` tidak menyaring per-pemilik: `tripId`
+  -- cuma query param OPSIONAL dari klien, jadi satu akun sales yang memanggilnya
+  -- TANPA `tripId` menerima seluruh kiriman semua sales. Sejak respons daftarnya
+  -- ikut membawa `pickedAt`, `pickupNotes`, dan `receivedItems` beserta `variance`,
+  -- yang bocor bukan lagi sekadar nomor resi melainkan catatan bebas dan selisih
+  -- penerimaan milik orang lain. `GET /cargo/shipments/{id}` mewarisi celah itu.
+  --
+  -- Ditutup dengan BENTUK, bukan tambalan: pemegang izin ini dipaksa tersaring ke
+  -- trip miliknya sendiri, `salesUserId` diambil dari token dan tidak pernah dari
+  -- parameter. `tripId` dari klien tetap boleh menyaring lebih sempit, tapi tak
+  -- pernah bisa melebarkan lingkup. Polanya sama persis dengan `trip:read_own`
+  -- (§9.11) — endpoint-nya bahkan satu, hanya izinnya yang bercabang.
+  --
+  -- Action-nya `read_own`, BUKAN `read`: aturan seed WAREHOUSE_STAFF & SALES_STAFF
+  -- di bagian atas berkas menyapu `p.action IN (…, 'read')`, jadi izin ber-action
+  -- `read` yang ditambahkan akan ikut terbagi ke gudang secara diam-diam.
+  ('cargo', 'read_own', 'Lihat pengiriman cargo untuk trip sendiri'),
   -- Titip barang BUKAN konsinyasi: barang diparkir di tempat mana pun (loket,
   -- outlet, rumah orang) saat van penuh, boleh diambil sebagian, dan sisa
   -- titipan bertahan melewati batas trip (PRD §10.9 FR-CARGO). Karena itu
@@ -252,12 +270,18 @@ WHERE r.name = 'WAREHOUSE_STAFF'
 -- SALES_STAFF: sisi LAPANGAN — mengajukan top-up, mengambil cargo, menitipkan
 -- dan mengambil kembali titipan. Tidak diberi `topup:fulfill` (pemenuhan =
 -- wewenang gudang) maupun `cargo:create` (pengiriman ekspedisi dari gudang).
+--
+-- `cargo:read` DICABUT 21 Agu 2026, diganti `cargo:read_own` — alasan lengkapnya
+-- di katalog izin §9.10 di atas. Ringkasnya: yang lama tak menyaring per-pemilik,
+-- sehingga sales bisa membaca catatan & selisih penerimaan sales lain. Jumlah izin
+-- SALES_STAFF karena itu tidak berubah (tukar satu-satu), dan itu memang yang
+-- diharapkan `packages/mock/src/roles.test.ts`.
 INSERT INTO auth.role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM auth.roles r CROSS JOIN auth.permissions p
 WHERE r.name = 'SALES_STAFF'
   AND (p.resource, p.action) IN (
         ('topup', 'create'), ('topup', 'read'),
-        ('cargo', 'pickup'), ('cargo', 'read'),
+        ('cargo', 'pickup'), ('cargo', 'read_own'),
         ('titip', 'create'), ('titip', 'pickup'), ('titip', 'read')
       );
 

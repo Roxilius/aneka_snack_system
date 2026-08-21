@@ -147,7 +147,7 @@ class TripRepositoryIT extends PostgresIT {
         when(routeClient.getRoutes(anyCollection())).thenReturn(Map.of());
         when(userClient.getUsers(anyCollection())).thenReturn(List.of());
         when(productClient.getProducts(anyCollection())).thenReturn(Map.of(sanjai,
-                new ProductClientResponse(sanjai, "SNJ-0001", "Keripik Sanjai", 12_000L, 50)));
+                new ProductClientResponse(sanjai, "SNJ-0001", "Keripik Sanjai", null, 12_000L, "pcs", true, 50)));
         when(salesTripClient.totalsByTrip(any())).thenReturn(TripSalesTotals.empty());
         when(stockClient.getLocation(van)).thenReturn(Optional.of(new StockLocationClientResponse(
                 van, StockLocationType.VAN, "Van Sales A", sales, true)));

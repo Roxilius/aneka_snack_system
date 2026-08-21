@@ -312,7 +312,7 @@ Beberapa klarifikasi lain: konsinyasi dihitung pada kunjungan berikutnya (biasan
 |---|---|---|---|
 | FR-DASH-01 | Owner dashboard: total sales hari/bulan, top 5 product, sales trend chart 30 hari, recent orders, low-stock count, total outstanding receivables, trip aktif. | Endpoint `GET /dashboard/owner` return semua KPI dalam 1 response. | M |
 | FR-DASH-02 | Warehouse dashboard: total products, stock value (qty × harga base), today's movements (in/out/adjust), low-stock items list, recent movements. | Endpoint `GET /dashboard/warehouse` return semua KPI. | M |
-| FR-DASH-03 | Sales dashboard: my sales today/month, my outstanding receivables, outlets to visit di trip aktif, top products by me, recent orders, ringkasan trip aktif. | Endpoint `GET /dashboard/sales` return KPI berdasarkan user_id sales. | M |
+| FR-DASH-03 | Sales dashboard: capaian **trip yang sedang dijalani** pada periode terpilih (hari ini / trip ini / bulan ini) — penjualan, penagihan, biaya, top products by me, recent orders, ringkasan trip aktif; ditambah kunjungan hari ini vs rencana rute, sisa outlet, dan piutang saya (SALDO lintas trip, sengaja tidak ikut periode). | Endpoint `GET /dashboard/sales?period=today\|trip\|month` (baku `today`) return seluruh KPI dalam 1 response, dilingkupi trip berjalan milik sales yang login — identitas diambil dari token, bukan parameter. Dua angka terpisah "today/month" DIGANTI satu `totalSales` yang mengikuti `?period=`: dua mekanisme untuk hal yang sama membuat pembaca berikutnya tidak tahu mana yang menang. | M |
 
 ### 10.4 FR-MD — Master Data
 | ID | Deskripsi | Acceptance Criteria | MoSCoW |

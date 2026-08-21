@@ -6,6 +6,7 @@ import com.anekasnack.auth.security.session.SessionCookieProperties;
 import com.anekasnack.auth.testsupport.ControllerTestSupport;
 import com.anekasnack.common.web.GlobalExceptionHandler;
 import com.anekasnack.reporting.model.OwnerDashboardResponse;
+import com.anekasnack.reporting.model.TopSalesResponse;
 import com.anekasnack.reporting.model.WarehouseDashboardResponse;
 import com.anekasnack.reporting.service.DashboardService;
 import org.junit.jupiter.api.DisplayName;
@@ -103,7 +104,7 @@ class DashboardControllerTest extends ControllerTestSupport {
     @DisplayName("salesComparison null tetap dikirim sebagai null — chip-nya saja yang hilang di layar")
     void salesComparisonBolehNull() throws Exception {
         when(dashboardService.owner(anyString())).thenReturn(new OwnerDashboardResponse(
-                0L, null, 0L, 0L, 0, List.of(), List.of(), 0, List.of(), List.of()));
+                0L, null, 0L, 0L, 0, List.of(), List.of(), 0, List.of(), List.of(), List.of()));
 
         // Sengaja dikirim sebagai null, bukan dihilangkan dari JSON (tanpa @JsonInclude,
         // pola yang sama dengan ForecastProductResponse.reorderSuggestion): field yang
@@ -157,6 +158,8 @@ class DashboardControllerTest extends ControllerTestSupport {
                 List.of(new OwnerDashboardResponse.TopProduct(
                         UUID.randomUUID(), "Keripik Sanjai 100g", 1_250L, 15_000_000L)),
                 List.of(new OwnerDashboardResponse.TrendPoint(LocalDate.of(2026, 8, 1), 1_850_000L)),
-                3, List.of(), List.of());
+                3, List.of(), List.of(),
+                List.of(new TopSalesResponse(
+                        UUID.randomUUID(), "Fajri Khairan Masti", 863_500L)));
     }
 }

@@ -1,6 +1,7 @@
 import { createExpensePayloadSchema } from "@anekasnack/contracts";
 import type { Expense, ExpenseCategory } from "@anekasnack/types";
 import type { ClockPort, FieldDocsCachePort, IdPort, OutboxPort, TripContextPort } from "../ports";
+import { pesanValidasi, type PetaLabelField } from "../validation";
 import { enqueueMutation } from "./enqueue-mutation";
 
 /**
@@ -43,6 +44,14 @@ export interface RecordExpenseInput {
  */
 export class FieldMutationError extends Error {}
 
+/** Nama Indonesia tiap field payload — lihat `core/validation.ts`. */
+const LABEL_FIELD: PetaLabelField = {
+  amount: "Nominal biaya",
+  category: "Kategori biaya",
+  spentAt: "Waktu pengeluaran",
+  tripId: "Trip berjalan",
+};
+
 export function recordExpense(deps: RecordExpenseDeps, input: RecordExpenseInput): Expense {
   const { outbox, cache, trip, clock, id } = deps;
 
@@ -70,7 +79,9 @@ export function recordExpense(deps: RecordExpenseDeps, input: RecordExpenseInput
 
   const parsed = createExpensePayloadSchema.safeParse(payload);
   if (!parsed.success) {
-    throw new FieldMutationError(parsed.error.issues[0]?.message ?? "Data biaya tidak sah.");
+    throw new FieldMutationError(
+      pesanValidasi(parsed.error.issues, LABEL_FIELD, "Data biaya tidak sah."),
+    );
   }
 
   const entry = enqueueMutation(

@@ -193,6 +193,9 @@ function cargoRow(over: Partial<CargoShipmentRow> = {}): CargoShipmentRow {
     items: JSON.stringify([
       { id: "K1", packageLabel: "A-01", packageType: "KARDUS", productId: "P1", qty: 100, condition: "GOOD", weightKg: 8 },
     ]),
+    pickedAt: null,
+    pickupNotes: null,
+    receivedItems: null,
     createdTz: "Asia/Jakarta",
     synced: true,
     ...over,
@@ -249,10 +252,15 @@ describe("cargoToRow", () => {
         weightKg: 8,
       },
     ],
+    pickedAt: "2026-08-12T06:00:00",
+    pickupNotes: "Satu kardus kurang isi",
+    // Per (produk, kondisi) dan tanpa `shippedQty`/`variance`: bentuk yang lahir OFFLINE.
+    // Keduanya milik server dan baru terisi pada pembacaan online berikutnya.
+    receivedItems: [{ productId: "P1", condition: "GOOD", qty: 88 }],
     createdTz: "Asia/Jakarta",
   };
 
-  it("round-trip domain → row → domain mempertahankan packing list", () => {
+  it("round-trip domain → row → domain mempertahankan packing list & jumlah terima", () => {
     expect(cargoToDomain(cargoToRow(cargo) as CargoShipmentRow)).toEqual(cargo);
   });
 });

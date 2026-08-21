@@ -59,6 +59,7 @@ const layerZones = [
       "./src/core/ports.ts",
       "./src/core/types.ts",
       "./src/core/errors.ts",
+      "./src/core/validation.ts",
     ],
     from: ["./src/db", "./src/services", "./src/adapters", "./src/sync", "./src/features"],
     message:
@@ -114,6 +115,25 @@ const layerZones = [
     message: "Impor DAO lewat barrel @/src/db/dao, bukan file *.dao langsung.",
   },
   {
+    /**
+     * `src/sync/field.ts` adalah orkestrasi penyegaran data lapangan, dan ia MENGIMPOR
+     * tujuh fitur sekaligus — itulah gunanya lapisan `sync`. Karena itu arahnya wajib satu
+     * arah: fitur yang mengimpornya balik melahirkan siklus modul yang nyata.
+     *
+     * Zone ini menutup jalannya. Layar yang perlu menyegarkan SELURUH data lapangan
+     * (tab Trip, Beranda, Muatan van, Rencana kunjungan) menerima penyegarnya sebagai PROP
+     * dari route — lapisan `app` boleh mengimpor keduanya, jadi perakitannya di sana.
+     *
+     * `src/sync/hooks.ts` ikut ditutup: ia membungkus `field.ts` (`useFieldRefresh`), jadi
+     * mengimpornya dari fitur menembus pagar ini tanpa satu pun impor yang terlihat salah
+     * — persis pola deep-import `*.dao` di zone sebelumnya.
+     */
+    target: "./src/features/**",
+    from: ["./src/sync/field.ts", "./src/sync/hooks.ts"],
+    message:
+      "features/* tidak boleh mengimpor src/sync/field.ts (maupun hooks.ts yang membungkusnya) — modul itu mengimpor features, jadi arahnya harus satu arah. Terima penyegarnya sebagai prop dari route (lihat app/(app)/(tabs)/trip.tsx).",
+  },
+  {
     target: "./src/**",
     from: "./app",
     message: "src/ tidak boleh mengimpor app/ (route hanya titik masuk).",
@@ -135,6 +155,15 @@ const DRIVER_PATHS = [
  * lima layar sudah mengimpor `expo-camera` sendiri-sendiri, seam-nya tinggal komentar.
  */
 const CAMERA_PATHS = ["expo-camera", "expo-camera/*"];
+
+/**
+ * Lokasi (GPS) — titik isolasinya `src/services/location`, satu keluarga dengan kamera dan
+ * driver SQLite. Alasannya sama dan bukan teoretis: penggantinya nyata (bare RN, layanan
+ * lokasi non-Google di perangkat tanpa Play Services), dan izin lokasi punya aturan yang
+ * harus SAMA di setiap pemakainya — ditolak dan belum-pernah-ditanya adalah dua keadaan
+ * berbeda, dan layar yang memanggil `expo-location` sendiri akan menyamakan keduanya.
+ */
+const LOCATION_PATHS = ["expo-location", "expo-location/*"];
 
 module.exports = defineConfig([
   ...expoConfig,
@@ -175,6 +204,11 @@ module.exports = defineConfig([
               message:
                 "Kamera hanya boleh diimpor src/services/camera (titik isolasi, seperti driver SQLite). Pakai @/src/services/camera.",
             },
+            {
+              group: LOCATION_PATHS,
+              message:
+                "Lokasi/GPS hanya boleh diimpor src/services/location (titik isolasi, seperti kamera). Pakai @/src/services/location — atau hook @/src/shared/hooks/use-current-position bila yang dibutuhkan posisi untuk layar.",
+            },
           ],
         },
       ],
@@ -185,7 +219,7 @@ module.exports = defineConfig([
     rules: { "no-restricted-imports": "off" },
   },
   {
-    files: ["src/services/camera/index.ts"],
+    files: ["src/services/camera/index.ts", "src/services/location/index.ts"],
     rules: { "no-restricted-imports": "off" },
   },
 ]);

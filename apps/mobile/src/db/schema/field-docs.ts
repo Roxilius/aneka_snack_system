@@ -72,8 +72,13 @@ export type TopupRequestInsert = typeof topupRequests.$inferInsert;
  * Kiriman cargo (§6.2) — cache BACA saja dari sisi sales.
  *
  * Sales tidak pernah menerbitkan cargo (itu `cargo:create`, milik gudang); yang ia lakukan
- * adalah mengambilnya. Pengambilan sendiri tidak punya tabel: efeknya adalah `status`
- * baris ini menjadi `PICKED_UP`, dan itulah satu-satunya yang perlu diingat perangkat.
+ * adalah mengambilnya. Pengambilan tetap tidak punya tabel sendiri, tetapi efeknya BUKAN
+ * lagi hanya `status`: sejak jumlah terima disimpan ujung-ke-ujung, tiga kolom di bawah
+ * (`picked_at`, `pickup_notes`, `received_items`) ikut ditulis pada baris yang sama.
+ *
+ * Sebelumnya angka yang sudah dipegang perangkat dibuang begitu mutasinya mengantre,
+ * sehingga riwayat hanya bisa memajang isi surat jalan dan tak pernah bisa menjawab
+ * pertanyaan yang justru membuat sales membukanya: berapa yang benar-benar ia terima.
  */
 export const cargoShipments = sqliteTable("cargo_shipments", {
   id: text("id").primaryKey(),
@@ -91,6 +96,16 @@ export const cargoShipments = sqliteTable("cargo_shipments", {
   status: text("status").notNull(),
   notes: text("notes"),
   items: text("items").notNull(), // JSON string PackingListItem[]
+  pickedAt: text("picked_at"),
+  /** Catatan SALES saat mengambil — bukan `notes`, yang milik gudang. */
+  pickupNotes: text("pickup_notes"),
+  /**
+   * JSON string CargoReceivedItem[]; **null berarti "tidak tahu"**, bukan "tidak menerima
+   * apa pun". Kiriman yang diambil sebelum kolom ini ada tetap bernilai null selamanya,
+   * dan layar wajib membedakan keduanya — array kosong akan terbaca sebagai pengambilan
+   * yang tak membawa satu pun barang.
+   */
+  receivedItems: text("received_items"),
   createdTz: text("created_tz").notNull(),
   synced: integer("synced", { mode: "boolean" }).notNull().default(true),
 });

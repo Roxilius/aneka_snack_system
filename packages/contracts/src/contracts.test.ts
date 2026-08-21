@@ -16,11 +16,21 @@ import {
   invoiceSchema,
   notificationFeedSchema,
   outletSchema,
+  performanceExpenseSchema,
+  performanceFocSchema,
+  performanceInvoiceSchema,
+  performanceTripSchema,
+  salesPerformanceDetailSchema,
+  salesPerformanceKpiSchema,
+  salesPerformanceListSchema,
+  salesPerformanceSchema,
+  salesPerformanceSummarySchema,
   receivableAgingPageSchema,
   receivableAgingSchema,
   receivableSchema,
   receiptSchema,
   routeSchema,
+  salesDashboardSchema,
   salesSummarySchema,
   priceCodeItemSchema,
   priceCodeSchema,
@@ -46,7 +56,9 @@ import {
   walkInSaleCreateSchema,
   warehouseDashboardSchema,
 } from "./domain";
+import { pageResponseSchema } from "./common";
 import { OUTBOX_PUSH_ORDER, outboxEntitySchema, outboxItemSchema } from "./outbox";
+import { syncInvoiceSchema, syncPriceCodeItemSchema, syncPullSchema } from "./sync";
 
 describe("auth contracts", () => {
   it("platform default MOBILE", () => {
@@ -336,10 +348,37 @@ describe("ownerDashboard — boundary §14.1", () => {
         createdTz: "Asia/Jakarta",
       },
     ],
+    // Ditambahkan bersama UC-O-23 (K9). Maksimal 5 baris, urut menurun, hanya yang > 0.
+    topSales: [
+      { salesUserId: "550e8400-e29b-41d4-a716-446655440012", salesName: "Fajri Khairan Masti", totalSales: 863_500 },
+    ],
   };
 
   it("payload lengkap diterima", () => {
     expect(ownerDashboardSchema.safeParse(base).success).toBe(true);
+  });
+
+  /**
+   * `topSales` WAJIB hadir, dan array kosong adalah keadaan yang SAH (belum ada yang
+   * menjual pada periode itu) — tapi field yang HILANG bukan. Keduanya sengaja
+   * dibedakan: kartunya di layar menjelaskan sebab ia kosong, sedangkan payload tanpa
+   * field ini berarti backend belum memasangnya, dan itu kerusakan yang harus terlihat
+   * di boundary alih-alih terbaca sebagai "bulan yang sepi".
+   */
+  it("topSales boleh KOSONG tapi tidak boleh HILANG", () => {
+    expect(ownerDashboardSchema.safeParse({ ...base, topSales: [] }).success).toBe(true);
+    const { topSales: _dibuang, ...tanpaTopSales } = base;
+    expect(ownerDashboardSchema.safeParse(tanpaTopSales).success).toBe(false);
+  });
+
+  /** Batang bernilai negatif mustahil: backend hanya menyertakan sales `totalSales > 0`. */
+  it("topSales dengan totalSales negatif ditolak", () => {
+    expect(
+      ownerDashboardSchema.safeParse({
+        ...base,
+        topSales: [{ ...base.topSales[0], totalSales: -1 }],
+      }).success,
+    ).toBe(false);
   });
 
   it("salesComparison boleh absen — backend belum tentu mengirimnya", () => {
@@ -549,6 +588,170 @@ describe("warehouseDashboard", () => {
   });
 });
 
+describe("salesDashboard — boundary §14.3 (UC-S-04)", () => {
+  /**
+   * Invarian rute: `outletsVisited + outletsToVisit === routeOutletCount`. Fixture ini
+   * memegangnya (3 + 5 = 8) supaya test yang melanggarnya harus melakukannya SECARA
+   * SENGAJA dan terbaca begitu.
+   *
+   * `outletsVisitedToday` (2) sengaja BUKAN bagian dari persamaan itu: ia mencacah
+   * himpunan lain (distinct hari ini, tanpa dibatasi rute).
+   */
+  const base = {
+    activeTrip: {
+      id: "550e8400-e29b-41d4-a716-446655440051",
+      routeName: "Rute Aceh",
+      status: "IN_PROGRESS",
+      currentDay: 3,
+      totalDays: 14,
+    },
+    totalSales: 850000,
+    totalCollected: 610000,
+    cashOnHand: 450000,
+    totalExpense: 175000,
+    outstandingReceivablesOutlets: 2400000,
+    newDebt: 240000,
+    outletsVisited: 3,
+    outletsVisitedToday: 2,
+    routeOutletCount: 8,
+    outletsToVisit: 5,
+  };
+
+  it("payload lengkap diterima", () => {
+    const parsed = salesDashboardSchema.safeParse(base);
+    expect(parsed.success ? [] : parsed.error.issues).toEqual([]);
+  });
+
+  /**
+   * `?period=` sudah DIHAPUS dari endpoint ini, jadi tak ada lagi field yang berubah arti
+   * bersamanya. Sisa kunci lama tidak boleh diam-diam ikut lolos sebagai bagian kontrak:
+   * skema `z.object` memang membuang kunci asing, dan test ini yang memastikan yang
+   * terbuang adalah kunci lamanya, bukan penggantinya.
+   */
+  it("field lama yang DIBUANG tidak lagi menjadi bagian kontrak", () => {
+    const parsed = salesDashboardSchema.parse({
+      ...base,
+      topProductsByMe: [{ productId: UUID_A, productName: "X", totalQty: 1, totalRevenue: 1 }],
+      recentOrders: [{ id: UUID_A, docNo: "IN-1", outletName: "Y", totalAmount: 1, issuedAt: "2026-08-15T03:10:00", createdTz: "Asia/Jakarta" }],
+      myOutstandingReceivables: 999,
+    });
+    expect(parsed).not.toHaveProperty("topProductsByMe");
+    expect(parsed).not.toHaveProperty("recentOrders");
+    expect(parsed).not.toHaveProperty("myOutstandingReceivables");
+    expect(parsed.outstandingReceivablesOutlets).toBe(2400000);
+  });
+
+  /**
+   * Sales yang tidak sedang bertrip tetap membuka layar ini — dan yang dicarinya justru
+   * `outstandingReceivablesOutlets`, yang TIDAK ikut berhenti bersama tripnya. Kontrak
+   * yang menuntut `activeTrip` akan menggagalkan seluruh dashboard persis di keadaan itu.
+   */
+  it("activeTrip null diterima — sales tanpa trip berjalan, angka trip nol", () => {
+    const r = salesDashboardSchema.safeParse({
+      ...base,
+      activeTrip: null,
+      totalSales: 0,
+      totalCollected: 0,
+      cashOnHand: 0,
+      totalExpense: 0,
+      newDebt: 0,
+      outletsVisited: 0,
+      outletsVisitedToday: 0,
+      routeOutletCount: 0,
+      outletsToVisit: 0,
+    });
+    expect(r.success).toBe(true);
+  });
+
+  /** Trip tanpa `plannedEndDate`. `null` BUKAN 0 — "hari 3 dari 0" kalimat yang mustahil. */
+  it("totalDays null diterima — trip tanpa rencana selesai", () => {
+    const r = salesDashboardSchema.safeParse({
+      ...base,
+      activeTrip: { ...base.activeTrip, totalDays: null },
+    });
+    expect(r.success).toBe(true);
+  });
+
+  /** 0 = belum berangkat (hari ini < plannedStartDate), bukan data hilang. */
+  it("currentDay 0 diterima — trip yang belum berangkat", () => {
+    const r = salesDashboardSchema.safeParse({
+      ...base,
+      activeTrip: { ...base.activeTrip, status: "PLANNED", currentDay: 0 },
+    });
+    expect(r.success).toBe(true);
+  });
+
+  it("field wajib yang hilang ditolak (kontrak, bukan sekadar tampilan)", () => {
+    const { outstandingReceivablesOutlets: _piutang, ...tanpaPiutang } = base;
+    expect(salesDashboardSchema.safeParse(tanpaPiutang).success).toBe(false);
+
+    const { outletsVisited: _dikunjungi, ...tanpaKunjungan } = base;
+    expect(salesDashboardSchema.safeParse(tanpaKunjungan).success).toBe(false);
+
+    const { activeTrip: _trip, ...tanpaTrip } = base;
+    expect(salesDashboardSchema.safeParse(tanpaTrip).success).toBe(false);
+  });
+
+  /**
+   * Ketiganya BARU (15→19 Agu 2026). Absennya harus ditolak, bukan diperlakukan sebagai
+   * nol: backend yang belum memasang `cashOnHand` akan membuat layar melaporkan "Rp 0
+   * uang tunai di tangan" kepada sales yang kantongnya penuh, dan itu angka yang dipakai
+   * memutuskan setoran.
+   */
+  it("field baru wajib hadir — cashOnHand, newDebt, outletsVisitedToday", () => {
+    for (const kunci of ["cashOnHand", "newDebt", "outletsVisitedToday"] as const) {
+      const { [kunci]: _dibuang, ...tanpa } = base;
+      expect(salesDashboardSchema.safeParse(tanpa).success).toBe(false);
+    }
+  });
+
+  it("uang negatif ditolak — termasuk piutang, yang tak mengenal saldo kredit", () => {
+    expect(salesDashboardSchema.safeParse({ ...base, totalCollected: -1 }).success).toBe(false);
+    expect(salesDashboardSchema.safeParse({ ...base, cashOnHand: -1 }).success).toBe(false);
+    expect(salesDashboardSchema.safeParse({ ...base, newDebt: -1 }).success).toBe(false);
+    expect(
+      salesDashboardSchema.safeParse({ ...base, outstandingReceivablesOutlets: -1 }).success,
+    ).toBe(false);
+  });
+
+  it("cacah outlet negatif ditolak — himpunan tak beranggota negatif", () => {
+    expect(salesDashboardSchema.safeParse({ ...base, outletsToVisit: -1 }).success).toBe(false);
+    expect(salesDashboardSchema.safeParse({ ...base, outletsVisitedToday: -1 }).success).toBe(
+      false,
+    );
+  });
+
+  /**
+   * Invarian `outletsVisited + outletsToVisit === routeOutletCount` dipegang BACKEND dan
+   * SENGAJA tidak ditegakkan skema. Test ini mengunci keputusan itu: respons yang
+   * melanggarnya tetap lolos boundary, sebab dashboard yang gagal muat seluruhnya di
+   * tangan sales yang sedang di jalan lebih merugikan daripada satu pecahan yang ganjil —
+   * dan yang ganjil itu terlihat, sedangkan layar kosong tidak menjelaskan apa pun.
+   */
+  it("invarian rute TIDAK ditegakkan skema — ia tanggung jawab backend", () => {
+    const r = salesDashboardSchema.safeParse({ ...base, outletsVisited: 3, outletsToVisit: 99 });
+    expect(r.success).toBe(true);
+  });
+
+  /**
+   * `outletsVisitedToday` mencacah himpunan LAIN (tanpa dibatasi rute), jadi ia boleh
+   * melampaui `routeOutletCount` — sales yang seharian melayani walk-in di luar rute.
+   * Menolaknya berarti menuntut penyebut yang memang bukan penyebutnya.
+   */
+  it("outletsVisitedToday boleh melampaui routeOutletCount — himpunannya berbeda", () => {
+    const r = salesDashboardSchema.safeParse({ ...base, routeOutletCount: 8, outletsVisitedToday: 12 });
+    expect(r.success).toBe(true);
+  });
+
+  it("status trip di luar enum ditolak", () => {
+    const r = salesDashboardSchema.safeParse({
+      ...base,
+      activeTrip: { ...base.activeTrip, status: "BERJALAN" },
+    });
+    expect(r.success).toBe(false);
+  });
+});
+
 describe("notificationFeed", () => {
   const item = {
     id: "550e8400-e29b-41d4-a716-446655440020",
@@ -663,6 +866,34 @@ describe("kontrak layar Produk", () => {
       qty: 1,
     });
     expect(r.success).toBe(false);
+  });
+
+  /**
+   * Amplop `GET /stock/balances?locationId=` — bentuk yang dibaca layar "Muatan van" di
+   * mobile (19 Agu 2026). Dikunci di sini karena mobile MEN-CACHE hasilnya ke SQLite:
+   * respons yang bentuknya bergeser tidak akan sekadar menggagalkan satu layar, ia akan
+   * membuat sales berdiri di depan outlet tanpa daftar isi vannya.
+   *
+   * Perhatikan `productName` yang OPSIONAL di `stockBalanceSchema`: layar wajib punya
+   * cadangan, sebab baris tanpa nama produk lolos kontrak ini dengan sah.
+   */
+  it("stockBalance — amplop halaman /stock/balances diterima", () => {
+    const r = pageResponseSchema(stockBalanceSchema).safeParse({
+      content: [
+        { productId: UUID_A, productName: "Karak Kaliang 200g", locationId: UUID_B, condition: "GOOD", qty: 4 },
+        { productId: UUID_A, locationId: UUID_B, condition: "OBBF", qty: 2 },
+      ],
+      metadata: {
+        page: 0,
+        size: 200,
+        totalElements: 2,
+        totalPages: 1,
+        first: true,
+        last: true,
+        empty: false,
+      },
+    });
+    expect(r.success ? [] : r.error.issues).toEqual([]);
   });
 
   it("stockMovement — golden; lokasi asal null saat barang masuk produksi", () => {
@@ -1227,6 +1458,326 @@ describe("kontrak umur piutang (FR-AR-04)", () => {
 });
 
 /**
+ * Golden fixture performance per sales (UC-O-23, §2.1–2.2). Bentuknya disalin apa adanya
+ * dari `SalesPerformanceResponse` / `SalesPerformanceSummaryResponse` /
+ * `SalesPerformanceDetailResponse`.
+ *
+ * Tiga hal yang dijaga di sini justru karena masing-masing terlihat seperti kelalaian
+ * yang pantas "dirapikan" oleh kontributor berikutnya:
+ *
+ * 1. `marginTrip` BOLEH negatif — ia `totalSales − expenseTotal`, dan selama pencatatan
+ *    penjualan belum ada (T-2) hampir setiap barisnya minus. Menyeragamkannya ke
+ *    `rupiahSchema` membuat layar gagal muat persis pada data yang ada sekarang.
+ * 2. `avgActivityDurationMinutes` null ≠ 0, dan ia ADA di baris tapi TIDAK di rekap.
+ * 3. Amplopnya `{content, summary}` tanpa `metadata` — ini peringkat, bukan halaman.
+ */
+describe("kontrak performance per sales (UC-O-23)", () => {
+  const performa = {
+    salesUserId: UUID_A,
+    salesName: "Fajri Khairan Masti",
+    tripCount: 1,
+    totalSales: 863_500,
+    invoiceCount: 6,
+    outletVisited: 4,
+    focValue: 85_000,
+    expenseTotal: 0,
+    marginTrip: 863_500,
+    avgActivityDurationMinutes: 40,
+    outstandingReceivable: 285_000,
+  };
+
+  const rekap = {
+    salesCount: 2,
+    periodFrom: "2026-08-01",
+    periodTo: "2026-08-15",
+    totalSales: 863_500,
+    invoiceCount: 6,
+    outletVisited: 4,
+    focValue: 85_000,
+    expenseTotal: 0,
+    marginTrip: 863_500,
+    outstandingReceivable: 285_000,
+  };
+
+  it("baris — golden dari SalesPerformanceResponse", () => {
+    const r = salesPerformanceSchema.safeParse(performa);
+    expect(r.success && r.data.outstandingReceivable).toBe(285_000);
+  });
+
+  /**
+   * INTI skema ini, dan jebakan yang sama persis dengan `salesComparisonSchema.deltaAmount`:
+   * sales yang mengeluarkan biaya tanpa (atau sebelum) menjual menghasilkan margin NEGATIF,
+   * dan itu keadaan normal — bukan hitungan backend yang rusak. `rupiahSchema` di sini akan
+   * menolak baris yang paling perlu dilihat owner.
+   */
+  it("marginTrip NEGATIF diterima — biaya tanpa penjualan adalah keadaan normal (T-2)", () => {
+    const r = salesPerformanceSchema.safeParse({
+      ...performa,
+      totalSales: 0,
+      invoiceCount: 0,
+      expenseTotal: 150_000,
+      marginTrip: -150_000,
+    });
+    expect(r.success).toBe(true);
+    // Pembanding: uang yang TIDAK boleh negatif tetap ditolak di baris yang sama.
+    expect(salesPerformanceSchema.safeParse({ ...performa, expenseTotal: -1 }).success).toBe(false);
+    expect(salesPerformanceSchema.safeParse({ ...performa, totalSales: -1 }).success).toBe(false);
+    expect(salesPerformanceSchema.safeParse({ ...performa, outstandingReceivable: -1 }).success).toBe(false);
+  });
+
+  /**
+   * `null` = TIDAK ADA satu pun kunjungan yang selesai; `0` = kunjungan yang selesai
+   * seketika. Dua keadaan berbeda, dan menyamakannya membuat sales yang tak pernah
+   * check-in terbaca seolah bekerja secepat kilat.
+   */
+  it("avgActivityDurationMinutes null diterima, dan null ≠ 0", () => {
+    expect(salesPerformanceSchema.safeParse({ ...performa, avgActivityDurationMinutes: null }).success).toBe(true);
+    const nol = salesPerformanceSchema.safeParse({ ...performa, avgActivityDurationMinutes: 0 });
+    expect(nol.success && nol.data.avgActivityDurationMinutes).toBe(0);
+  });
+
+  /**
+   * `.nullable()` dan BUKAN `.nullish()`: record Java-nya tanpa `@JsonInclude(NON_NULL)`,
+   * jadi kuncinya selalu terkirim. Payload yang tak membawanya berasal dari DTO lain —
+   * keadaan yang harus terlihat di boundary, bukan diam-diam diterima sebagai "tak ada
+   * kunjungan".
+   */
+  it("avgActivityDurationMinutes yang HILANG ditolak — kuncinya selalu dikirim backend", () => {
+    const { avgActivityDurationMinutes: _dibuang, ...tanpaDurasi } = performa;
+    expect(salesPerformanceSchema.safeParse(tanpaDurasi).success).toBe(false);
+  });
+
+  /**
+   * Baris ini adalah SATU orang: tanpa `salesUserId` ia tak bisa ditautkan ke drill-down
+   * mana pun, dan tabel peringkat berubah menjadi daftar angka tanpa pemilik.
+   */
+  it("baris tanpa salesUserId ditolak", () => {
+    const { salesUserId: _dibuang, ...tanpaId } = performa;
+    expect(salesPerformanceSchema.safeParse(tanpaId).success).toBe(false);
+    expect(salesPerformanceSchema.safeParse({ ...performa, salesUserId: null }).success).toBe(false);
+  });
+
+  /**
+   * Rekap sengaja TIDAK memuat `avgActivityDurationMinutes` — rata-rata dari rata-rata
+   * bukan rata-rata. Yang dijaga di sini adalah SISANYA tetap lengkap: `salesCount`,
+   * rentang tanggal, dan keenam agregatnya.
+   */
+  it("rekap — golden, dan periodFrom/periodTo adalah tanggal WIB yang benar-benar dipakai", () => {
+    const r = salesPerformanceSummarySchema.safeParse(rekap);
+    expect(r.success && r.data.periodTo).toBe("2026-08-15");
+    expect(salesPerformanceSummarySchema.safeParse({ ...rekap, marginTrip: -150_000 }).success).toBe(true);
+    const { salesCount: _dibuang, ...tanpaCacah } = rekap;
+    expect(salesPerformanceSummarySchema.safeParse(tanpaCacah).success).toBe(false);
+  });
+
+  /**
+   * Amplopnya `{ content, summary }` **tanpa `metadata`** — beda dari
+   * `receivableAgingPageSchema` yang membungkus `PageResponse`. Daftar ini peringkat atas
+   * seluruh sales aktif; peringkat yang terpotong halaman bukan peringkat. Membungkusnya
+   * dengan `pageResponseSchema` "biar seragam" akan menolak setiap respons backend.
+   */
+  it("daftar — content & summary berdampingan, TANPA metadata paginasi", () => {
+    const parsed = salesPerformanceListSchema.parse({ content: [performa], summary: rekap });
+    expect(parsed.content).toHaveLength(1);
+    expect(parsed.summary.salesCount).toBe(2);
+    // Bentuk ber-`PageResponse` justru yang salah di sini.
+    expect(
+      salesPerformanceListSchema.safeParse({
+        content: { content: [performa], metadata: { page: 0, size: 20, totalElements: 1, totalPages: 1, first: true, last: true, empty: false } },
+        summary: rekap,
+      }).success,
+    ).toBe(false);
+  });
+
+  /** Sales yang seluruh angkanya nol TETAP menjadi baris (K7) — itu justru temuan yang dicari. */
+  it("sales tanpa aktivitas tetap baris yang sah", () => {
+    const r = salesPerformanceListSchema.safeParse({
+      content: [
+        {
+          salesUserId: UUID_B,
+          salesName: "Sales Baru",
+          tripCount: 0,
+          totalSales: 0,
+          invoiceCount: 0,
+          outletVisited: 0,
+          focValue: 0,
+          expenseTotal: 0,
+          marginTrip: 0,
+          avgActivityDurationMinutes: null,
+          outstandingReceivable: 0,
+        },
+      ],
+      summary: { ...rekap, salesCount: 1 },
+    });
+    expect(r.success).toBe(true);
+  });
+});
+
+/**
+ * Golden fixture drill-down performance (UC-O-23 §2.2). Empat daftar dengan aturan yang
+ * berbeda-beda, dan yang paling mahal bila salah: `outletName` di sini STRING BIASA —
+ * server sudah memutuskan `"Walk-in"` (invoice tanpa outlet) atau `"—"` (outlet dihapus).
+ * Membuatnya nullable "biar seragam dengan `invoiceSchema`" memindahkan keputusan label
+ * itu ke layar, dan dua layar akan memutuskannya berbeda.
+ */
+describe("kontrak drill-down performance (UC-O-23 §2.2)", () => {
+  const trip = {
+    tripId: UUID_A,
+    routeId: UUID_B,
+    routeName: "Rute Aceh",
+    status: "IN_PROGRESS" as const,
+    plannedStartDate: "2026-07-26",
+    actualStartAt: "2026-07-26T01:00:00Z",
+    actualEndAt: null,
+    createdTz: "Asia/Jakarta",
+    totalSales: 863_500,
+    invoiceCount: 6,
+    expenseTotal: 0,
+    marginTrip: 863_500,
+  };
+
+  const detail = {
+    salesUserId: UUID_A,
+    salesName: "Fajri Khairan Masti",
+    periodFrom: "2026-08-01",
+    periodTo: "2026-08-15",
+    kpi: {
+      tripCount: 1,
+      totalSales: 863_500,
+      invoiceCount: 6,
+      outletVisited: 4,
+      focValue: 85_000,
+      expenseTotal: 0,
+      marginTrip: 863_500,
+      avgActivityDurationMinutes: 40,
+      outstandingReceivable: 285_000,
+    },
+    trips: [trip],
+    invoices: [
+      {
+        id: "550e8400-e29b-41d4-a716-446655440020",
+        docNo: "IN-0826-900004",
+        outletName: "Toko Sumber Rejeki",
+        totalAmount: 135_000,
+        paidAmount: 0,
+        status: "UNPAID" as const,
+        issuedAt: "2026-08-07T02:10:00Z",
+        createdTz: "Asia/Jakarta",
+      },
+    ],
+    focTransactions: [
+      {
+        id: "550e8400-e29b-41d4-a716-446655440021",
+        docNo: "FC-0826-900001",
+        outletName: "Toko Sumber Rejeki",
+        reason: "SAMPLE" as const,
+        totalValue: 45_000,
+        givenAt: "2026-08-07T02:30:00Z",
+        createdTz: "Asia/Jakarta",
+      },
+    ],
+    expenses: [
+      {
+        id: "550e8400-e29b-41d4-a716-446655440022",
+        docNo: "EX-0826-900001",
+        category: "FUEL" as const,
+        amount: 150_000,
+        spentAt: "2026-08-07T01:00:00Z",
+        createdTz: "Asia/Jakarta",
+      },
+    ],
+  };
+
+  it("detail — golden dari SalesPerformanceDetailResponse", () => {
+    const r = salesPerformanceDetailSchema.safeParse(detail);
+    expect(r.success && r.data.kpi.marginTrip).toBe(863_500);
+  });
+
+  /** Trip yang belum ditutup (dan yang belum berangkat) tetap masuk daftar. */
+  it("trip — actualStartAt/actualEndAt boleh null", () => {
+    expect(
+      performanceTripSchema.safeParse({ ...trip, status: "PLANNED", actualStartAt: null, actualEndAt: null }).success,
+    ).toBe(true);
+  });
+
+  /**
+   * `marginTrip` per trip mengikuti aturan yang sama dengan baris daftar: BOLEH negatif.
+   * Trip yang biayanya sudah keluar sebelum invoice pertama terbit adalah keadaan normal.
+   */
+  it("trip — marginTrip negatif diterima, expenseTotal negatif tidak", () => {
+    expect(performanceTripSchema.safeParse({ ...trip, totalSales: 0, invoiceCount: 0, expenseTotal: 150_000, marginTrip: -150_000 }).success).toBe(true);
+    expect(performanceTripSchema.safeParse({ ...trip, expenseTotal: -1 }).success).toBe(false);
+  });
+
+  /**
+   * `routeName` WAJIB — berbeda dari `tripSchema.routeName` yang `.nullish()`. Server
+   * mengirim `"—"` saat rutenya hilang, jadi null di sini menandakan pelabelan yang
+   * terlewat, bukan rute yang hilang.
+   */
+  it("trip — routeName wajib (server sudah melabelinya \"—\")", () => {
+    expect(performanceTripSchema.safeParse({ ...trip, routeName: "—" }).success).toBe(true);
+    expect(performanceTripSchema.safeParse({ ...trip, routeName: null }).success).toBe(false);
+    const { routeName: _dibuang, ...tanpaNama } = trip;
+    expect(performanceTripSchema.safeParse(tanpaNama).success).toBe(false);
+  });
+
+  /** Status trip di luar enum ditolak — sumbernya `TRIP_STATUSES`, bukan string bebas. */
+  it("trip — status di luar enum ditolak", () => {
+    expect(performanceTripSchema.safeParse({ ...trip, status: "SELESAI" }).success).toBe(false);
+  });
+
+  /** Invoice walk-in tetap satu baris utuh; labelnya datang dari server, bukan dari null. */
+  it("invoice — outletName \"Walk-in\" adalah string biasa, null ditolak", () => {
+    const walkIn = { ...detail.invoices[0], outletName: "Walk-in" };
+    expect(performanceInvoiceSchema.safeParse(walkIn).success).toBe(true);
+    expect(performanceInvoiceSchema.safeParse({ ...detail.invoices[0], outletName: null }).success).toBe(false);
+  });
+
+  /** Status invoice di luar enum ditolak; `paidAmount` negatif mustahil dan harus gagal. */
+  it("invoice — status di luar enum & paidAmount negatif ditolak", () => {
+    expect(performanceInvoiceSchema.safeParse({ ...detail.invoices[0], status: "BELUM_BAYAR" }).success).toBe(false);
+    expect(performanceInvoiceSchema.safeParse({ ...detail.invoices[0], paidAmount: -1 }).success).toBe(false);
+  });
+
+  /** Alasan FOC & kategori biaya keduanya katalog tertutup — nilai karangan harus gagal. */
+  it("foc & expense — enum karangan ditolak", () => {
+    expect(performanceFocSchema.safeParse({ ...detail.focTransactions[0], reason: "GRATISAN" }).success).toBe(false);
+    expect(performanceExpenseSchema.safeParse({ ...detail.expenses[0], category: "BENSIN" }).success).toBe(false);
+  });
+
+  /** Biaya bernilai nol bukan pengeluaran — backend menolaknya (`@Positive`), begitu pula di sini. */
+  it("expense — amount nol/negatif ditolak", () => {
+    expect(performanceExpenseSchema.safeParse({ ...detail.expenses[0], amount: 0 }).success).toBe(false);
+    expect(performanceExpenseSchema.safeParse({ ...detail.expenses[0], amount: -1 }).success).toBe(false);
+  });
+
+  /**
+   * Sales tanpa aktivitas pada periode itu TETAP punya halaman: keempat daftarnya kosong,
+   * bukan absen. Array yang hilang berarti backend memotong respons, dan itu harus
+   * terlihat di boundary alih-alih dirender sebagai halaman yang sepi.
+   */
+  it("detail — keempat daftar boleh kosong tapi tidak boleh hilang", () => {
+    expect(
+      salesPerformanceDetailSchema.safeParse({ ...detail, trips: [], invoices: [], focTransactions: [], expenses: [] })
+        .success,
+    ).toBe(true);
+    const { invoices: _dibuang, ...tanpaInvoices } = detail;
+    expect(salesPerformanceDetailSchema.safeParse(tanpaInvoices).success).toBe(false);
+  });
+
+  /**
+   * KPI drill-down harus setuju dengan baris daftar: `avgActivityDurationMinutes` nullable,
+   * `marginTrip` boleh negatif. Dua tempat yang wajib sama adalah dua tempat yang bisa
+   * berbeda, jadi keduanya diuji.
+   */
+  it("kpi — nullable & margin negatif mengikuti aturan baris daftar", () => {
+    expect(salesPerformanceKpiSchema.safeParse({ ...detail.kpi, avgActivityDurationMinutes: null }).success).toBe(true);
+    expect(salesPerformanceKpiSchema.safeParse({ ...detail.kpi, marginTrip: -150_000 }).success).toBe(true);
+    expect(salesPerformanceKpiSchema.safeParse({ ...detail.kpi, focValue: -1 }).success).toBe(false);
+  });
+});
+
+/**
  * Golden fixture layar Rute (§4.7). Bentuknya disalin apa adanya dari `RouteResponse`
  * setelah ia bertambah `outletCount`/`tripCount`.
  *
@@ -1520,6 +2071,95 @@ describe("kontrak Cargo & Top-up (§6.2–§6.3)", () => {
     expect(r.success).toBe(true);
   });
 
+  /**
+   * Kiriman yang masih di jalan tidak membawa satu pun jejak pengambilan. Ketiganya
+   * absen, bukan nol atau array kosong: `receivedItems: []` akan terbaca "sudah diambil,
+   * tidak menerima apa pun" — kebalikan dari maksudnya.
+   */
+  it("cargo — kiriman BELUM diambil: pickedAt/pickupNotes/receivedItems absen", () => {
+    const parsed = cargoShipmentSchema.parse(shipment);
+    expect(parsed.pickedAt).toBeUndefined();
+    expect(parsed.pickupNotes).toBeUndefined();
+    expect(parsed.receivedItems).toBeUndefined();
+  });
+
+  /**
+   * Kiriman yang diambil SEBELUM jumlah terima mulai disimpan: pengambilannya tercatat,
+   * tapi angkanya memang tak pernah ada. Null harus lolos supaya kartu bisa mengaku
+   * tidak tahu alih-alih memajang isi surat jalan sebagai jumlah terima.
+   */
+  it("cargo — sudah diambil tanpa rincian terima (data lama) tetap sah", () => {
+    const r = cargoShipmentSchema.safeParse({
+      ...shipment,
+      status: "PICKED_UP",
+      pickedAt: "2026-08-14T04:30:00",
+      pickupNotes: null,
+      receivedItems: null,
+    });
+    expect(r.success).toBe(true);
+  });
+
+  const terima = (qty: number, shippedQty: number) => ({
+    productId: "30000000-0000-4000-8000-000000000002",
+    condition: "GOOD",
+    qty,
+    shippedQty,
+    variance: qty - shippedQty,
+  });
+
+  it("cargo — diambil dengan selisih KURANG (variance negatif)", () => {
+    const parsed = cargoShipmentSchema.parse({
+      ...shipment,
+      status: "PICKED_UP",
+      pickedAt: "2026-08-14T04:30:00",
+      pickupNotes: "Satu kardus basah, isinya kurang",
+      receivedItems: [terima(50, 60)],
+    });
+    expect(parsed.receivedItems?.[0]?.variance).toBe(-10);
+  });
+
+  /**
+   * Lebih-terima diizinkan (sumbernya human error gudang, dan sales tidak boleh
+   * terhalang mencatat apa yang benar-benar diterimanya), jadi `variance` positif harus
+   * lolos — `rupiahSchema`/`positiveIntSchema` yang menolak negatif tak boleh dipakai
+   * di sini.
+   */
+  it("cargo — diambil dengan selisih LEBIH (variance positif)", () => {
+    const parsed = cargoShipmentSchema.parse({
+      ...shipment,
+      status: "PICKED_UP",
+      pickedAt: "2026-08-14T04:30:00",
+      pickupNotes: null,
+      receivedItems: [terima(65, 60)],
+    });
+    expect(parsed.receivedItems?.[0]?.variance).toBe(5);
+  });
+
+  /**
+   * `qty: 0` adalah bentuk yang SAH — dikirim, tidak diterima sama sekali. Menolaknya
+   * membuang justru selisih terbesar: "50 dari 60" lolos sementara "0 dari 60" hilang,
+   * dan tak ada yang terlihat salah.
+   */
+  it("cargo — baris qty 0 (dikirim, tidak diterima) LOLOS", () => {
+    const parsed = cargoShipmentSchema.parse({
+      ...shipment,
+      status: "PICKED_UP",
+      pickedAt: "2026-08-14T04:30:00",
+      pickupNotes: null,
+      receivedItems: [terima(0, 60)],
+    });
+    expect(parsed.receivedItems?.[0]).toMatchObject({ qty: 0, shippedQty: 60, variance: -60 });
+  });
+
+  it("cargo — qty negatif tetap DITOLAK: nol bukan izin untuk minus", () => {
+    const r = cargoShipmentSchema.safeParse({
+      ...shipment,
+      status: "PICKED_UP",
+      receivedItems: [{ ...terima(0, 60), qty: -1 }],
+    });
+    expect(r.success).toBe(false);
+  });
+
   const topupItem = {
     id: "77000000-0000-4000-8000-000000000001",
     productId: "30000000-0000-4000-8000-000000000001",
@@ -1807,13 +2447,42 @@ describe("kontrak pengambilan cargo & titipan (§6.2, §6.4)", () => {
     pickedAt: "2026-08-13T03:00:00",
     notes: null,
     receivedItems: [
-      { productId: "30000000-0000-4000-8000-000000000001", qty: 178, condition: "GOOD" },
+      {
+        productId: "30000000-0000-4000-8000-000000000001",
+        qty: 178,
+        condition: "GOOD",
+        shippedQty: 178,
+        variance: 0,
+      },
     ],
     createdTz: "Asia/Jakarta",
   };
 
   it("cargo pickup — golden dari CargoPickupResponse", () => {
     expect(cargoPickupSchema.parse(cargoPickup).shipmentStatus).toBe("PICKED_UP");
+  });
+
+  /**
+   * Respons pickup membawa GABUNGAN kunci surat jalan dan hitungan sales, jadi ia bisa
+   * memuat baris yang tidak pernah dikirim sales — termasuk `qty: 0` untuk barang yang
+   * dikirim tapi tak diterima sama sekali.
+   */
+  it("cargo pickup — baris qty 0 ikut terbawa di respons", () => {
+    const parsed = cargoPickupSchema.parse({
+      ...cargoPickup,
+      receivedItems: [
+        ...cargoPickup.receivedItems,
+        {
+          productId: "30000000-0000-4000-8000-000000000002",
+          qty: 0,
+          condition: "GOOD",
+          shippedQty: 24,
+          variance: -24,
+        },
+      ],
+    });
+    expect(parsed.receivedItems).toHaveLength(2);
+    expect(parsed.receivedItems[1]?.variance).toBe(-24);
   });
 
   /** `ARRIVED` dibuang 19 Jul 2026 dan tak boleh kembali lewat pintu belakang mana pun. */
@@ -2189,5 +2858,326 @@ describe("Receipt", () => {
 
   it("status di luar katalog ditolak", () => {
     expect(receiptSchema.safeParse({ ...RC, status: "DIBATALKAN" }).success).toBe(false);
+  });
+});
+
+/**
+ * Golden fixture bundel `GET /sync/pull` (§15.1, T-3).
+ *
+ * Ini SATU-SATUNYA respons yang menentukan apakah sales bisa bekerja seharian tanpa
+ * sinyal: bila bundelnya ditolak boundary, perangkat tidak punya katalog, harga, outlet,
+ * maupun daftar tagihan — dan gejalanya baru muncul di lapangan. Karena itu yang dikunci
+ * di sini bukan hanya "payload benar diterima", tapi juga bentuk-bentuk yang SAH tapi
+ * mudah dikira rusak (koleksi kosong, tanpa trip, outlet tanpa price code).
+ */
+describe("syncPull — bundel offline sales (§15.1)", () => {
+  const UUID_TRIP = "550e8400-e29b-41d4-a716-446655440080";
+  const UUID_ROUTE = "550e8400-e29b-41d4-a716-446655440081";
+  const UUID_OUTLET = "550e8400-e29b-41d4-a716-446655440082";
+  const UUID_CODE = "550e8400-e29b-41d4-a716-446655440083";
+  const UUID_PROV = "550e8400-e29b-41d4-a716-446655440084";
+  const UUID_INV = "550e8400-e29b-41d4-a716-446655440085";
+  const UUID_CAT = "550e8400-e29b-41d4-a716-446655440086";
+
+  const product = {
+    id: UUID_A,
+    sku: "KSB-100G",
+    name: "Keripik Sanjai Balado 100g",
+    categoryId: UUID_CAT,
+    basePrice: 11000,
+    unit: "pcs",
+    lowStockThreshold: 30,
+    isActive: true,
+  };
+
+  const outlet = {
+    id: UUID_OUTLET,
+    name: "Toko Sumber Rejeki",
+    address: "Jl. Cut Nyak Dien No. 12",
+    city: "Banda Aceh",
+    provinceId: UUID_PROV,
+    status: "ACTIVE" as const,
+    priceCodeId: UUID_CODE,
+  };
+
+  const priceCodeItem = { priceCodeId: UUID_CODE, productId: UUID_A, price: 10000 };
+
+  const invoice = {
+    id: UUID_INV,
+    docNo: "IN-0826-000012",
+    tripId: UUID_TRIP,
+    outletId: UUID_OUTLET,
+    totalAmount: 300000,
+    paidAmount: 100000,
+    outstandingAmount: 200000,
+    status: "PARTIAL" as const,
+    issuedAt: "2026-08-05T03:10:00",
+    createdTz: "Asia/Jakarta",
+    dueDate: "2026-09-04",
+  };
+
+  const receivable = {
+    outletId: UUID_OUTLET,
+    outstandingInvoiceCount: 1,
+    outstandingAmount: 200000,
+    oldestDueDate: "2026-09-04",
+    status: "PENDING" as const,
+  };
+
+  const base = {
+    syncedAt: "2026-08-15T08:00:00",
+    products: [product],
+    outletsAssigned: [outlet],
+    priceCodeItems: [priceCodeItem],
+    activeTrip: { id: UUID_TRIP, routeId: UUID_ROUTE, outletsInRoute: [UUID_OUTLET] },
+    outstandingInvoices: [invoice],
+    receivables: [receivable],
+  };
+
+  it("payload lengkap diterima", () => {
+    const parsed = syncPullSchema.safeParse(base);
+    expect(parsed.success ? [] : parsed.error.issues).toEqual([]);
+  });
+
+  /** Sales antara dua trip tetap menyinkronkan katalog, harga, dan piutangnya. */
+  it("activeTrip null diterima", () => {
+    expect(syncPullSchema.safeParse({ ...base, activeTrip: null }).success).toBe(true);
+  });
+
+  /**
+   * Outlet TANPA price code adalah keadaan sah — seluruh produknya memakai `basePrice`
+   * (§4.6 aturan 3), dan outlet yang dibuat sales di lapangan memang lahir tanpa code.
+   * Menolaknya berarti perangkat kehilangan seluruh bundel karena satu outlet baru.
+   */
+  it("outlet dengan priceCodeId null (maupun absen) diterima", () => {
+    expect(
+      syncPullSchema.safeParse({ ...base, outletsAssigned: [{ ...outlet, priceCodeId: null }] })
+        .success,
+    ).toBe(true);
+
+    const { priceCodeId: _tanpaCode, ...outletPolos } = outlet;
+    expect(syncPullSchema.safeParse({ ...base, outletsAssigned: [outletPolos] }).success).toBe(
+      true,
+    );
+  });
+
+  /**
+   * Instalasi baru, atau sales yang belum dipetakan ke rute mana pun. Koleksi kosong
+   * BUKAN kegagalan — dan bundel yang ditolak akan terbaca sebagai "sinkron gagal",
+   * yang membuat sales menunggu sesuatu yang tak akan pernah datang.
+   */
+  it("seluruh koleksi kosong diterima", () => {
+    const kosong = {
+      syncedAt: "2026-08-15T08:00:00",
+      products: [],
+      outletsAssigned: [],
+      priceCodeItems: [],
+      activeTrip: null,
+      outstandingInvoices: [],
+      receivables: [],
+    };
+    expect(syncPullSchema.safeParse(kosong).success).toBe(true);
+  });
+
+  /**
+   * Kosong ≠ hilang. Koleksi yang ABSEN berarti backend belum memasang bagian itu, dan
+   * cache perangkat akan diam-diam tetap memakai isi sinkron sebelumnya — harga lama
+   * yang terpakai berhari-hari tanpa satu pun gejala.
+   */
+  it.each([
+    "syncedAt",
+    "products",
+    "outletsAssigned",
+    "priceCodeItems",
+    "activeTrip",
+    "outstandingInvoices",
+    "receivables",
+  ] as const)("field wajib %s yang HILANG ditolak", (field) => {
+    const { [field]: _dibuang, ...tanpaField } = base;
+    expect(syncPullSchema.safeParse(tanpaField).success).toBe(false);
+  });
+
+  /**
+   * Bentuk LAMA (`outletProductPrices`, harga rata per outlet×produk) tidak boleh lolos
+   * diam-diam: zod membuang key tak dikenal, jadi tanpa `priceCodeItems` yang wajib,
+   * backend versi lama akan tampak "berhasil" dengan daftar harga kosong — dan seluruh
+   * penjualan lapangan jatuh ke harga dasar.
+   */
+  it("payload bentuk LAMA (outletProductPrices) ditolak", () => {
+    const { priceCodeItems: _diganti, ...tanpaItems } = base;
+    const lama = {
+      ...tanpaItems,
+      outletProductPrices: [{ outletId: UUID_OUTLET, productId: UUID_A, price: 10000 }],
+    };
+    expect(syncPullSchema.safeParse(lama).success).toBe(false);
+  });
+
+  /**
+   * Saldo kredit outlet DICABUT 14 Agu 2026 (V011 §3.9). Kalau backend lama masih
+   * mengirimnya, ia harus MENGUAP di boundary — bukan ikut terbawa ke cache, tempat
+   * piutang di perangkat akan menyusut sebesar uang yang tak punya jalan lahir.
+   */
+  it("customerCreditBalances yang terlanjur dikirim tidak ikut terbawa", () => {
+    const r = syncPullSchema.safeParse({
+      ...base,
+      customerCreditBalances: [{ outletId: UUID_OUTLET, creditBalance: 50000 }],
+    });
+    expect(r.success).toBe(true);
+    expect(r.success && "customerCreditBalances" in r.data).toBe(false);
+  });
+
+  describe("priceCodeItems (§4.6)", () => {
+    it("harga 0 diterima — barang promo, `price >= 0` di V001", () => {
+      expect(syncPriceCodeItemSchema.safeParse({ ...priceCodeItem, price: 0 }).success).toBe(true);
+    });
+
+    it("harga negatif ditolak", () => {
+      expect(syncPriceCodeItemSchema.safeParse({ ...priceCodeItem, price: -1 }).success).toBe(
+        false,
+      );
+      expect(
+        syncPullSchema.safeParse({
+          ...base,
+          priceCodeItems: [{ ...priceCodeItem, price: -1 }],
+        }).success,
+      ).toBe(false);
+    });
+
+    it("harga desimal ditolak — uang = integer Rupiah", () => {
+      expect(syncPriceCodeItemSchema.safeParse({ ...priceCodeItem, price: 9000.5 }).success).toBe(
+        false,
+      );
+    });
+
+    it.each(["priceCodeId", "productId", "price"] as const)(
+      "field wajib %s yang hilang ditolak",
+      (field) => {
+        const { [field]: _dibuang, ...tanpaField } = priceCodeItem;
+        expect(syncPriceCodeItemSchema.safeParse(tanpaField).success).toBe(false);
+      },
+    );
+
+    /**
+     * Bentuknya sengaja RAMPING — label produk & price code tidak ikut. Kalau ia
+     * menumpang `priceCodeItemSchema` (§4.6) yang menuntut `productSku`/`productName`,
+     * seluruh sinkron gagal atas field yang backend memang tidak kirim di jalur ini.
+     */
+    it("tidak menuntut label yang dituntut priceCodeItemSchema penuh", () => {
+      expect(syncPriceCodeItemSchema.safeParse(priceCodeItem).success).toBe(true);
+      expect(priceCodeItemSchema.safeParse(priceCodeItem).success).toBe(false);
+    });
+  });
+
+  describe("outstandingInvoices", () => {
+    /**
+     * Penyimpangan yang paling penting dari `invoiceSchema`: di sana kedua angka ini
+     * OPSIONAL. Di sini wajib — daftar ini masukan alokasi pembayaran offline, dan
+     * invoice tanpa sisa tagihan membuat sales tak bisa menerima setoran sama sekali.
+     * Test ini sekaligus membuktikan divergensinya nyata, bukan sekadar diniatkan.
+     */
+    it("paidAmount & outstandingAmount WAJIB — beda dari invoiceSchema domain", () => {
+      const { paidAmount: _p, outstandingAmount: _o, ...tanpaAngka } = invoice;
+      expect(syncInvoiceSchema.safeParse(tanpaAngka).success).toBe(false);
+      // Skema domain menerima payload yang SAMA — itulah sebabnya sync tak menumpangnya.
+      expect(invoiceSchema.safeParse(tanpaAngka).success).toBe(true);
+    });
+
+    it("outstandingAmount negatif ditolak", () => {
+      expect(
+        syncPullSchema.safeParse({
+          ...base,
+          outstandingInvoices: [{ ...invoice, outstandingAmount: -1 }],
+        }).success,
+      ).toBe(false);
+      expect(syncInvoiceSchema.safeParse({ ...invoice, paidAmount: -1 }).success).toBe(false);
+    });
+
+    it("outstandingAmount 0 diterima — invoice yang baru saja lunas ikut terkirim", () => {
+      const lunas = {
+        ...invoice,
+        paidAmount: 300000,
+        outstandingAmount: 0,
+        status: "PAID" as const,
+      };
+      expect(syncInvoiceSchema.safeParse(lunas).success).toBe(true);
+    });
+
+    /** Warisan dari `invoiceSchema`, dan justru yang paling mahal bila hilang (§8). */
+    it("createdTz wajib — jam tanpa zona tak punya arti di WIB/WITA/WIT", () => {
+      const { createdTz: _tanpaZona, ...tanpaTz } = invoice;
+      expect(syncInvoiceSchema.safeParse(tanpaTz).success).toBe(false);
+    });
+
+    it("dueDate & issuedAt boleh null — invoice tunai tanpa tempo", () => {
+      expect(
+        syncInvoiceSchema.safeParse({ ...invoice, dueDate: null, issuedAt: null }).success,
+      ).toBe(true);
+    });
+
+    it("status di luar katalog ditolak", () => {
+      expect(syncInvoiceSchema.safeParse({ ...invoice, status: "BELUM_BAYAR" }).success).toBe(
+        false,
+      );
+    });
+
+    /**
+     * `items` & `outletName` IKUT — bentuknya mengikuti `InvoiceResponse` backend.
+     * Keduanya sempat dibuang dengan alasan "perangkat sudah meng-cache produk dan
+     * outlet", dan itu keliru: struk yang dicetak ulang harus menyebut harga SAAT
+     * invoice terbit (bukan harga katalog hari ini), dan invoice atas outlet yang
+     * kemudian dihapus akan kehilangan namanya sama sekali.
+     */
+    it("items & outletName ikut terbawa ke hasil parse", () => {
+      const r = syncInvoiceSchema.safeParse({
+        ...invoice,
+        outletName: "Toko Sumber Rejeki",
+        items: [{ productId: UUID_A, productName: "Keripik", qty: 1, unitPrice: 11000 }],
+      });
+      expect(r.success).toBe(true);
+      expect(r.success && r.data.items).toHaveLength(1);
+      expect(r.success && r.data.outletName).toBe("Toko Sumber Rejeki");
+    });
+
+    /**
+     * Walk-in tak punya outlet, dan invoice atas outlet terhapus kehilangan namanya —
+     * keduanya baris yang SAH. Menolaknya berarti membuang seluruh bundel sinkron.
+     */
+    it("outletName null & items absen tetap diterima", () => {
+      expect(syncInvoiceSchema.safeParse({ ...invoice, outletName: null }).success).toBe(true);
+      expect(syncInvoiceSchema.safeParse(invoice).success).toBe(true);
+    });
+  });
+
+  describe("receivables", () => {
+    it("outstandingAmount negatif ditolak — tak ada saldo kredit sejak V011 §3.9", () => {
+      expect(
+        syncPullSchema.safeParse({
+          ...base,
+          receivables: [{ ...receivable, outstandingAmount: -1 }],
+        }).success,
+      ).toBe(false);
+    });
+
+    it.each(["outletId", "outstandingInvoiceCount", "outstandingAmount", "status"] as const)(
+      "field wajib %s yang hilang ditolak",
+      (field) => {
+        const { [field]: _dibuang, ...tanpaField } = receivable;
+        expect(syncPullSchema.safeParse({ ...base, receivables: [tanpaField] }).success).toBe(
+          false,
+        );
+      },
+    );
+
+    /** Outlet lunas ikut terkirim supaya kartu piutang di perangkat bisa kembali ke nol. */
+    it("status PAID dengan nilai nol diterima", () => {
+      const lunas = {
+        ...receivable,
+        outstandingInvoiceCount: 0,
+        outstandingAmount: 0,
+        oldestDueDate: null,
+        status: "PAID" as const,
+      };
+      expect(syncPullSchema.safeParse({ ...base, receivables: [lunas] }).success).toBe(true);
+    });
   });
 });

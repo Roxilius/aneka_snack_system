@@ -196,6 +196,50 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID> {
     List<Invoice> findByQuotationIdIn(@Param("quotationIds") Collection<UUID> quotationIds);
 
     /**
+     * Invoice BEREDAR pada sekumpulan trip — bahan
+     * {@code SalesTripClient.outstandingInvoicesByTrips} untuk paket {@code /sync/pull}
+     * (§15.1).
+     *
+     * <p><b>Constructor expression ke proyeksi, bukan {@code List<Invoice>} yang
+     * dipetakan di service:</b> yang dikirim ke perangkat hanya sebelas kolom, sedangkan
+     * memuat entity berarti ikut menyeret {@code quotation} beserta rantainya. Bentuk ini
+     * juga membuat {@code outstandingAmount} lahir dari SQL yang sama dengan penyaring
+     * statusnya, sehingga baris bersisa nol mustahil ikut.</p>
+     *
+     * <p>Proyeksinya {@link OutstandingInvoiceRow} — milik repository dan masih membawa
+     * {@code InvoiceStatus} apa adanya, BUKAN slice kontrak yang String. Penerjemahan
+     * enum→String dikerjakan di service, bukan diselipkan ke HQL: bentuk seperti
+     * {@code str(status)} membuat kebenaran kontrak lintas modul bergantung pada dialek
+     * database, dan yang gagal karenanya baru terlihat saat runtime.</p>
+     *
+     * <p><b>Statusnya ditulis sebagai konstanta, bukan diterima sebagai parameter.</b>
+     * Definisi "beredar" di seluruh modul ini adalah {@code UNPAID} + {@code PARTIAL}
+     * (lihat {@code ReceivableRepository}); menjadikannya parameter berarti jalur sinkron
+     * bisa memakai definisi lain tanpa ada yang menyadarinya, dan yang terlihat di ponsel
+     * sales bukan galat melainkan daftar tagihan yang berbeda dari layar owner.
+     * {@code VOID} otomatis gugur — invoice batal bukan tagihan.</p>
+     *
+     * <p>{@code order by} di query, bukan lewat {@code Pageable} (alasan yang sama dengan
+     * {@link #search}): "paling mendesak" harus berarti hal yang sama di setiap layar.
+     * {@code nulls last} disebut eksplisit — invoice tunai/walk-in tak berjatuh tempo, dan
+     * mengandalkan perilaku baku membuat urutannya bergantung pada arah sort yang
+     * kebetulan dipakai.</p>
+     */
+    @Query("""
+            select new com.anekasnack.sales.repository.OutstandingInvoiceRow(
+                       i.id, i.docNo, i.tripId, i.outletId,
+                       i.totalAmount, i.paidAmount, i.totalAmount - i.paidAmount,
+                       i.status, i.issuedAt, i.createdTz, i.dueDate)
+            from Invoice i
+            where i.tripId in :tripIds
+              and i.status in (com.anekasnack.sales.entity.InvoiceStatus.UNPAID,
+                               com.anekasnack.sales.entity.InvoiceStatus.PARTIAL)
+            order by i.dueDate asc nulls last, i.issuedAt asc
+            """)
+    List<OutstandingInvoiceRow> findOutstandingByTripIds(
+            @Param("tripIds") Collection<UUID> tripIds);
+
+    /**
      * Penjualan &amp; sisa piutang per TRIP, untuk sekumpulan trip sekaligus — bahan
      * {@code SalesTripClient.totalsByTrips} (ringkasan trip, API_CONTRACT §6.1).
      *
@@ -223,4 +267,69 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID> {
             group by i.tripId
             """)
     List<TripInvoiceTotals> sumByTrips(@Param("tripIds") Collection<UUID> tripIds);
+
+    /**
+     * Penjualan per TRIP yang dibatasi PERIODE — bahan performa sales (UC-O-23 §2.1/§2.2).
+     *
+     * <p>Terpisah dari {@link #sumByTrips} yang sengaja tanpa rentang. Keduanya menjawab
+     * pertanyaan berbeda: yang di sana "berapa yang dibawa pulang trip ini" (dasar setoran,
+     * §6.1), yang di sini "berapa yang terjual pada bulan yang sedang dinilai". Menjadikan
+     * rentangnya opsional di satu method berarti sebuah {@code null} yang salah ketik
+     * diam-diam mengubah laporan periode menjadi laporan sepanjang trip — trip lapangan
+     * kerap melintasi pergantian bulan, jadi angkanya memang berbeda, dan tidak ada galat
+     * yang menandainya.</p>
+     *
+     * <p>Penyaringnya {@code issued_at}, yakni stempel waktu DOKUMEN itu sendiri, bukan
+     * tanggal trip yang menaunginya: menyaring lewat trip membuat seluruh isi sebuah trip
+     * masuk atau keluar periode sekaligus.</p>
+     *
+     * <p>{@code VOID} dikecualikan dan batas atas EKSKLUSIF, alasan yang sama dengan
+     * {@link #sumBetween}; batasnya {@code LocalDateTime} berisi UTC dengan syarat yang sama
+     * pula (JVM UTC, dijaga {@code UtcTimeZoneVerifier}).</p>
+     *
+     * <p>Trip tanpa invoice pada rentang itu cukup ABSEN dari hasil ({@code group by});
+     * pemanggil menganggapnya nol.</p>
+     */
+    @Query("""
+            select new com.anekasnack.sales.repository.TripPerformanceTotals(
+                       i.tripId,
+                       coalesce(sum(i.totalAmount), 0L),
+                       count(i))
+            from Invoice i
+            where i.tripId in :tripIds
+              and i.issuedAt >= :from
+              and i.issuedAt < :to
+              and i.status <> com.anekasnack.sales.entity.InvoiceStatus.VOID
+            group by i.tripId
+            """)
+    List<TripPerformanceTotals> sumByTripsBetween(@Param("tripIds") Collection<UUID> tripIds,
+                                                  @Param("from") LocalDateTime from,
+                                                  @Param("to") LocalDateTime to);
+
+    /**
+     * Invoice terbaru dari sekumpulan trip pada {@code [from, to)}, terbaru dulu — daftar
+     * dokumen di halaman drill-down performa sales (§2.2).
+     *
+     * <p>Batas jumlah baris diterapkan pemanggil lewat {@code Pageable} dan dijalankan DB
+     * sebagai {@code LIMIT}, bukan dengan menarik seluruh invoice lalu memotong list di
+     * service. Urutan ditetapkan di query dengan alasan yang sama seperti
+     * {@link #findRecent}: "terbaru" harus berarti hal yang sama di setiap layar.</p>
+     *
+     * <p>Sengaja TIDAK menumpang {@link #search}, yang menyaring per SATU trip dan
+     * mengembalikan {@code Page}: halaman ini merangkum beberapa trip sekaligus, dan
+     * cacah total yang dihitung {@code Page} adalah query kedua yang hasilnya tidak
+     * dipakai — daftarnya memang hanya memajang 20 baris terbaru, bukan paginasi.</p>
+     */
+    @Query("""
+            select i from Invoice i
+            where i.tripId in :tripIds
+              and i.issuedAt >= :from
+              and i.issuedAt < :to
+              and i.status <> com.anekasnack.sales.entity.InvoiceStatus.VOID
+            order by i.issuedAt desc
+            """)
+    List<Invoice> findRecentByTrips(@Param("tripIds") Collection<UUID> tripIds,
+                                    @Param("from") LocalDateTime from,
+                                    @Param("to") LocalDateTime to,
+                                    Pageable pageable);
 }

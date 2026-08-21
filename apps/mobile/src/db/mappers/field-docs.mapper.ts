@@ -1,4 +1,5 @@
 import type {
+  CargoReceivedItem,
   CargoShipment,
   CargoStatus,
   Expense,
@@ -139,6 +140,13 @@ export function cargoToDomain(row: CargoShipmentRow): CargoShipment {
     status: row.status as CargoStatus,
     notes: row.notes,
     items: parseJsonArray<PackingListItem>(row.items),
+    pickedAt: row.pickedAt,
+    pickupNotes: row.pickupNotes,
+    // Kolom kosong tetap `null`, TIDAK diratakan menjadi `[]` seperti `items`: null di
+    // sini berarti "jumlah terima tidak diketahui" — keadaan sah bagi kiriman yang masih
+    // di jalan maupun yang diambil sebelum angkanya mulai disimpan — sedangkan `[]`
+    // mengaku pengambilan yang tak membawa satu pun barang.
+    receivedItems: row.receivedItems ? parseJsonArray<CargoReceivedItem>(row.receivedItems) : null,
     createdTz: row.createdTz,
   };
 }
@@ -163,6 +171,10 @@ export function cargoToRow(shipment: CargoShipment, synced = true): CargoShipmen
     status: shipment.status,
     notes: shipment.notes ?? null,
     items: JSON.stringify(shipment.items),
+    pickedAt: shipment.pickedAt ?? null,
+    pickupNotes: shipment.pickupNotes ?? null,
+    // Ketiadaan jumlah terima disimpan sebagai NULL, bukan `"[]"` — lihat `cargoToDomain`.
+    receivedItems: shipment.receivedItems ? JSON.stringify(shipment.receivedItems) : null,
     createdTz: shipment.createdTz,
     synced,
   };

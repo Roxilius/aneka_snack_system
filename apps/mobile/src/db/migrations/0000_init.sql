@@ -38,6 +38,7 @@ CREATE TABLE `outlets` (
 	`city` text NOT NULL,
 	`province_id` text NOT NULL,
 	`province_name` text,
+	`price_code_id` text,
 	`contact_person` text,
 	`contact_phone` text,
 	`latitude` real,
@@ -46,12 +47,11 @@ CREATE TABLE `outlets` (
 	`synced` integer DEFAULT true NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE `outlet_product_prices` (
-	`outlet_id` text NOT NULL,
+CREATE TABLE `price_code_items` (
+	`price_code_id` text NOT NULL,
 	`product_id` text NOT NULL,
 	`price` integer NOT NULL,
-	`effective_from` text,
-	PRIMARY KEY(`outlet_id`, `product_id`)
+	PRIMARY KEY(`price_code_id`, `product_id`)
 );
 --> statement-breakpoint
 CREATE TABLE `invoices` (
@@ -144,8 +144,50 @@ CREATE TABLE `cargo_shipments` (
 	`status` text NOT NULL,
 	`notes` text,
 	`items` text NOT NULL,
+	`picked_at` text,
+	`pickup_notes` text,
+	`received_items` text,
 	`created_tz` text NOT NULL,
 	`synced` integer DEFAULT true NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE `dashboard_cache` (
+	`key` text PRIMARY KEY NOT NULL,
+	`payload` text NOT NULL,
+	`fetched_at` text NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE `stock_balances` (
+	`product_id` text NOT NULL,
+	`location_id` text NOT NULL,
+	`condition` text NOT NULL,
+	`product_name` text,
+	`location_name` text,
+	`location_type` text,
+	`qty` integer NOT NULL,
+	`last_movement_at` text,
+	PRIMARY KEY(`product_id`, `location_id`, `condition`)
+);
+--> statement-breakpoint
+CREATE TABLE `activities` (
+	`id` text PRIMARY KEY NOT NULL,
+	`trip_id` text NOT NULL,
+	`kind` text NOT NULL,
+	`service_type` text NOT NULL,
+	`outlet_id` text,
+	`outlet_name` text,
+	`sales_user_id` text NOT NULL,
+	`sales_user_name` text,
+	`status` text NOT NULL,
+	`check_in_at` text NOT NULL,
+	`check_in_lat` real,
+	`check_in_lng` real,
+	`completed_at` text,
+	`canceled_at` text,
+	`cancel_reason` text,
+	`notes` text,
+	`photos` text,
+	`created_tz` text NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE `stock_titips` (

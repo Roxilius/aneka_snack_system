@@ -8,6 +8,7 @@ import type {
   IdPort,
   OutboxPort,
   SessionStatePort,
+  StockSnapshotPort,
   SyncCachePort,
   SyncTransportPort,
   TokenStoragePort,
@@ -43,7 +44,17 @@ export function fakeOutbox(seed: OutboxEntry[] = []) {
       rows.set(entry.clientId, entry);
     },
     update: (entry) => {
-      rows.set(entry.clientId, entry);
+      /*
+       * `set` polos akan MENGHIDUPKAN kembali entri yang sudah dibatalkan — persis
+       * kebalikan dari perilaku SQLite, tempat `UPDATE … WHERE client_id` atas baris yang
+       * hilang tidak mencocokkan apa-apa. Fake yang lebih pemaaf daripada barang aslinya
+       * membuat test lolos untuk keadaan yang justru paling perlu dijaga.
+       */
+      if (rows.has(entry.clientId)) rows.set(entry.clientId, entry);
+    },
+    find: (clientId) => rows.get(clientId) ?? null,
+    remove: (clientId) => {
+      rows.delete(clientId);
     },
   };
   return port;
@@ -94,6 +105,28 @@ export function partialTransport(failFor: string[]) {
   return port;
 }
 
+/**
+ * Saldo van untuk usecase yang memeriksanya. Bakunya BESAR dan sengaja: hampir semua test
+ * lapangan tidak sedang menguji pagar stok, dan angka kecil di sini akan membuat mereka
+ * gagal karena alasan yang tak ada hubungannya. Test yang memang menguji pagarnya
+ * menyerahkan petanya sendiri.
+ */
+export function fakeStock(qtyPerPasangan: Record<string, number> = {}): StockSnapshotPort {
+  return {
+    // Kuncinya `"<productId>:<condition>"` — lihat `kunciStok`.
+    qtyByProductCondition: () =>
+      Object.keys(qtyPerPasangan).length > 0
+        ? qtyPerPasangan
+        : new Proxy(
+            {},
+            {
+              get: () => 1_000_000,
+              has: () => true,
+            },
+          ),
+  };
+}
+
 export function frozenClock(iso = "2026-07-29T12:00:00.000Z", tz = "Asia/Jakarta"): ClockPort {
   return {
     now: () => new Date(iso),
@@ -122,7 +155,7 @@ export function makePullData(over: Partial<SyncPullData> = {}): SyncPullData {
     syncedAt: "2026-07-30T00:00:00.000Z",
     products: [],
     outletsAssigned: [],
-    outletProductPrices: [],
+    priceCodeItems: [],
     activeTrip: null,
     outstandingInvoices: [],
     receivables: [],
@@ -148,12 +181,12 @@ export function fakeSyncCache(syncedAt: string | null = null) {
     calls,
     syncedAt: () => current,
     getSyncedAt: () => current,
-    upsertProducts: rec("upsertProducts"),
-    upsertOutlets: rec("upsertOutlets"),
-    upsertPrices: rec("upsertPrices"),
+    replaceProducts: rec("replaceProducts"),
+    replaceOutlets: rec("replaceOutlets"),
+    replacePriceCodeItems: rec("replacePriceCodeItems"),
     setActiveTrip: rec("setActiveTrip"),
-    upsertInvoices: rec("upsertInvoices"),
-    upsertReceivables: rec("upsertReceivables"),
+    replaceInvoices: rec("replaceInvoices"),
+    replaceReceivables: rec("replaceReceivables"),
     setSyncedAt: rec("setSyncedAt"),
   };
   return port;
