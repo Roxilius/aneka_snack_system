@@ -118,6 +118,14 @@ export const PERMISSIONS = {
   INVOICE_READ: "invoice:read",
   QUOTATION_CREATE: "quotation:create",
   BALANCE_STOCK_CREATE: "balance_stock:create",
+  /**
+   * Ditambahkan 23 Agu 2026 bersama `GET /balance-stock`.
+   *
+   * Keluarga izinnya SENDIRI, bukan menumpang `invoice:read` seperti `GET /quotations`:
+   * menumpang membuat pencabutan akses balance kelak mustahil tanpa ikut mencabut akses
+   * invoice, padahal keduanya menjawab pertanyaan yang berbeda.
+   */
+  BALANCE_STOCK_READ: "balance_stock:read",
   RECEIPT_CREATE: "receipt:create",
   /**
    * Mencatat pembayaran outlet yang masuk LANGSUNG ke rekening owner (`POST /receipts/office`),
@@ -181,6 +189,24 @@ export const PERMISSIONS = {
   TITIP_CREATE: "titip:create",
   TITIP_PICKUP: "titip:pickup",
   TITIP_READ: "titip:read",
+  /**
+   * Minta URL unggah berkas bukti (`POST /files/presign`, API_CONTRACT §17.1) —
+   * melunasi TECH_DEBT T-13/T-17.
+   *
+   * Keluarga SENDIRI, sengaja bukan menumpang izin dokumen pemakainya
+   * (`activity:create`, `receipt:create`, `expense:create`, `quotation:create`): satu
+   * endpoint melayani LIMA jenis dokumen milik TIGA peran, jadi menumpang berarti
+   * memilih salah satu dan menutup pintu bagi peran lain. Yang menjaga dokumennya tetap
+   * izin dokumen itu sendiri — URL hasil unggah masih harus lolos validasi saat
+   * dokumennya dikirim, jadi izin ini tidak pernah cukup untuk menempelkan bukti ke mana
+   * pun.
+   *
+   * Action-nya `upload`, bukan `read`: aturan seed V003 menyapu
+   * `p.action IN (…, 'read')` ke gudang & sales. Di sini ketiga peran memang diberi,
+   * tetapi menamainya `read` membuat pemberiannya tampak seperti kelalaian alih-alih
+   * keputusan.
+   */
+  FILE_UPLOAD: "file:upload",
   // Dashboards & analytics
   DASHBOARD_VIEW_OWNER: "dashboard:view_owner",
   DASHBOARD_VIEW_WAREHOUSE: "dashboard:view_warehouse",

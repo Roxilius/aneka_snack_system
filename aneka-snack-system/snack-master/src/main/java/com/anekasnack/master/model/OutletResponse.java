@@ -30,6 +30,8 @@ public record OutletResponse(
         String priceCodeName,
         String contactPerson,
         String contactPhone,
+        /** Termin pembayaran (hari) — sumber `due_date` invoice outlet ini (D3). */
+        Integer paymentTermDays,
         BigDecimal latitude,
         BigDecimal longitude,
         OutletStatus status,

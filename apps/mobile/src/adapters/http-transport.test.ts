@@ -26,6 +26,7 @@ function entry(over: Partial<OutboxEntry> = {}): OutboxEntry {
     status: "pending",
     attempts: 0,
     lastError: null,
+    photoTripId: null,
     createdAt: "2026-07-29T01:00:00.000Z",
     updatedAt: "2026-07-29T01:00:00.000Z",
     ...over,

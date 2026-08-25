@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { MAX_ATTEMPTS, pushOutbox, type PushOutboxDeps } from "./push-outbox";
 import {
   failingTransport,
+  fakeFiles,
   fakeOutbox,
   fakeTransport,
   frozenClock,
@@ -17,8 +18,9 @@ const NOW = "2026-07-29T12:00:00.000Z";
 function setup(seed: OutboxEntry[], over: Partial<PushOutboxDeps> = {}) {
   const outbox = fakeOutbox(seed);
   const transport = fakeTransport();
-  const deps: PushOutboxDeps = { outbox, transport, clock: frozenClock(NOW), ...over };
-  return { deps, outbox, transport };
+  const files = fakeFiles();
+  const deps: PushOutboxDeps = { outbox, transport, files, clock: frozenClock(NOW), ...over };
+  return { deps, outbox, transport, files };
 }
 
 describe("pushOutbox — urutan", () => {
@@ -133,7 +135,7 @@ describe("pushOutbox — sukses", () => {
       lastError: null,
       updatedAt: NOW,
     });
-    expect(result).toEqual({ synced: 1, retrying: 0, needsReview: 0 });
+    expect(result).toEqual({ synced: 1, retrying: 0, needsReview: 0, ditahan: 0 });
   });
 });
 
@@ -150,7 +152,7 @@ describe("pushOutbox — kegagalan", () => {
       attempts: 2,
       lastError: "jaringan putus",
     });
-    expect(result).toEqual({ synced: 0, retrying: 1, needsReview: 0 });
+    expect(result).toEqual({ synced: 0, retrying: 1, needsReview: 0, ditahan: 0 });
   });
 
   it(`memarkir sebagai needs_review setelah ${MAX_ATTEMPTS} percobaan`, async () => {
@@ -164,7 +166,7 @@ describe("pushOutbox — kegagalan", () => {
       status: "needs_review",
       attempts: MAX_ATTEMPTS,
     });
-    expect(result).toEqual({ synced: 0, retrying: 0, needsReview: 1 });
+    expect(result).toEqual({ synced: 0, retrying: 0, needsReview: 1, ditahan: 0 });
   });
 
   it("memarkir SEGERA saat kegagalannya permanen — tanpa menghabiskan sisa percobaan", async () => {
@@ -181,7 +183,7 @@ describe("pushOutbox — kegagalan", () => {
       attempts: 1,
       lastError: "payload tidak bisa dibaca",
     });
-    expect(result).toEqual({ synced: 0, retrying: 0, needsReview: 1 });
+    expect(result).toEqual({ synced: 0, retrying: 0, needsReview: 1, ditahan: 0 });
   });
 
   it("kegagalan permanen satu entri tidak menghentikan sisanya", async () => {
@@ -203,7 +205,7 @@ describe("pushOutbox — kegagalan", () => {
 
     expect(outbox.rows.get("rusak")?.status).toBe("needs_review");
     expect(outbox.rows.get("sehat")?.status).toBe("synced");
-    expect(result).toEqual({ synced: 1, retrying: 0, needsReview: 1 });
+    expect(result).toEqual({ synced: 1, retrying: 0, needsReview: 1, ditahan: 0 });
   });
 
   it("kegagalan satu entri tidak menghentikan sisanya", async () => {
@@ -221,7 +223,7 @@ describe("pushOutbox — kegagalan", () => {
     expect(outbox.rows.get("outlet")?.status).toBe("synced");
     expect(outbox.rows.get("receipt")?.status).toBe("synced");
     expect(outbox.rows.get("rusak")?.status).toBe("pending");
-    expect(result).toEqual({ synced: 2, retrying: 1, needsReview: 0 });
+    expect(result).toEqual({ synced: 2, retrying: 1, needsReview: 0, ditahan: 0 });
   });
 });
 

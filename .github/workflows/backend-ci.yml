@@ -56,7 +56,8 @@ jobs:
           java-version: 21
           cache: maven
 
-      # snack-common = artefak MANDIRI ber-versi sendiri (1.1.0), bukan modul reactor.
+      # snack-common = artefak MANDIRI ber-versi sendiri (1.0.0, TUNGGAL — tidak di-bump
+      # per penambahan), bukan modul reactor.
       # Harus ada di ~/.m2 sebelum reactor di-resolve.
       - name: Install snack-common ke repo lokal
         run: mvn $MAVEN_ARGS install -DskipTests -f snack-common/pom.xml

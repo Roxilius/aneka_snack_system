@@ -147,7 +147,7 @@ migrasi memang bisa mematahkan test.
 |---|---|---|
 | 1 | `actions/checkout@v4` — **checkout penuh** | `PostgresIT` menyalin folder `../../db-migration` lewat `MountableFile.forHostPath`; sparse-checkout akan memutusnya |
 | 2 | `actions/setup-java@v4` — Temurin 21, `cache: maven` | Java 21 LTS sesuai `<java.version>` di parent pom |
-| 3 | `mvn install -DskipTests -f snack-common/pom.xml` | `snack-common:1.1.0` adalah artefak **mandiri**, bukan modul reactor — harus ada di `~/.m2` sebelum reactor di-resolve |
+| 3 | `mvn install -DskipTests -f snack-common/pom.xml` | `snack-common:1.0.0` adalah artefak **mandiri**, bukan modul reactor — harus ada di `~/.m2` sebelum reactor di-resolve. Versinya **tunggal** dan sengaja tidak di-bump tiap penambahan (21 Agu 2026), jadi step ini wajib jalan setiap kali isinya berubah |
 | 4 | `mvn test -f aneka-snack-system/pom.xml` | Satu perintah mencakup semuanya (lihat di bawah) |
 | 5 | Upload `surefire-reports` bila `failure()` | Kegagalan test bisa didiagnosis tanpa reproduksi lokal |
 
@@ -346,3 +346,7 @@ Disebutkan eksplisit agar tidak disangka sudah ada:
   disiplin, bukan aturan yang ditegakkan — aktifkan di Settings → Branches bila diinginkan.
 - **Migrasi database tidak dijalankan CI.** Konsisten dengan keputusan migrasi manual;
   yang diuji CI adalah bahwa entity cocok dengan skema (`SchemaValidationIT`).
+- **MinIO tidak dijalankan CI, dan memang tidak perlu.** Backend hanya **menandatangani** URL
+  unggah — perhitungan lokal atas kredensial, tanpa satu pun panggilan jaringan ke penyimpanan
+  (API_CONTRACT §17). Yang tidak teruji di mana pun karenanya adalah unggahan sungguhannya:
+  ia dibuktikan lewat pemakaian, dengan mengambil foto dari aplikasi terhadap stack yang menyala.

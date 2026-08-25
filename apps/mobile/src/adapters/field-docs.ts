@@ -1,7 +1,12 @@
 import { kunciStok } from "@/src/core/ports";
 import type { FieldDocsCachePort, StockSnapshotPort, TripContextPort } from "@/src/core/ports";
 import {
+  activitiesDao,
   cargoShipmentsDao,
+  focDao,
+  invoicesDao,
+  quotationsDao,
+  receiptsDao,
   stockBalancesDao,
   stockTitipsDao,
   topupRequestsDao,
@@ -48,9 +53,52 @@ export const stockSnapshot: StockSnapshotPort = {
     }
     return peta;
   },
+  applyDelta: (locationId, deltas) => stockBalancesDao.applyDelta(locationId, deltas),
 };
 
 export const fieldDocsCache: FieldDocsCachePort = {
+  insertPendingActivity: (activity) => activitiesDao.insertPending(activity),
+  findActivity: (id) => activitiesDao.find(id),
+  insertPendingInvoice: (invoice) => invoicesDao.insertPending(invoice),
+  listOutstandingInvoices: (outletId) =>
+    invoicesDao
+      .list()
+      .filter(
+        (invoice) =>
+          invoice.outletId === outletId &&
+          // Yang lunas & yang dibatalkan tak bisa menerima pembayaran; menawarkannya berarti
+          // mengantre kiriman yang pasti ditolak server.
+          invoice.status !== "PAID" &&
+          invoice.status !== "VOID" &&
+          // `?? 0`: sisanya OPSIONAL di tipe domain (dihitung backend). Baris yang tak
+          // membawanya diperlakukan sebagai tak bersisa — menawarkannya berarti mengantre
+          // pembayaran atas angka yang tak pernah diketahui perangkat ini.
+          (invoice.outstandingAmount ?? 0) > 0,
+      ),
+  insertPendingQuotation: (quotation) => quotationsDao.insertPending(quotation),
+  findQuotation: (id) => quotationsDao.find(id),
+  findOpenQuotation: (outletId) =>
+    quotationsDao
+      .toDomain(quotationsDao.openQuery().all())
+      .find((quotation) => quotation.outletId === outletId) ?? null,
+  // Dua jalur, dua perilaku — dan justru di sini keduanya paling mudah tertukar: yang
+  // di-balance DITANDAI (barisnya dokumen yang sudah terbit, riwayat menunjuknya), yang
+  // dibatalkan DIBUANG (ia tak pernah sampai ke server).
+  markQuotationReturned: (id) => quotationsDao.markReturned(id),
+  unmarkQuotationReturned: (id) => quotationsDao.unmarkReturned(id),
+  removePendingInvoice: (id) => invoicesDao.removePending(id),
+  removeQuotation: (id) => quotationsDao.removeBalanced(id),
+  removePendingActivity: (id) => activitiesDao.removePending(id),
+  markActivityCompleted: (id, completedAt) => activitiesDao.markCompleted(id, completedAt),
+  unmarkActivityCompleted: (id) => activitiesDao.unmarkCompleted(id),
+  insertPendingFoc: (foc) => focDao.insertPending(foc),
+  removePendingFoc: (id) => focDao.removePending(id),
+  insertPendingReceipt: (receipt) => receiptsDao.insertPending(receipt),
+  findReceipt: (id) => receiptsDao.find(id),
+  removePendingReceipt: (id) => receiptsDao.removePending(id),
+  // Alokasinya diserahkan apa adanya ke DAO: yang menghitung pembagiannya adalah usecase
+  // (lewat `@anekasnack/calc`), dan menghitungnya lagi di sini melahirkan sumber kedua.
+  shiftInvoicePaid: (lines, arah) => invoicesDao.shiftPaid([...lines], arah),
   insertPendingExpense: (expense) => tripExpensesDao.insertPending(expense),
   insertPendingTopup: (request) => topupRequestsDao.insertPending(request),
   insertPendingTitip: (titip) => stockTitipsDao.insertPending(titip),

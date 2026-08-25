@@ -230,7 +230,7 @@ class DashboardServiceTest {
                 new RecentInvoiceSlice(UUID.randomUUID(), "IN-0826-000051", null, 25_000L,
                         LocalDateTime.of(2026, 8, 11, 9, 0), "Asia/Makassar")));
         when(outletClient.getOutlets(any())).thenReturn(Map.of(
-                OUTLET, new OutletClientResponse(OUTLET, null, "Toko Sumber Rejeki", null, null, null, null, null, null, "ACTIVE", null, null)));
+                OUTLET, new OutletClientResponse(OUTLET, null, "Toko Sumber Rejeki", null, null, null, null, null, null, "ACTIVE", null, null, 60)));
 
         OwnerDashboardResponse response = service.owner("month");
 

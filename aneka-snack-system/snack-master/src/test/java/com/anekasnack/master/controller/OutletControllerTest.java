@@ -57,7 +57,10 @@ class OutletControllerTest extends ControllerTestSupport {
                 "Jl. Sudirman No. 5", "Medan", PROVINCE_ID, "Sumatera Utara",
                 // Tanpa price code — outlet yang memakai harga dasar (§4.6).
                 null, null,
-                null, null, null, null,
+                null, null,
+                // Termin pembayaran (D3) — 60 hari, baku yang sama dengan DDL.
+                60,
+                null, null,
                 status, LocalDateTime.now(),
                 status == OutletStatus.ACTIVE ? LocalDateTime.now() : null,
                 status == OutletStatus.ACTIVE ? "Verifikasi lapangan OK" : null);

@@ -36,4 +36,12 @@ export async function refreshActivities(tripId: string): Promise<void> {
     pageResponseSchema(activitySchema),
   );
   activitiesDao.replaceForTrip(tripId, page.content);
+  /*
+   * Ditandai SESUDAH jawaban benar-benar diterima, dan juga saat jawabannya kosong — itulah
+   * satu-satunya cara layar bisa membedakan "trip ini memang belum punya kunjungan" dari
+   * "kunjungan trip ini belum pernah sampai ke perangkat". Keduanya menghasilkan tabel yang
+   * sama, dan sebelum penanda ini ada, sales melihat peringatan "belum pernah tertarik" di
+   * SETIAP trip yang baru dimulai — peringatan yang selalu muncul berhenti dibaca.
+   */
+  activitiesDao.markFetched(tripId, new Date().toISOString());
 }

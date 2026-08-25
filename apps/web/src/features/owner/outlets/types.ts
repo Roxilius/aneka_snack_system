@@ -23,6 +23,8 @@ export interface OutletFormValues {
   priceCodeId: string;
   contactPerson: string;
   contactPhone: string;
+  /** Angka dalam bentuk teks — kosong berarti PAKAI YANG SUDAH ADA, bukan nol. */
+  paymentTermDays: string;
   latitude: string;
   longitude: string;
 }
@@ -37,6 +39,7 @@ export interface OutletSubmitValues {
   priceCodeId?: string;
   contactPerson?: string;
   contactPhone?: string;
+  paymentTermDays?: number;
   latitude?: number;
   longitude?: number;
 }

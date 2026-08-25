@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { enqueueMutation, type EnqueueMutationDeps } from "./enqueue-mutation";
 import { pushOutbox } from "./push-outbox";
-import { fakeOutbox, fakeTransport, frozenClock, seqId } from "./fakes";
+import { fakeFiles, fakeOutbox, fakeTransport, frozenClock, seqId } from "./fakes";
 
 const NOW = "2026-07-29T12:00:00.000Z";
 
@@ -89,7 +89,7 @@ describe("enqueueMutation + pushOutbox", () => {
       method: "POST",
       payload: { totalAmount: 25_000 },
     });
-    await pushOutbox({ outbox, transport, clock: frozenClock(NOW) });
+    await pushOutbox({ outbox, transport, files: fakeFiles(), clock: frozenClock(NOW) });
 
     expect(transport.sent).toHaveLength(1);
     expect(transport.sent[0].idempotencyKey).toBe(entry.idempotencyKey);

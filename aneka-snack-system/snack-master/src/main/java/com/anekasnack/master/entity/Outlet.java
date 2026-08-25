@@ -72,6 +72,17 @@ public class Outlet {
     @Column(name = "contact_phone", length = 20)
     private String contactPhone;
 
+    /**
+     * Termin pembayaran, HARI (D3, 21 Agu 2026) — sumber {@code due_date} invoice: dokumen
+     * turunan MEWARISINYA saat terbit, bukan menghitungnya dari aturan global.
+     *
+     * <p>0 sah dan berarti tunai (jatuh tempo hari itu juga). Bukan nullable: termin yang
+     * "tidak diketahui" akan diterjemahkan pemanggil menjadi nol atau menjadi
+     * tanpa-jatuh-tempo, dan keduanya tebakan yang tampak seperti data.</p>
+     */
+    @Column(name = "payment_term_days", nullable = false)
+    private Integer paymentTermDays = 60;
+
     @Column(name = "latitude", precision = 10, scale = 7)
     private BigDecimal latitude;
 

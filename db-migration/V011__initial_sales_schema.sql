@@ -92,12 +92,50 @@ CREATE TABLE sales.activity_stock_returns (
     qty_obbf        INTEGER NOT NULL DEFAULT 0 CHECK (qty_obbf >= 0),
     qty_spoiled     INTEGER NOT NULL DEFAULT 0 CHECK (qty_spoiled >= 0),
     notes           TEXT,
-    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
-    CHECK (qty_good + qty_obbf + qty_spoiled > 0)
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+    -- CHECK jumlah-harus-positif DICABUT 23 Agu 2026.
+    --
+    -- Service menulis SATU baris untuk setiap produk di slip, termasuk produk yang laku
+    -- HABIS — barisnya 0/0/0. Constraint lama menolaknya, sehingga setiap balance yang punya
+    -- minimal satu produk terjual habis gagal seluruhnya: kasus paling lazim di lapangan,
+    -- dan kegagalannya muncul sebagai constraint violation yang tak menyebut sebabnya.
+    --
+    -- Baris nol memang HARUS ada. Ia PERNYATAAN bahwa produk itu sudah dihitung dan ternyata
+    -- habis — berbeda dari produk yang tak pernah dihitung, dan pembedaan itulah yang
+    -- menopang aturan "yang tak dihitung ditagihkan penuh". Tanpa barisnya, keduanya terbaca
+    -- sama persis saat dokumennya dibaca kembali.
+    --
+    -- Yang TETAP dijaga: ketiga qty masing-masing >= 0 (di atas).
 );
 
 CREATE INDEX idx_activity_stock_returns_activity ON sales.activity_stock_returns(activity_id);
 CREATE INDEX idx_activity_stock_returns_quotation ON sales.activity_stock_returns(quotation_id);
+
+-- Foto bukti perhitungan sisa titipan (24 Agu 2026) — OPSIONAL.
+--
+-- Kuncinya BERPASANGAN (`activity_id`, `quotation_id`), bukan satu id dokumen, dan itu
+-- konsekuensi langsung dari bentuk tabel di atasnya: balance stock tidak punya baris
+-- dokumen sendiri. Satu balance adalah SEKUMPULAN baris `activity_stock_returns` yang
+-- dikelompokkan per (kunjungan, slip) — lihat `BalanceStockDocumentRow`. Menggantungkan
+-- foto pada salah satu baris produknya akan membuat foto rak menempel pada satu produk
+-- yang kebetulan terdaftar pertama, dan foto itu ikut hilang bila produknya kelak
+-- dikeluarkan dari perhitungan.
+--
+-- Tanpa FK ke `quotations`: kolom `quotation_id` di tabel induknya pun tanpa constraint
+-- (baris balance boleh ada tanpa slip yang masih tercatat), dan foto tidak boleh punya
+-- syarat yang lebih ketat daripada dokumen yang difotonya.
+CREATE TABLE sales.balance_stock_photos (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    activity_id     UUID NOT NULL REFERENCES sales.activities(id) ON DELETE CASCADE,
+    quotation_id    UUID,
+    photo_url       VARCHAR(500) NOT NULL,
+    caption         VARCHAR(200),
+    captured_at     TIMESTAMP NOT NULL DEFAULT NOW(),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_balance_stock_photos_doc
+    ON sales.balance_stock_photos(activity_id, quotation_id);
 
 -- =====================================================================
 -- §3.7 Sales: Quotation, Invoice, Receipt
@@ -109,11 +147,31 @@ CREATE TABLE sales.quotations (
     activity_id     UUID REFERENCES sales.activities(id),               -- nullable jika walk-in
     outlet_id       UUID /* -> master.outlets (FK lintas modul dilepas) */,                  -- nullable jika walk-in (anonim)
     trip_id         UUID NOT NULL /* -> trip.trips (FK lintas modul dilepas) */,
-    customer_name   VARCHAR(120),                                 -- untuk walk-in (opsional)
-    customer_phone  VARCHAR(20),                                  -- untuk walk-in (opsional)
+    -- POTRET pembeli saat dokumen terbit — bukan hanya untuk walk-in (diperluas
+    -- 22 Agu 2026). Dua peran yang berbeda tergantung `is_walk_in`:
+    --   walk-in  : SATU-SATUNYA identitas yang dipunyai dokumen (outlet_id NULL).
+    --   outlet   : salinan nama & nomor toko PADA SAAT transaksi. Ia sengaja beku —
+    --              dokumen lama tetap menyebut toko yang benar-benar bertransaksi
+    --              walau outletnya kelak berganti nama atau di-soft-delete. Yang
+    --              BERLAKU SEKARANG tetap master.outlets; layar yang ingin nama
+    --              terkini membacanya lewat OutletClient, bukan dari sini.
+    --
+    -- VARCHAR(200) menyamai master.outlets.name (diperlebar dari 120 pada tanggal
+    -- yang sama): outlet bernama panjang akan membuat penyisipan GAGAL di database,
+    -- yaitu 500 tanpa keterangan, bukan penolakan yang bisa dijelaskan.
+    customer_name   VARCHAR(200),
+    customer_phone  VARCHAR(20),
     is_walk_in      BOOLEAN NOT NULL DEFAULT FALSE,
+    -- 'VOID' ditambahkan 21 Agu 2026 (J13). §7.4 sudah menjanjikannya sejak lama — cancel
+    -- activity mem-void quotation yang menempel padanya — sementara CHECK ini hanya
+    -- mengenal dua nilai, sehingga janji itu mustahil ditepati: pembatalannya akan gagal
+    -- di DDL, bukan di service.
     status          VARCHAR(20) NOT NULL DEFAULT 'PENDING'
-                    CHECK (status IN ('PENDING', 'SUCCESS')),
+                    CHECK (status IN ('PENDING', 'SUCCESS', 'VOID')),
+    -- TRUE = sudah pernah di-balance. Satu outlet hanya boleh punya SATU quotation
+    -- ber-FALSE pada satu waktu (J10, ditegakkan service): itulah yang membuat menu
+    -- Balance stock punya jawaban tunggal dan bisa benar-benar hilang saat tak ada
+    -- pekerjaan.
     is_returned     BOOLEAN NOT NULL DEFAULT FALSE,
     subtotal        BIGINT NOT NULL DEFAULT 0,
     notes           TEXT,
@@ -141,6 +199,22 @@ CREATE TABLE sales.quotation_items (
 );
 
 CREATE INDEX idx_quotation_items_quotation ON sales.quotation_items(quotation_id);
+
+-- Foto bukti barang yang diserahkan lewat slip (24 Agu 2026) — OPSIONAL.
+--
+-- OPSIONAL dengan sengaja, berbeda dari foto FOC yang wajib: slip adalah dokumen yang
+-- SAH tanpa foto, dan menahannya berarti barang yang benar-benar diserahkan tidak
+-- tercatat sama sekali hanya karena kamera perangkat bermasalah.
+CREATE TABLE sales.quotation_photos (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    quotation_id    UUID NOT NULL REFERENCES sales.quotations(id) ON DELETE CASCADE,
+    photo_url       VARCHAR(500) NOT NULL,
+    caption         VARCHAR(200),
+    captured_at     TIMESTAMP NOT NULL DEFAULT NOW(),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_quotation_photos_quotation ON sales.quotation_photos(quotation_id);
 
 CREATE TABLE sales.invoices (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -184,6 +258,17 @@ CREATE TABLE sales.receipts (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- OR-MMyy-NNNNNN
     outlet_id       UUID /* -> master.outlets (FK lintas modul dilepas) */,                  -- nullable jika walk-in
+    -- Kunjungan yang menaungi penerimaan ini (J12, 24 Agu 2026). NULLABLE, dan ketiga
+    -- keadaannya sah: kuitansi yang dicatat DI DALAM kunjungan mengisinya; yang dicatat
+    -- lewat menu pembayaran di luar kunjungan (sales menagih piutang lama tanpa singgah
+    -- resmi) tidak; dan kuitansi KANTOR (`/receipts/office`) memang tak pernah punya trip,
+    -- apalagi kunjungan.
+    --
+    -- Dipakai layar mobile untuk memajang kembali "apa yang terjadi di kunjungan itu" —
+    -- pertanyaan yang tak bisa dijawab `trip_id` saja, sebab satu trip memuat belasan
+    -- kunjungan. Sengaja BUKAN kolom wajib yang diisi tebakan: kuitansi tanpa kunjungan
+    -- yang mengaku milik kunjungan terdekat akan menempelkan uang ke toko yang salah.
+    activity_id     UUID REFERENCES sales.activities(id),
     -- NULLABLE sejak 15 Agu 2026: NULL berarti penerimaan ini TIDAK LAHIR DARI TRIP —
     -- outlet mentransfer ke rekening owner dan owner mencatatnya di kantor
     -- (`POST /receipts/office`, API_CONTRACT §8.5a). Kolomnya dulu NOT NULL karena satu-
@@ -230,6 +315,7 @@ CREATE TABLE sales.receipts (
 
 CREATE INDEX idx_receipts_outlet ON sales.receipts(outlet_id, received_at);
 CREATE INDEX idx_receipts_trip ON sales.receipts(trip_id);
+CREATE INDEX idx_receipts_activity ON sales.receipts(activity_id);
 
 CREATE TABLE sales.receipt_invoice_allocations (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),

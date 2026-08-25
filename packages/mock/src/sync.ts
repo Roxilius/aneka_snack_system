@@ -37,4 +37,11 @@ export const mockSyncPull: SyncPullResponse = {
   },
   outstandingInvoices: mockOutstandingInvoices.map(toSyncInvoice),
   receivables: mockReceivables,
+  /*
+   * Larik-larik kosong, bukan data contoh. Fixture mock ada untuk menjalankan layar tanpa
+   * backend, dan riwayat kunjungan memang lahir dari dokumen yang dicatat sales sendiri —
+   * mengarang isinya di sini akan memajang kunjungan yang tak pernah terjadi, lalu menghilang
+   * begitu env terisi. Objeknya tetap ADA sebab bentuknya wajib (§15.1).
+   */
+  visitDocuments: { quotations: [], balances: [], receipts: [] },
 };

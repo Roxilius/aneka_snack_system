@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, gte } from "drizzle-orm";
 import type { OutboxEntry } from "@/src/core/types";
 import { db } from "../client";
 import { outbox } from "../schema/outbox";
@@ -32,6 +32,25 @@ export const outboxDao = {
    */
   needsReviewQuery() {
     return db.select().from(outbox).where(eq(outbox.status, "needs_review"));
+  },
+
+  /**
+   * Query SELURUH entri sejak sebuah waktu — termasuk yang sudah `synced`.
+   *
+   * Dibutuhkan potret kunjungan per outlet di tab Sinkron: langkah yang SUDAH terkirim
+   * hanya bisa dikenali dari entrinya, dan entri itu tidak muncul di `pendingQuery()`
+   * maupun `needsReviewQuery()`. Dibatasi waktu, bukan diambil semua, karena baris outbox
+   * tidak pernah dipangkas — setelah beberapa bulan, "semua" berarti seluruh riwayat
+   * perangkat, dilanggan reaktif, demi enam titik kemajuan di satu kartu.
+   *
+   * Pemanggilnya WAJIB melewatkan `deps: [sinceIso]` ke `useLiveQuery`. Aturan yang sama
+   * dengan `stockBalancesDao.balancesQuery`, dan sebabnya sudah terbukti mahal sekali:
+   * langganan dirakit SEKALI dari query yang diterimanya, jadi tanpa deps ia menempel pada
+   * nilai render pertama — yang di sini adalah string kosong, sebab trip berjalan baru
+   * termuat sesudahnya.
+   */
+  sinceQuery(sinceIso: string) {
+    return db.select().from(outbox).where(gte(outbox.createdAt, sinceIso));
   },
 
   /** Row hasil `pendingQuery()`/`needsReviewQuery()` → domain. Dipakai hook reaktif. */

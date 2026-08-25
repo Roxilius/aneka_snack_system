@@ -28,5 +28,14 @@ public interface QuotationQueryService {
      * membutuhkan invoice lengkap beserta barisnya memakai
      * {@code InvoiceQueryService.listInvoices} ber-{@code activityId}.</p>
      */
-    PageResponse<QuotationResponse> listQuotations(UUID activityId, UUID tripId, Pageable pageable);
+    /**
+     * <p><b>{@code outletId} + {@code isReturned} ditambahkan 21 Agu 2026</b> untuk menu
+     * Balance stock. Lingkupnya berbeda dari dua yang lain, dan bedanya menentukan:
+     * konsinyasi ditinggal di trip lalu lalu diselesaikan pada kunjungan berikutnya, yang
+     * lazimnya trip BERBEDA. Bertanya lewat {@code tripId} karena itu justru menyembunyikan
+     * dokumen yang dicari sales saat berdiri di depan rak.</p>
+     */
+    PageResponse<QuotationResponse> listQuotations(UUID activityId, UUID tripId,
+                                                   UUID outletId, Boolean isReturned,
+                                                   Pageable pageable);
 }

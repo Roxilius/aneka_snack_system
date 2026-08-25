@@ -1,6 +1,8 @@
 package com.anekasnack.master.model;
 
 import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
@@ -37,6 +39,19 @@ public record OutletRequest(
         UUID priceCodeId,
         @Size(max = 100) String contactPerson,
         @Size(max = 20) String contactPhone,
+        /**
+         * Termin pembayaran dalam HARI (D3, 21 Agu 2026) — invoice outlet ini mewarisinya
+         * sebagai {@code due_date} saat terbit.
+         *
+         * <p>OPSIONAL di request: {@code null} berarti "pakai baku" (60 hari) pada outlet
+         * baru, dan "biarkan seperti semula" pada PUT. Berbeda dari {@code priceCodeId} di
+         * atas yang null-nya MELEPAS penetapan — di sini tidak ada keadaan "tanpa termin":
+         * kolomnya NOT NULL, sebab termin yang tidak diketahui akan ditebak pemanggil
+         * menjadi nol atau menjadi tanpa-jatuh-tempo.</p>
+         *
+         * <p>0 sah dan berarti tunai — jatuh tempo pada hari invoice terbit.</p>
+         */
+        @Min(0) @Max(365) Integer paymentTermDays,
         @DecimalMin("-90.0") @DecimalMax("90.0") @Digits(integer = 3, fraction = 7)
         BigDecimal latitude,
         @DecimalMin("-180.0") @DecimalMax("180.0") @Digits(integer = 3, fraction = 7)

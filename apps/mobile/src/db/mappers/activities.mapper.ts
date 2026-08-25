@@ -15,8 +15,9 @@ import { parseJsonArray } from "./json";
  * File ini MURNI (hanya impor tipe, tak menyentuh `db/client` maupun driver) sehingga
  * bisa diuji di Node bersama `src/core/**`.
  *
- * Tanpa parameter `synced` seperti mapper dokumen lapangan: tabelnya memang tak punya
- * kolom itu — belum ada jalur tulis yang bisa melahirkan baris di perangkat (T-2).
+ * `synced` adalah PARAMETER, bukan konstanta (21 Agu 2026, bersama `POST /activities`):
+ * baris yang lahir dari check-in di lapangan belum ada di server, dan layar harus bisa
+ * mengatakannya. Bakunya `true` — yang datang dari server memang sudah tersinkron.
  */
 export function activityToDomain(row: ActivityRow): Activity {
   return {
@@ -49,7 +50,7 @@ export function activitiesToDomain(rows: ActivityRow[]): Activity[] {
   return rows.map(activityToDomain);
 }
 
-export function activityToRow(activity: Activity): ActivityInsert {
+export function activityToRow(activity: Activity, synced = true): ActivityInsert {
   return {
     id: activity.id,
     tripId: activity.tripId,
@@ -71,5 +72,19 @@ export function activityToRow(activity: Activity): ActivityInsert {
     // `parseJsonArray`, dan NULL adalah bentuk yang sudah dipakai kolom opsional lain.
     photos: activity.photos && activity.photos.length > 0 ? JSON.stringify(activity.photos) : null,
     createdTz: activity.createdTz,
+    synced,
   };
+}
+
+/**
+ * Id kunjungan yang BELUM sampai ke server, dari kumpulan baris yang sama dengan
+ * {@link activitiesToDomain}.
+ *
+ * Dipisah sebagai fungsi tersendiri, bukan field tambahan pada `Activity`: tipe domainnya
+ * cerminan DTO backend, dan menyelipkan penanda milik perangkat ke dalamnya membuat bentuk
+ * yang dikirim dan yang disimpan berhenti sama. Hook membaca keduanya dari SATU langganan
+ * baris, jadi tidak ada query kedua.
+ */
+export function pendingActivityIds(rows: ActivityRow[]): string[] {
+  return rows.filter((row) => !row.synced).map((row) => row.id);
 }

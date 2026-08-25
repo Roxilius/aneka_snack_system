@@ -498,6 +498,8 @@ const WAREHOUSE_PERMISSIONS = [
   // muat van hanya bisa menampilkan kotak kosong.
   "van_loading:read",
   "production_batch:create",
+  // §9.12 (21 Agu 2026) — memotret bukti kiriman cargo & selisih terima.
+  "file:upload",
 ] as const satisfies readonly PermissionString[];
 
 /**
@@ -519,6 +521,7 @@ const SALES_PERMISSIONS = [
   "invoice:read",
   "quotation:create",
   "balance_stock:create",
+  "balance_stock:read",
   "receipt:create",
   "walk_in_sale:create",
   "expense:create",
@@ -543,6 +546,8 @@ const SALES_PERMISSIONS = [
   // Sengaja BUKAN `trip:read`: yang itu tak menyaring per-pemilik dan detailnya
   // membawa kas & piutang seluruh trip.
   "trip:read_own",
+  // §9.12 (21 Agu 2026) — memotret bukti kunjungan, FOC, transfer, swap, struk biaya.
+  "file:upload",
 ] as const satisfies readonly PermissionString[];
 
 /**

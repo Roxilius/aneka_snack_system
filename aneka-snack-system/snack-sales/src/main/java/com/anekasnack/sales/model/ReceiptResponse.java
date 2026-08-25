@@ -49,6 +49,16 @@ public record ReceiptResponse(
          * true mustahil: walk-in selalu terjadi di dalam trip.</p>
          */
         UUID tripId,
+        /**
+         * Kunjungan yang menaungi penerimaan ini (J12) — {@code null} pada kuitansi yang
+         * dicatat lewat menu pembayaran di luar kunjungan, dan pada kuitansi KANTOR.
+         *
+         * <p>Dikirim karena perangkat sales memajang riwayat PER KUNJUNGAN: tanpa ini,
+         * "apa yang terjadi saat saya di toko itu" hanya bisa dijawab dengan menebak dari
+         * jam penerimaannya. Layar tidak boleh membaca null sebagai data yang hilang — yang
+         * benar adalah tidak menempelkan kuitansi itu ke kunjungan mana pun.</p>
+         */
+        UUID activityId,
         boolean isWalkIn,
         long totalAmount,
         long cashAmount,

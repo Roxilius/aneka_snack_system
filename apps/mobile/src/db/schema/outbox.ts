@@ -19,6 +19,17 @@ export const outbox = sqliteTable("outbox", {
   status: text("status").notNull().default("pending"),
   attempts: integer("attempts").notNull().default(0),
   lastError: text("last_error"),
+  /**
+   * Trip tempat FOTO entri ini disimpan (§17.3) — device-local, tidak pernah dikirim ke
+   * server. Ia keterangan tentang DI MANA berkasnya tersimpan, bukan bagian dokumennya:
+   * sifatnya sama dengan `idempotency_key` di atas, yang juga tinggal di baris ini dan tak
+   * pernah masuk body.
+   *
+   * Null untuk entri tanpa foto. Diisi layar saat mengantre — bukan dibaca saat push:
+   * antrean di-push BELAKANGAN, dan sales yang menutup trip malam lalu sinkron besok pagi
+   * akan mendapati seluruh fotonya menunjuk trip yang salah.
+   */
+  photoTripId: text("photo_trip_id"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });

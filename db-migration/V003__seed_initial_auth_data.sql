@@ -49,6 +49,12 @@ INSERT INTO auth.permissions (resource, action, description) VALUES
   ('invoice', 'read', 'Melihat invoice, penjualan & piutang outlet'),
   ('quotation', 'create', 'Membuat quotation'),
   ('balance_stock', 'create', 'Catat balance stock & generate invoice'),
+  -- Ditambahkan 23 Agu 2026 bersama GET /balance-stock. Keluarga izinnya SENDIRI, bukan
+  -- menumpang `invoice:read` seperti GET /quotations: menumpang membuat pencabutan akses
+  -- balance kelak mustahil tanpa ikut mencabut akses invoice, padahal keduanya menjawab
+  -- pertanyaan berbeda. Endpoint itu ada karena riwayat balance hanya hidup di perangkat
+  -- yang mencatatnya -- hilang permanen begitu sales ganti HP atau menghapus data lokal.
+  ('balance_stock', 'read', 'Melihat balance stock yang sudah tercatat'),
   ('receipt', 'create', 'Catat pembayaran'),
   -- Membatalkan penerimaan uang yang salah dicatat (12 Agu 2026). Keluarga yang sama
   -- dengan receipt:create tapi TIDAK ikut tersapu ke SALES_STAFF di aturan bawah:
@@ -109,7 +115,10 @@ WHERE r.name = 'WAREHOUSE_STAFF'
   -- DIKECUALIKAN eksplisit: klausa `p.action IN (…,'read')` di atas akan menyapu
   -- ketiganya ikut masuk. Penetapan harga jual & angka penjualan/piutang adalah
   -- wewenang Owner; gudang tak punya satu pun layar yang membutuhkannya.
-  AND p.resource NOT IN ('price_code', 'invoice', 'activity');
+  -- `balance_stock` menyusul 23 Agu 2026 begitu `balance_stock:read` lahir: ia angka
+  -- PENJUALAN (berapa yang laku di tiap outlet), sekeluarga dengan `invoice` di atas, dan
+  -- tanpa baris ini klausa `p.action IN (…, 'read')` menyapunya masuk diam-diam.
+  AND p.resource NOT IN ('price_code', 'invoice', 'activity', 'balance_stock');
 
 -- SALES_STAFF: alur penjualan lapangan + dashboard sales.
 -- Koreksi API_CONTRACT §4.5 / FR-MD-04: sales BOLEH outlet:create —
@@ -428,6 +437,39 @@ WHERE r.name = 'SALES_STAFF'
   AND (p.resource, p.action) IN (
         ('category', 'read'), ('expense', 'read'), ('trip', 'read_own')
       );
+
+-- ---------------------------------------------------------------------
+-- 9.12 Penyimpanan berkas — izin meminta URL unggah (21 Agu 2026)
+-- ---------------------------------------------------------------------
+-- `POST /files/presign` (API_CONTRACT §17.1) menerbitkan izin unggah berumur
+-- pendek; berkasnya di-PUT klien LANGSUNG ke object storage dan tidak pernah
+-- melewati backend. Melunasi TECH_DEBT T-13/T-17.
+--
+-- KELUARGA SENDIRI, sengaja bukan menumpang izin dokumen pemakainya
+-- (`activity:create`, `receipt:create`, `expense:create`, `quotation:create`):
+-- satu endpoint melayani LIMA jenis dokumen milik TIGA peran, jadi menumpang
+-- berarti memilih salah satu dan menutup pintu bagi peran lain — dan yang
+-- benar-benar menjaga dokumennya tetap izin dokumen itu sendiri, sebab URL
+-- hasil unggah masih harus lolos validasi saat dokumennya dikirim.
+--
+-- Action `upload`, BUKAN `read`: klausa `p.action IN (…, 'read')` di §9.2
+-- menyapu izin ber-action `read` ke gudang & sales secara diam-diam. Di sini
+-- kebetulan ketiga peran memang diberi, tetapi menamainya `read` akan membuat
+-- pemberiannya tampak seperti kelalaian alih-alih keputusan.
+--
+-- OWNER tidak disebut: sapuan PENUTUP di bawah memberinya seluruh katalog.
+-- Ia diberi bukan karena owner memotret di lapangan, melainkan karena layar
+-- web owner kelak perlu melampirkan bukti pada kuitansi kantor.
+INSERT INTO auth.permissions (resource, action, description) VALUES
+  ('file', 'upload', 'Minta izin unggah berkas bukti (foto)');
+
+-- WAREHOUSE_STAFF & SALES_STAFF: keduanya memotret. Sales untuk kunjungan, FOC,
+-- bukti transfer, swap, dan struk biaya; gudang untuk bukti kiriman cargo dan
+-- selisih terima.
+INSERT INTO auth.role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM auth.roles r CROSS JOIN auth.permissions p
+WHERE r.name IN ('WAREHOUSE_STAFF', 'SALES_STAFF')
+  AND (p.resource, p.action) = ('file', 'upload');
 
 -- ---------------------------------------------------------------------
 -- OWNER, sapuan PENUTUP (14 Agu 2026)

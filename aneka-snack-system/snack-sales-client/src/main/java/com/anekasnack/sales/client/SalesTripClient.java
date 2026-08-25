@@ -64,4 +64,23 @@ public interface SalesTripClient {
      * layar. Koleksi kosong dijawab daftar kosong, bukan galat.</p>
      */
     List<OutstandingInvoiceSlice> outstandingInvoicesByTrips(Collection<UUID> tripIds);
+
+    /**
+     * Dokumen kunjungan sebuah trip — slip (termasuk yang sudah diretur) dan balance-nya.
+     * Bahan {@code GET /sync/pull} (§15.1), ditambahkan 23 Agu 2026.
+     *
+     * <p>Alasan lengkapnya di {@link VisitDocumentSlice}. Ringkasnya: riwayat kunjungan di
+     * aplikasi mobile sebelumnya hidup HANYA di perangkat yang mencatatnya — {@code /sync/pull}
+     * cuma membawa slip yang masih terbuka, dan dokumen balance tak punya tabel cache sama
+     * sekali. Sales yang ganti HP kehilangan seluruh jejak kunjungannya.</p>
+     *
+     * <p><b>Satu trip, bukan sekumpulan.</b> Berbeda dari {@link #outstandingInvoicesByTrips}
+     * yang melayani daftar lintas-trip, muatan ini hanya dibutuhkan trip yang SEDANG berjalan
+     * — dan membuka pintunya untuk banyak trip sekaligus mengundang paket sinkron sebesar
+     * seluruh riwayat sales di jaringan lapangan.</p>
+     *
+     * <p>Trip yang tak punya dokumen apa pun dijawab {@link VisitDocumentSlice#empty()},
+     * bukan galat: trip yang baru berangkat memang belum menyerahkan apa-apa.</p>
+     */
+    VisitDocumentSlice visitDocumentsByTrip(UUID tripId);
 }

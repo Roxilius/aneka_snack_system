@@ -4,8 +4,6 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import lombok.Getter;
@@ -37,8 +35,21 @@ import java.util.UUID;
 @NoArgsConstructor
 public class Activity {
 
+    /**
+     * <b>DITETAPKAN, bukan digenerate Hibernate</b> (21 Agu 2026).
+     *
+     * <p>Kunjungan boleh lahir OFFLINE, dan seluruh dokumen yang menempel padanya —
+     * quotation, checkout, swap, foto — menunjuk {@code activityId}. Selama id-nya baru ada
+     * setelah server menjawab, tak satu pun dokumen itu bisa diantrekan di lapangan tanpa
+     * sinyal: perangkat tidak punya apa pun untuk ditunjuk.</p>
+     *
+     * <p>Karena itu {@code @GeneratedValue} DILEPAS: service yang menetapkannya — id kiriman
+     * klien bila ada, {@code UUID.randomUUID()} bila tidak. Id yang sudah terpakai dibalas
+     * 409 {@code DUPLICATE_RESOURCE}; dengan {@code @GeneratedValue} yang lama, id kiriman
+     * klien justru ditimpa diam-diam dan dokumen anaknya menunjuk kunjungan yang tak pernah
+     * ada.</p>
+     */
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
     @Column(name = "trip_id", nullable = false)

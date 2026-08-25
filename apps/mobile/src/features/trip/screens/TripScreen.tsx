@@ -56,6 +56,8 @@ const TONE_STATUS: Record<TripStatus, Tone> = {
 export interface RingkasanPekerjaan {
   /** Cacah outlet pada rute trip ini (`features/visits`). */
   outletRute: number;
+  /** Outlet yang masih punya tagihan beredar (`features/payment`). */
+  outletBerpiutang: number;
   /** Muatan van siap jual (`features/van-stock`). */
   muatan: { skuLayakJual: number; pcsLayakJual: number };
   /** Top-up berstatus `PENDING` (`features/topup`). */
@@ -160,6 +162,21 @@ export function TripScreen({
                 tone="info"
                 label="Rencana kunjungan"
                 keterangan={`${formatNumber(pekerjaan.outletRute)} outlet pada rute trip ini`}
+              />
+              {/* Pembayaran DI LUAR kunjungan (§8.5, J12) — menyapu piutang lama tanpa
+                  singgah resmi. Yang di DALAM kunjungan punya tempatnya sendiri sebagai
+                  langkah 5 rantai kunjungan; keduanya memanggil usecase yang sama.
+
+                  Badge-nya mencacah OUTLET, bukan tagihan: yang diputuskan sales saat
+                  membuka menu ini adalah "ke siapa saya harus menagih", dan jumlah lembar
+                  tagihannya baru berarti sesudah outletnya dipilih. */}
+              <Aksi
+                href="/trip/payments"
+                icon="credit-card"
+                label="Pembayaran"
+                keterangan="Terima uang dari outlet yang masih menunggak"
+                nonaktif={!berjalan}
+                badge={pekerjaan.outletBerpiutang}
               />
               {/* Muatan van TIDAK dimatikan saat trip masih `PLANNED`, aturan yang sama
                   dengan Rencana kunjungan: ia hanya MEMBACA saldo, tak ada yang bisa

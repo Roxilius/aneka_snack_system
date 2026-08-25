@@ -4,12 +4,14 @@ import com.anekasnack.sales.client.OutstandingInvoiceSlice;
 import com.anekasnack.sales.client.SalesTripClient;
 import com.anekasnack.sales.client.TripSalesTotals;
 import com.anekasnack.sales.entity.InvoiceItem;
+import com.anekasnack.sales.client.VisitDocumentSlice;
 import com.anekasnack.sales.repository.InvoiceItemRepository;
 import com.anekasnack.sales.repository.InvoiceRepository;
 import com.anekasnack.sales.repository.OutstandingInvoiceRow;
 import com.anekasnack.sales.repository.ReceiptRepository;
 import com.anekasnack.sales.repository.TripInvoiceTotals;
 import com.anekasnack.sales.repository.TripReceiptTotals;
+import com.anekasnack.sales.service.support.VisitDocumentAssembler;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,6 +46,16 @@ public class SalesTripClientImpl implements SalesTripClient {
      * Agregat per-trip di atas tidak menyentuh ini — ia memang tidak butuh nama apa pun.
      */
     private final InvoiceItemRepository invoiceItemRepository;
+
+    /**
+     * Perakit muatan {@code visitDocumentsByTrip} (§15.1) — DIPISAH 24 Agu 2026.
+     *
+     * <p>Sepuluh repository dulu berdiri di kelas ini demi satu method itu, dan tak satu pun
+     * disentuh oleh agregat per-trip di atasnya. Setiap dokumen baru menambah field pada kelas
+     * yang method utamanya tak pernah membacanya — dan pembaca berikutnya harus membuktikan
+     * sendiri bahwa {@code totalsByTrips} memang tidak diam-diam menyentuh tabel slip.</p>
+     */
+    private final VisitDocumentAssembler visitDocumentAssembler;
 
     @Override
     @Transactional(readOnly = true)
@@ -146,5 +158,19 @@ public class SalesTripClientImpl implements SalesTripClient {
                             item.getSubtotal()));
         }
         return hasil;
+    }
+
+    /**
+     * Dokumen kunjungan trip — alasannya di {@link VisitDocumentSlice}.
+     *
+     * <p><b>Perakitannya DIDELEGASIKAN</b> ke {@link VisitDocumentAssembler} (24 Agu 2026).
+     * Yang tertinggal di sini hanya transaksinya: relasi malas yang disentuh perakit
+     * (mis. {@code r.getActivity().getId()}) menuntut session yang sama, dan batas transaksi
+     * adalah keputusan pemanggil — bukan keputusan perakitnya.</p>
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public VisitDocumentSlice visitDocumentsByTrip(UUID tripId) {
+        return visitDocumentAssembler.assemble(tripId);
     }
 }

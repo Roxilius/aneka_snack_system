@@ -30,6 +30,9 @@ export function emptyOutletForm(): OutletFormValues {
     priceCodeId: "",
     contactPerson: "",
     contactPhone: "",
+    // Kosong, bukan "60": isian yang sudah terisi angka membuat owner mengira ia
+    // sudah memilihnya sendiri, padahal itu baku server yang bisa berubah.
+    paymentTermDays: "",
     latitude: "",
     longitude: "",
   };
@@ -47,6 +50,8 @@ export function outletToForm(outlet: Outlet): OutletFormValues {
     priceCodeId: outlet.priceCodeId ?? "",
     contactPerson: outlet.contactPerson ?? "",
     contactPhone: outlet.contactPhone ?? "",
+    paymentTermDays:
+      outlet.paymentTermDays == null ? "" : String(outlet.paymentTermDays),
     // `null` dan `undefined` sama-sama jadi "" — bukan string "null" di dalam isian.
     latitude: outlet.latitude == null ? "" : String(outlet.latitude),
     longitude: outlet.longitude == null ? "" : String(outlet.longitude),
@@ -75,6 +80,7 @@ export function toSubmitValues(values: OutletFormValues): OutletSubmitValues {
   const priceCodeId = values.priceCodeId.trim();
   const contactPerson = values.contactPerson.trim();
   const contactPhone = values.contactPhone.trim();
+  const paymentTermDays = parseTermDays(values.paymentTermDays);
   const latitude = parseCoordinate(values.latitude, COORD_LIMITS.latitude);
   const longitude = parseCoordinate(values.longitude, COORD_LIMITS.longitude);
 
@@ -92,9 +98,31 @@ export function toSubmitValues(values: OutletFormValues): OutletSubmitValues {
     ...(priceCodeId ? { priceCodeId } : {}),
     ...(contactPerson ? { contactPerson } : {}),
     ...(contactPhone ? { contactPhone } : {}),
+    /*
+     * Kosong dikirim sebagai field yang HILANG, dan artinya BIARKAN — berbeda dari
+     * price code di atas yang hilangnya berarti melepas penetapan. Kolomnya NOT NULL di
+     * server, jadi tidak ada nilai yang bisa mewakili "tanpa termin"; yang kosong di
+     * layar berarti owner tidak sedang mengubahnya.
+     */
+    ...(paymentTermDays !== undefined ? { paymentTermDays } : {}),
     ...(latitude !== undefined ? { latitude } : {}),
     ...(longitude !== undefined ? { longitude } : {}),
   };
+}
+
+/**
+ * Termin dalam hari: bilangan bulat 0–365, atau `undefined` bila isiannya kosong.
+ *
+ * Angka NEGATIF dan pecahan ditolak menjadi `undefined`, bukan dibulatkan: termin −7
+ * hari akan menerbitkan invoice yang jatuh tempo sebelum terbit, dan pembulatan diam-diam
+ * membuat owner mengira ia mengetik sesuatu yang lain.
+ */
+function parseTermDays(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const value = Number(trimmed);
+  if (!Number.isInteger(value) || value < 0 || value > 365) return undefined;
+  return value;
 }
 
 /**

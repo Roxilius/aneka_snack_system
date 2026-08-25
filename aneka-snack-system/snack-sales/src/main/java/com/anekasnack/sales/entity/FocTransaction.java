@@ -5,8 +5,6 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
@@ -32,8 +30,26 @@ import java.util.UUID;
 @NoArgsConstructor
 public class FocTransaction {
 
+    /**
+     * Id dokumen, DITETAPKAN service — bukan {@code @GeneratedValue}.
+     *
+     * <p>{@code @GeneratedValue} DILEPAS 25 Agu 2026, dan ketiadaannya bukan kosmetik.
+     * Dokumen ini boleh lahir OFFLINE dan membawa UUID buatan perangkat (J8, §3.1a), jadi
+     * id-nya sudah terisi saat {@code save()} dipanggil. Spring Data melihat id tidak null,
+     * menyimpulkan entity ini DETACHED, lalu memanggil {@code merge()} — dan pada identifier
+     * ber-{@code @GeneratedValue}, Hibernate memperlakukan id yang ada sebagai janji bahwa
+     * barisnya ADA di database. Barisnya belum ada, maka yang terbit adalah
+     * {@code StaleObjectStateException} ("Row was already updated or deleted by another
+     * transaction") — 500 tanpa keterangan, pada dokumen yang sama sekali baru.</p>
+     *
+     * <p>Dengan identifier ASSIGNED, {@code merge()} yang tak menemukan barisnya jatuh
+     * kembali ke penyisipan — persis yang dimaksud. Konsekuensinya: SETIAP jalur yang membuat
+     * dokumen ini WAJIB menetapkan id-nya sendiri; id null tidak lagi diisi siapa pun.</p>
+     *
+     * <p>Pola yang sama sudah dipakai {@code Activity}, {@code Quotation}, dan
+     * {@code Invoice} sejak 21 Agu 2026.</p>
+     */
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
     @Column(name = "doc_no", nullable = false, length = 20)

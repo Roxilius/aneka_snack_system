@@ -60,7 +60,12 @@ public final class ReceiptAssembler {
         return new ReceiptResponse(
                 receipt.getId(), receipt.getDocNo(),
                 receipt.getOutletId(), outletName,
-                receipt.getTripId(), receipt.isWalkIn(),
+                receipt.getTripId(),
+                // `getActivity()` LAZY, jadi hanya id-nya yang disentuh — proxy Hibernate
+                // menjawab `getId()` tanpa satu pun SELECT tambahan. Memanggil field lain
+                // di sini akan menghidupkan proxy itu satu kali PER BARIS di jalur daftar.
+                receipt.getActivity() == null ? null : receipt.getActivity().getId(),
+                receipt.isWalkIn(),
                 receipt.getTotalAmount(), receipt.getCashAmount(), receipt.getTransferAmount(),
                 receipt.getTransferRef(), receipt.getNotes(),
                 receipt.getReceivedAt(), receipt.getReceivedByUserId(),

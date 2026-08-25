@@ -38,19 +38,31 @@ const JUMLAH_IZIN_SEED = {
   // dengan izin ini, bukan menambahnya. Kalau WAREHOUSE_STAFF ikut naik, artinya
   // action `read_own` tersapu aturan `p.action IN (…, 'read')` di V003 — itu bug seed,
   // bukan angka yang perlu disesuaikan di sini.
-  OWNER: 66,
+  // +1 pada 21 Agu 2026: `file:upload` (V003 §9.12, `POST /files/presign`) — KETIGA
+  // role naik satu. Owner mendapatnya lewat sapuan PENUTUP di dasar V003, bukan dari
+  // grant §9.12 itu sendiri; kalau angkanya tidak naik, artinya blok §9.12 tertaruh
+  // SESUDAH sapuan itu dan owner terlewat.
+  // +1 pada 23 Agu 2026: `balance_stock:read` (V003, `GET /balance-stock`). Hanya OWNER &
+  // SALES_STAFF yang naik — gudang dikecualikan eksplisit dari seluruh keluarga `activity`
+  // dan penjualan di V003, dan bila WAREHOUSE_STAFF ikut naik artinya pengecualian itu
+  // bocor lewat klausa `p.action IN (…, 'read')`.
+  OWNER: 68,
   // Master data BACA-SAJA sejak 13 Agu 2026 (amandemen PRD FR-MD-02): `outlet:create/
   // update`, `product:create/update`, `category:create/update` dicabut dari gudang.
   // Angka ini dicocokkan ke seed V003 pada 14 Agu 2026 — fixture-nya sempat tertinggal
   // di 23 karena keenam izin itu tak ikut dihapus saat seed-nya diperketat.
-  WAREHOUSE_STAFF: 17,
+  // +1 pada 21 Agu 2026: `file:upload` — gudang memotret bukti kiriman cargo & selisih
+  // terima.
+  WAREHOUSE_STAFF: 18,
   // +2: `category:read` & `expense:read`.
   // +1: `trip:read_own`. WAREHOUSE_STAFF sengaja TIDAK ikut naik — bila ia naik,
   // artinya action `read_own` tersapu aturan `p.action IN (…, 'read')` di V003,
   // dan itu bug seed, bukan angka yang perlu disesuaikan di sini.
   // −1 pada 14 Agu 2026: `refund:create` dicabut. `refund:approve` memang tak pernah
   // dipegang sales, jadi OWNER turun 2 sementara sales turun 1.
-  SALES_STAFF: 26,
+  // +1 pada 21 Agu 2026: `file:upload` — foto kunjungan, FOC, bukti transfer, swap,
+  // dan struk biaya, kelimanya lewat satu endpoint presign.
+  SALES_STAFF: 28,
 } as const;
 
 describe("mockRoles", () => {

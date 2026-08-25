@@ -9,7 +9,7 @@ import { IDS } from "./ids";
  *
  * Seluruh `createdTz` di sini `Asia/Jakarta` karena memang begitu kenyataannya:
  * semua rute masih Sumatra. Itu DISENGAJA dan bukan celah — fixture ini dijaga
- * identik dengan seed SQL (`db-migration/V012`) supaya selisih apa pun antara mode
+ * identik dengan bentuk dokumen penjualan nyata supaya selisih apa pun antara mode
  * mock dan backend nyata langsung terbaca sebagai bug, dan memalsukan satu dokumen
  * jadi WITA di sini justru merusak jaring itu. Perilaku zona non-WIB dibuktikan di
  * `packages/format/src/format.test.ts` (WIB/WITA/WIT + lintas tengah malam) dan
@@ -57,7 +57,7 @@ export const mockOwnerDashboard: OwnerDashboard = {
    * Top-5 sales (FR-PERF-04, ditambahkan 15 Agu 2026 bersama §14.5).
    *
    * SATU baris, bukan lima: seed hanya punya satu trip dan satu sales yang benar-benar
-   * menjual, dan fixture ini dijaga identik dengan `db-migration/V012` supaya selisih
+   * menjual, dan fixture ini dijaga menyerupai dokumen nyata supaya selisih
    * antara mode mock dan backend nyata langsung terbaca sebagai bug. Mengarang empat
    * nama lagi akan membuat grafik di mode mock terlihat penuh sementara backend nyata
    * memajang satu batang — persis jenis selisih yang fixture ini ada untuk mencegahnya.

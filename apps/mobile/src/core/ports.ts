@@ -1,9 +1,15 @@
-import type { SyncPullData } from "@anekasnack/contracts";
+import type { FileKind, SyncPullData } from "@anekasnack/contracts";
 import type {
+  Activity,
   CargoReceivedItem,
   CargoShipment,
   Expense,
+  FocTransaction,
+  Invoice,
   LoginResult,
+  Quotation,
+  Receipt,
+  StockCondition,
   StockTitip,
   TopupRequest,
   TripStatus,
@@ -45,6 +51,48 @@ export interface OutboxPort {
  */
 export interface SyncTransportPort {
   dispatch(entry: OutboxEntry): Promise<void>;
+}
+
+/**
+ * Unggah berkas bukti yang menunggu di perangkat (§17, D10).
+ *
+ * Ada sebagai port, bukan panggilan langsung, karena urutannya adalah LOGIKA yang harus
+ * bisa diuji tanpa jaringan: foto diunggah lebih dulu, URI lokal di payload ditukar URL
+ * hasilnya, BARU dokumennya dikirim. Dibalik urutannya, dokumen mendarat di server sambil
+ * menjanjikan bukti yang isinya belum ada — dan tidak ada percobaan ulang yang bisa
+ * memperbaikinya, sebab dokumennya sudah diterima.
+ */
+export interface FilePort {
+  /**
+   * Unggah berkas lokal; kembalikan URL publik per URI, **urut sama dengan masukannya**.
+   * Melempar bila gagal — pemanggil memperlakukannya seperti kegagalan kirim biasa,
+   * yaitu dicoba lagi pada siklus berikutnya.
+   */
+  upload(uris: readonly string[], kind: FileKind, tripId: string): Promise<string[]>;
+  /**
+   * Buang berkas lokal yang sudah tidak dibutuhkan. **Tidak pernah melempar**: berkas yang
+   * hilang adalah keadaan lumrah, dan kegagalan membersihkan tidak boleh menjatuhkan
+   * pengurasan antrean yang baru saja berhasil.
+   *
+   * Dipakai untuk berkas yang TAK AKAN pernah diunggah — entri yang dibatalkan sales. Berkas
+   * yang sudah terunggah punya jalurnya sendiri; lihat {@link retain}.
+   */
+  discard(uris: readonly string[]): void;
+  /**
+   * Simpan berkas yang BARU SAJA terunggah sebagai salinan lokal URL-nya (K15).
+   *
+   * <b>Menggantikan pembuangan yang dulu terjadi di titik ini.</b> Bukti lapangan tersimpan
+   * di server sebagai URL, dan tanpa jaringan `<Image>` yang menunjuknya gagal DIAM-DIAM —
+   * kotak kosong tanpa keterangan. Justru sales yang offline-lah yang paling sering
+   * membukanya: menjawab sanggahan pemilik toko atas barang yang dititipkan minggu lalu.
+   * Berkasnya sudah ada di perangkat dan kuotanya sudah dibayar saat mengunggah, jadi
+   * membuangnya lalu mengunduhnya kembali nanti adalah dua perjalanan jaringan untuk gambar
+   * yang sama.
+   *
+   * **Tidak pernah melempar**, alasan yang sama dengan {@link discard}: cache adalah
+   * kenyamanan, dan kegagalannya cukup membuat layar jatuh kembali ke URL jarak-jauh.
+   */
+  retain(entries: readonly { localUri: string; remoteUrl: string }[]): void;
 }
 
 /**
@@ -112,6 +160,15 @@ export interface SyncCachePort {
   setActiveTrip(trip: SyncPullData["activeTrip"]): void;
   replaceInvoices(items: SyncPullData["outstandingInvoices"]): void;
   replaceReceivables(items: SyncPullData["receivables"]): void;
+  /**
+   * Dokumen kunjungan trip berjalan — slip (termasuk yang SUDAH diretur) dan balance-nya.
+   *
+   * Terpisah dari `replaceInvoices`/`replaceReceivables` karena isinya menjawab pertanyaan
+   * lain: yang itu pekerjaan yang MASIH harus dikerjakan, yang ini RIWAYAT apa yang sudah
+   * terjadi. Riwayat sebelumnya hidup hanya di perangkat yang mencatatnya — hilang permanen
+   * begitu sales ganti HP atau menghapus data lokal.
+   */
+  replaceVisitDocuments(docs: SyncPullData["visitDocuments"]): void;
   setSyncedAt(value: string): void;
 }
 
@@ -129,11 +186,11 @@ export interface TripContextPort {
 }
 
 /**
- * Potret saldo stok yang SUDAH ADA di perangkat — dasar penolakan dini mutasi yang pasti
- * ditolak server karena barangnya tidak cukup.
+ * Potret saldo stok di perangkat — dasar penolakan dini mutasi yang pasti ditolak server
+ * karena barangnya tidak cukup, sekaligus tempat akibat mutasi itu dicatat.
  *
- * Ada terpisah dari {@link FieldDocsCachePort} karena perannya berlawanan: yang itu MENULIS
- * apa yang belum diketahui server, yang ini MEMBACA apa yang terakhir dikatakan server.
+ * Tetap terpisah dari {@link FieldDocsCachePort} walau keduanya kini menulis: yang itu
+ * menyimpan DOKUMEN yang belum diketahui server, yang ini SALDO yang digerakkan dokumen.
  *
  * **Per (produk, KONDISI), bukan hanya `GOOD`.** Penitipan boleh membawa OBBF maupun barang
  * rusak — justru itu gunanya: van yang penuh barang tak terjual tidak menyisakan tempat
@@ -156,6 +213,34 @@ export interface StockSnapshotPort {
    * pemeriksaan `undefined` yang salah satunya pasti terlewat.
    */
   qtyByProductCondition(locationId: string): Record<string, number>;
+  /**
+   * Geser saldo lokasi itu sebesar delta tiap (produk, kondisi) — OPTIMISTIC, saat dokumen
+   * yang menggerakkannya masuk ANTREAN.
+   *
+   * Ada sejak 22 Agu 2026, dan sebelumnya potret ini hanya bisa DIBACA. Akibatnya muncul
+   * pada sales yang offline — sejak kunjungan KEDUA, bukan di ujung hari: barang yang sudah
+   * diserahkan lewat slip masih terhitung ada, sehingga slip berikutnya meloloskan barang
+   * yang tak ada di van; dan barang yang pulang lewat balance belum terhitung kembali,
+   * sehingga slip berikutnya ditolak padahal barangnya justru ada. Keduanya lolos tanpa
+   * terlihat rusak, sebab angkanya memang konsisten dengan potret yang salah.
+   *
+   * Kebenarannya tetap milik server: penyegaran berikutnya menimpa seluruh saldo lokasi itu.
+   * Yang dijaga di sini hanya rentang antara mencatat dan tersinkron. Konsekuensi yang belum
+   * ditutup dan sengaja disebut: entri yang DIBATALKAN di tab Sinkron tidak mengembalikan
+   * delta-nya — saldo lokal tetap meleset sampai penyegaran berikutnya memperbaikinya.
+   *
+   * **Baris yang jatuh ke nol DIBIARKAN bernilai nol, tidak dihapus** — "nol" dan "tidak
+   * pernah ada" dibaca berbeda oleh layar Muatan van: yang pertama berarti produknya HABIS,
+   * dan itu justru yang perlu terlihat.
+   */
+  applyDelta(locationId: string, deltas: readonly StockDelta[]): void;
+}
+
+/** Satu perubahan saldo untuk {@link StockSnapshotPort.applyDelta}; negatif = keluar. */
+export interface StockDelta {
+  productId: string;
+  condition: StockCondition;
+  delta: number;
 }
 
 /** Kunci peta {@link StockSnapshotPort.qtyByProductCondition} — satu tempat, dua pemakai. */
@@ -172,6 +257,137 @@ export function kunciStok(productId: string, condition: string): string {
  * terkirim".
  */
 export interface FieldDocsCachePort {
+  /**
+   * Kunjungan yang baru dicatat di lapangan (§7.1).
+   *
+   * Tak punya pasangan `prune…` seperti dokumen lain, dan itu akibat langsung dari
+   * id-dari-klien: baris ini BERBAGI id dengan versi servernya, jadi jawaban server
+   * menimpanya begitu sinkron berjalan — tak ada yang perlu ditautkan maupun dibuang.
+   */
+  insertPendingActivity(activity: Activity): void;
+  /** Kunjungan menurut id — dipakai pagar "sudah ada kunjungan terbuka di outlet ini". */
+  findActivity(id: string): Activity | null;
+  /**
+   * Tandai kunjungan sudah DITUTUP — OPTIMISTIC, saat checkout-nya mengantre (§10.A.1).
+   *
+   * Menunggu server berarti hub kunjungan terus melempar sales kembali ke rantai yang baru
+   * saja ia selesaikan: penunjuk langkahnya sudah habis, tetapi kunjungannya masih terbaca
+   * `STARTED` — dan di daerah tanpa sinyal keadaan itu bertahan berjam-jam.
+   */
+  markActivityCompleted(id: string, completedAt: string): void;
+  /** Batalkan penandaan di atas — dipakai saat entri antrean checkout dibatalkan. */
+  unmarkActivityCompleted(id: string): void;
+  /**
+   * Barang gratis yang baru dicatat di lapangan (§10.A.1) — langsung terlihat, bertanda
+   * belum terkirim. Berbagi id dengan versi servernya (J8), jadi tak ada yang perlu
+   * ditautkan.
+   */
+  insertPendingFoc(foc: FocTransaction): void;
+  /** Buang FOC optimistic yang entri antreannya DIBATALKAN. */
+  removePendingFoc(id: string): void;
+  /**
+   * Slip yang baru diterbitkan di lapangan — langsung terlihat di menu Balance stock,
+   * bertanda belum terkirim.
+   */
+  /**
+   * Sisipkan invoice yang lahir di perangkat (balance stock & direct sale).
+   *
+   * Ada supaya tagihan tidak menunggu jaringan: outlet membayar di tempat, dan kuitansi
+   * atasnya menunjuk id invoice. Nomornya tetap milik server -- baris ini lahir tanpa
+   * `docNo`, dan layar wajib mengatakannya.
+   */
+  insertPendingInvoice(invoice: Invoice): void;
+  /**
+   * Tagihan BEREDAR milik satu outlet — bahan pagar kuitansi (§8.5).
+   *
+   * Dibaca usecase sendiri, tidak diterima sebagai masukan dari layar, dan itu bukan
+   * formalitas: yang dijaga di sini adalah bahwa uang tidak dialokasikan ke tagihan milik
+   * outlet lain maupun ke tagihan yang sudah lunas — dua hal yang justru akan salah bila
+   * angkanya datang dari layar yang mungkin memegang daftar lama.
+   *
+   * Yang sudah `PAID`/`VOID` TIDAK ikut: keduanya tak bisa menerima pembayaran, dan
+   * menawarkannya berarti mengantre kiriman yang pasti ditolak server.
+   */
+  listOutstandingInvoices(outletId: string): Invoice[];
+  insertPendingQuotation(quotation: Quotation): void;
+  /** Slip menurut id — bahan pagar balance (isi slip menentukan batas retur). */
+  findQuotation(id: string): Quotation | null;
+  /**
+   * Slip yang masih TERBUKA di sebuah outlet; `null` bila tidak ada.
+   *
+   * Dipakai dua pagar sekaligus: menu Balance stock hanya muncul bila ini terisi, dan
+   * Stock in slip ditolak selama ini terisi (J10). Satu sumber untuk keduanya — dua
+   * pembacaan yang berbeda akan berselisih tepat saat salah satunya paling dibutuhkan.
+   */
+  findOpenQuotation(outletId: string): Quotation | null;
+  /**
+   * Tandai slip sudah di-balance — OPTIMISTIC, saat mutasinya mengantre.
+   *
+   * Menunggu server berarti sales ditawari menghitung ulang rak yang barusan selesai
+   * dihitungnya, dan hitungan kedua mengantre sebagai dokumen kedua.
+   *
+   * DITANDAI, bukan dibuang. Daftar slip terbuka memang sudah menyaring yang sudah diretur,
+   * jadi menandai cukup untuk melepas menu Balance stock; yang HILANG bila barisnya dibuang
+   * adalah riwayatnya. Layar riwayat kunjungan menyebut slip yang ditutup sebuah balance,
+   * dan slip konsinyasi lazimnya lahir di trip SEBELUMNYA — tak ada penyegaran yang
+   * membawanya kembali, sehingga riwayat cuma bisa menulis "balance atas slip yang tidak
+   * diketahui".
+   */
+  markQuotationReturned(id: string): void;
+  /** Batalkan penandaan di atas -- dipakai saat entri antrean balance dibatalkan. */
+  unmarkQuotationReturned(id: string): void;
+  /** Buang tagihan optimistic yang entri antreannya dibatalkan. */
+  removePendingInvoice(id: string): void;
+  /**
+   * Buang baris slip sama sekali — HANYA untuk entri antrean yang DIBATALKAN
+   * (`cancel-mutation`), tak pernah untuk slip yang di-balance.
+   *
+   * Bedanya dengan {@link markQuotationReturned} bukan selera: slip yang dibatalkan tak
+   * pernah sampai ke server, jadi tak ada dokumen yang riwayat mana pun bisa tunjuk. Slip
+   * yang di-balance sebaliknya — ia dokumen yang sudah terbit, dan membuangnya di sini
+   * menghapus satu-satunya salinan lokalnya.
+   */
+  removeQuotation(id: string): void;
+  /**
+   * Buang baris kunjungan optimistic yang entrinya DIBATALKAN.
+   *
+   * Terpisah dari `prunePending` karena kunjungan memakai id dari klien (J8), bukan
+   * `clientId` entri outbox — mekanisme itu tak punya pegangan untuk menemukannya. Dan
+   * penyegaran tak akan menjemputnya: `replaceForTrip` sengaja hanya membuang baris
+   * `synced = true` supaya check-in tanpa sinyal tidak lenyap sebelum sempat terkirim.
+   */
+  removePendingActivity(id: string): void;
+  /**
+   * Kuitansi yang baru dicatat di lapangan (§8.5) — langsung terlihat, bertanda belum
+   * terkirim.
+   *
+   * Berbagi id dengan versi servernya (J8), jadi tak ada yang perlu ditautkan: jawaban server
+   * menimpanya pada penyegaran berikutnya.
+   */
+  insertPendingReceipt(receipt: Receipt): void;
+  /**
+   * Kuitansi menurut id — dipakai pembatalan, yang harus membaca ALOKASINYA sebelum
+   * membuang barisnya. Payload entri antrean tidak membawa alokasi itu.
+   */
+  findReceipt(id: string): Receipt | null;
+  /** Buang kuitansi optimistic yang entri antreannya DIBATALKAN. */
+  removePendingReceipt(id: string): void;
+  /**
+   * Geser sisa tagihan sebesar alokasi sebuah kuitansi — OPTIMISTIC, saat kuitansi mengantre.
+   *
+   * <b>Kenapa ini port tersendiri, bukan bagian `insertPendingReceipt`.</b> Keduanya memang
+   * selalu dipanggil bersama saat mencatat, tetapi TIDAK saat membatalkan: pembatalan
+   * membuang barisnya dan MEMBALIK geserannya, dan menggabungkan keduanya berarti pembalikan
+   * harus menebak alokasi dari baris yang sudah dihapusnya sendiri.
+   *
+   * `arah` +1 saat mencatat, -1 saat membatalkan — satu aturan untuk dua arah. Dua salinan
+   * akan menyimpang tepat pada pembayaran yang PERSIS melunasi lalu dibatalkan, dan yang
+   * menyimpang di situ bukan angka melainkan STATUS tagihan.
+   */
+  shiftInvoicePaid(
+    lines: readonly { invoiceId: string; allocatedAmount: number }[],
+    arah: 1 | -1,
+  ): void;
   insertPendingExpense(expense: Expense): void;
   insertPendingTopup(request: TopupRequest): void;
   insertPendingTitip(titip: StockTitip): void;

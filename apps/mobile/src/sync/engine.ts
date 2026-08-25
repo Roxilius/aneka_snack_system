@@ -2,6 +2,8 @@ import { env } from "@/src/config/env";
 import { pushOutboxDeps } from "@/src/core/container";
 import { pushOutbox as pushOutboxUseCase } from "@/src/core/usecases/push-outbox";
 import type { PushOutboxResult } from "@/src/core/types";
+import { visitDraftsDao } from "@/src/db/dao";
+import { refreshPhotoCache } from "./photo-cache";
 import { pullFromServer } from "./pull";
 
 /**
@@ -65,7 +67,50 @@ export async function pullDelta(): Promise<void> {
   }
 }
 
+/** Umur maksimal draf isian sebelum disapu. Lihat `sapuDrafLama`. */
+const UMUR_DRAF_HARI = 7;
+
+/**
+ * Buang draf isian yang sudah tak mungkin dilanjutkan siapa pun.
+ *
+ * Draf adalah ketikan yang BELUM jadi dokumen — ia tak pernah lewat outbox, jadi tak ada
+ * satu pun jalur yang menjemputnya bila kunjungannya berakhir di luar perangkat ini
+ * (dibatalkan dari kantor lewat §7.4). Tanpa penyapu, ia menetap selamanya.
+ *
+ * Tujuh hari sengaja LONGGAR: draf hanya bernilai selama kunjungannya masih dikerjakan, dan
+ * ambang yang ketat akan membuang hitungan rak milik trip panjang yang belum sempat
+ * dikirim — ketikan yang tak bisa dipulihkan dari mana pun. Yang berumur seminggu sudah
+ * pasti bukan pekerjaan hari ini.
+ *
+ * <b>Kegagalannya ditelan.</b> Ia pembersihan, bukan pekerjaan yang diminta pengguna;
+ * menjatuhkan seluruh siklus sinkron gara-gara sapu-sapu adalah pertukaran yang salah.
+ */
+function sapuDrafLama(): void {
+  try {
+    const batas = new Date(Date.now() - UMUR_DRAF_HARI * 24 * 60 * 60 * 1000);
+    visitDraftsDao.sweepOlderThan(batas.toISOString());
+  } catch (err) {
+    console.warn("[sync] sapu draf gagal:", err);
+  }
+}
+
 export async function runSync(): Promise<void> {
   await pushOutbox();
   await pullDelta();
+  /*
+   * Disapu SESUDAH push, bukan sebelum: entri yang baru saja terkirim membuang drafnya
+   * sendiri lewat `clearStep`, jadi menyapu lebih dulu hanya menambah pekerjaan atas baris
+   * yang sebentar lagi hilang sendiri.
+   */
+  sapuDrafLama();
+  /*
+   * Salinan foto disegarkan di LATAR — `runSync` TIDAK menunggunya (K15, keputusan pemilik
+   * proyek). Sinkron dinyatakan selesai begitu DATANYA masuk; gambar menyusul di belakang.
+   *
+   * Ditunggu, satu unduhan yang gagal di sinyal lapangan akan menahan tombol sinkron tetap
+   * berputar demi gambar yang belum tentu dibuka sales hari itu — padahal datanya sendiri
+   * sudah benar sejak beberapa detik sebelumnya. `refreshPhotoCache` memang tak pernah
+   * melempar, jadi `void` di sini tidak menyembunyikan kegagalan yang perlu ditangani.
+   */
+  void refreshPhotoCache();
 }

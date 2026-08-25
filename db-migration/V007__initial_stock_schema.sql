@@ -11,10 +11,27 @@
 
 CREATE TABLE stock.stock_locations (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    -- 'OUTLET' ditambahkan 21 Agu 2026 (D2): barang yang keluar van ke sebuah toko harus
+    -- punya TEMPAT di ledger, bukan lenyap lalu muncul lagi saat diretur. Lokasinya lahir
+    -- on-demand per outlet (pola findOrCreateTitipLocation), dan `owner_user_id` TIDAK
+    -- dipakai untuknya — pemiliknya outlet, bukan pengguna.
+    --
+    -- Saldonya HABIS setiap kali balance stock dikerjakan (J11): yang diretur kembali ke
+    -- van, yang laku keluar ledger. Lokasi outlet yang saldonya menumpuk lintas kunjungan
+    -- karena itu tanda balance-nya belum tuntas, bukan keadaan normal.
     type            VARCHAR(30) NOT NULL
-                    CHECK (type IN ('WAREHOUSE', 'VAN', 'CARGO_IN_TRANSIT', 'CARGO_TITIP')),
+                    CHECK (type IN ('WAREHOUSE', 'VAN', 'CARGO_IN_TRANSIT', 'CARGO_TITIP', 'OUTLET')),
     name            VARCHAR(100) NOT NULL,                       -- "Gudang Utama", "Van Sales A"
     owner_user_id   UUID /* -> auth.users (FK lintas modul dilepas) */,                   -- diisi bila VAN (sales pemilik)
+    -- Diisi HANYA bila type = 'OUTLET' (D2, 21 Agu 2026): identitas lokasi ini adalah
+    -- outletnya, bukan namanya. Nama toko boleh berubah kapan saja, dan pencocokan lewat
+    -- nama akan diam-diam melahirkan lokasi kedua untuk toko yang sama — saldonya terbelah,
+    -- dan separuhnya hilang dari balance stock berikutnya.
+    --
+    -- Kolom TERSENDIRI, bukan menumpang `owner_user_id`: yang itu menunjuk auth.users, dan
+    -- satu kolom yang menunjuk dua tabel berbeda tergantung `type` adalah jenis kerusakan
+    -- yang baru ketahuan saat ada yang men-join-nya.
+    outlet_id       UUID /* -> master.outlets (FK lintas modul dilepas) */,
     metadata        JSONB,                                        -- mis. lokasi cargo titip (loket city, no resi)
     is_active       BOOLEAN NOT NULL DEFAULT TRUE,
     created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
@@ -22,6 +39,12 @@ CREATE TABLE stock.stock_locations (
 );
 
 CREATE INDEX idx_stock_locations_type ON stock.stock_locations(type) WHERE is_active = TRUE;
+-- SATU lokasi per outlet, ditegakkan DATABASE — bukan hanya oleh "temukan dulu, baru buat"
+-- di service. Dua permintaan yang hampir bersamaan bisa sama-sama mendapati lokasinya belum
+-- ada; tanpa index ini keduanya berhasil membuat, dan saldo satu toko terbelah dua tanpa
+-- satu pun galat.
+CREATE UNIQUE INDEX idx_stock_locations_outlet ON stock.stock_locations(outlet_id)
+    WHERE outlet_id IS NOT NULL;
 
 CREATE TABLE stock.production_batches (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),

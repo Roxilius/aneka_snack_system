@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import { Pressable, View } from "react-native";
+import { router } from "expo-router";
 import ReanimatedSwipeable, {
   type SwipeableMethods,
 } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -186,14 +187,19 @@ export function RouteOutletRow({
       containerStyle={{ borderRadius: 14, overflow: "hidden", backgroundColor: "transparent" }}
     >
       {/*
-        Ketukan TIDAK membuka apa pun (keputusan owner, 19 Agu 2026). Sebelumnya ia membuka
-        lembar berisi kedua tombol sebagai jalur non-gestur, tapi akibatnya justru menutupi
-        yang diminta: gesernya nyaris tak pernah dicoba karena ketukan lebih dulu menjawab.
-        Sekarang panel geser adalah satu-satunya jalur, dan penanda di kanan baris yang
-        memberi tahu bahwa baris ini bisa digeser — hanya dipasang bila memang ada aksinya.
+        Ketukan MEMBUKA LAYAR KUNJUNGAN (21 Agu 2026), dan ini tidak membatalkan keputusan
+        19 Agu 2026 yang mematikannya — keadaannya yang berubah. Yang dulu dibuka ketukan
+        adalah lembar berisi kedua tombol yang sama dengan panel geser, jadi gesernya nyaris
+        tak pernah dicoba karena ketukan lebih dulu menjawab hal yang sama. Sekarang
+        tujuannya BERBEDA: telepon & navigasi tetap hanya lewat geser, sedangkan ketukan
+        menuju pekerjaan di outlet itu — check-in dan seterusnya.
+
+        Navigasi lewat ROUTE, bukan impor: layar kunjungan milik `features/activity`, dan
+        `features/*` dilarang saling impor.
       */}
-      <View
-        accessibilityLabel={`${outlet.name}. ${LABEL_KUNJUNGAN[penanda]}.${
+      <Pressable
+        onPress={() => router.push(`/trip/activity/${outlet.id}`)}
+        accessibilityLabel={`${outlet.name}. ${LABEL_KUNJUNGAN[penanda]}. Ketuk untuk membuka kunjungan.${
           adaAksi
             ? " Geser ke kiri untuk telepon atau navigasi."
             : " Geser ke kiri untuk melihat kenapa aksinya belum tersedia."
@@ -203,7 +209,7 @@ export function RouteOutletRow({
         // Latar WAJIB pekat (lihat catatan di atas). Batas & sudutnya membuat tiap outlet
         // berdiri sebagai KARTU sendiri — bentuk yang dibutuhkan begitu daftarnya berkolom
         // dua di layar lebar: baris bersekat garis hanya masuk akal dalam satu kolom.
-        className="flex-row items-start gap-3.5 rounded-2xl border border-border bg-card px-4 py-3.5"
+        className="flex-row items-start gap-3.5 rounded-2xl border border-border bg-card px-4 py-3.5 active:opacity-70"
       >
         {/*
           Nomor urut kunjungan diberi WARNA menurut penandanya, bukan abu-abu seragam:
@@ -234,8 +240,14 @@ export function RouteOutletRow({
           </View>
         </View>
 
-        <Feather name="chevron-left" size={18} className="mt-1 text-decor" />
-      </View>
+        {/*
+          Chevron menunjuk KANAN sejak baris ini bisa diketuk: ke kiri ia menandakan
+          "geser", ke kanan "buka". Keduanya tetap benar — geser masih hidup, dan aksesnya
+          disebut di accessibilityLabel — tetapi yang paling sering dituju sekarang adalah
+          membuka kunjungan, jadi itulah yang ditunjuk.
+        */}
+        <Feather name="chevron-right" size={18} className="mt-1 text-decor" />
+      </Pressable>
     </ReanimatedSwipeable>
   );
 }

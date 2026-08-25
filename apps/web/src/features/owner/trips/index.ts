@@ -7,6 +7,7 @@ export {
   getActivityView,
   listActivityFocView,
   listActivityInvoicesView,
+  listActivityBalanceView,
   listActivityQuotationsView,
   listActivityReceiptsView,
   listTripActivitiesView,
@@ -79,6 +80,7 @@ export { ActivityDetailView } from "./components/activities/activity-detail-view
 // dibayar → sebagian diberikan gratis. Halaman merakit keempatnya sebagai slot
 // ber-Suspense sendiri-sendiri.
 export { ActivityQuotationCard } from "./components/activities/activity-quotation-card";
+export { ActivityBalanceCard } from "./components/activities/activity-balance-card";
 export { ActivityInvoiceCard } from "./components/activities/activity-invoice-card";
 export { ActivityReceiptCard } from "./components/activities/activity-receipt-card";
 export { ActivityFocCard } from "./components/activities/activity-foc-card";

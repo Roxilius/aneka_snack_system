@@ -79,6 +79,7 @@ public class IdempotencyFilter extends OncePerRequestFilter {
         if (key == null || key.isBlank()) {
             if (requiresIdempotency(request)) {
                 writeError(request, response, CommonErrorCode.IDEMPOTENCY_KEY_MISSING);
+                log.warn("Header {} tidak ditemukan di {} {} (endpoint @Idempotent)", HEADER, request.getMethod(), request.getRequestURI());
                 return;
             }
             filterChain.doFilter(request, response);

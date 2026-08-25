@@ -92,6 +92,63 @@ public enum ErrorCode implements com.anekasnack.common.exception.ErrorCode {
             "Outlet sedang jadi perhentian trip berjalan, tidak bisa dihapus"),
     TRIP_NOT_ACTIVE(422, "Trip tidak dalam status IN_PROGRESS"),
     QUOTATION_ALREADY_RETURNED(422, "Quotation sudah pernah di-balance"),
+    /**
+     * Retur melebihi yang pernah dititipkan (J16).
+     *
+     * <p>Barang yang dikembalikan lebih banyak daripada isi slipnya berasal dari tumpukan
+     * LAIN di toko yang sama — barang yang sudah tertagih di kunjungan sebelumnya.
+     * Memperlakukannya sebagai retur akan MENGURANGI tagihan atas barang yang uangnya sudah
+     * masuk; jalan keluarnya menu Swap, yang menukarnya dengan barang baru tanpa menyentuh
+     * invoice mana pun.</p>
+     *
+     * <p>Pesannya WAJIB menyebut produk dan qty slipnya — tanpa itu sales hanya tahu
+     * "ada yang kelebihan", bukan baris mana yang harus dipindahkannya.</p>
+     */
+    RETURN_EXCEEDS_QUOTATION(422,
+            "Jumlah retur melebihi isi slip; kelebihannya dicatat lewat menu Swap"),
+    /**
+     * Ada produk di slip yang tidak dihitung sama sekali (keputusan 21 Agu 2026).
+     *
+     * <p>Rumus §9.1 memperlakukan yang tak disebut sebagai retur NOL, yang berarti LAKU
+     * SEMUA — jadi satu produk yang lupa diketik menagih outlet penuh untuk barang yang
+     * masih ada di raknya, dan tak satu pun layar terlihat salah. Aturannya sama dengan
+     * opname gudang: "isian kosong BUKAN nol".</p>
+     *
+     * <p>Menyatakan habis tetap bisa — ketik {@code 0}. Yang ditolak adalah kelalaian,
+     * bukan pernyataannya.</p>
+     */
+    RETURN_ITEMS_INCOMPLETE(422,
+            "Masih ada produk di slip yang belum dihitung; isi 0 bila memang habis"),
+    /**
+     * Stock in slip baru ditahan: outlet ini masih punya slip yang belum di-balance (J10).
+     *
+     * <p>Invarian "satu quotation terbuka per outlet" itulah yang membuat menu Balance stock
+     * punya jawaban TUNGGAL dan bisa benar-benar hilang saat tak ada pekerjaan. Begitu dua
+     * slip terbuka berdampingan, layar balance tidak lagi tahu yang mana yang dimaksud, dan
+     * sisa titipan di toko berhenti bisa dihitung dari dokumen mana pun.
+     *
+     * <p>Pesannya WAJIB menyebut {@code docNo} penghalangnya — tanpa itu sales hanya tahu
+     * "ada yang menahan", bukan dokumen mana yang harus diselesaikannya lebih dulu.
+     *
+     * <p>Sepola dengan {@code OUTLET_HAS_OUTSTANDING_RECEIVABLE} dan
+     * {@code OUTLET_HAS_ACTIVE_TRIP}: subjeknya outlet, dan yang menahan disebutkan.
+     */
+    OUTLET_HAS_OPEN_QUOTATION(422,
+            "Outlet ini masih punya stock in slip yang belum di-balance"),
+    /**
+     * Harga kiriman klien tidak sama dengan harga efektif outlet ini (D4).
+     *
+     * <p>Server MENGHITUNG ULANG dari price code dan menolak selisihnya alih-alih diam-diam
+     * memakai angka klien: harga adalah wewenang owner (FR-PRICE-01), dan katalog di
+     * perangkat sales bisa berumur berhari-hari. Klien tetap mengirim harga — ia yang
+     * tercetak di struk yang dipegang pemilik toko, jadi struk dan tagihan yang berselisih
+     * harus ketahuan saat sales masih berdiri di sana.
+     *
+     * <p>422, bukan 400: bentuk permintaannya sah sepenuhnya; yang gagal adalah
+     * pencocokannya terhadap aturan harga.
+     */
+    UNIT_PRICE_MISMATCH(422,
+            "Harga yang dikirim tidak sesuai daftar harga outlet ini; segarkan katalog lalu ulangi"),
     INVOICE_ALREADY_PAID(422, "Invoice sudah lunas, tidak bisa terima pembayaran lagi"),
     WALK_IN_PAYMENT_MISMATCH(400, "Walk-in sale wajib full payment"),
     RECEIPT_EVIDENCE_REQUIRED(400, "Bukti transfer wajib di-upload untuk transferAmount > 0"),
@@ -106,6 +163,21 @@ public enum ErrorCode implements com.anekasnack.common.exception.ErrorCode {
     RECEIPT_ALREADY_VOID(422, "Pembayaran sudah dibatalkan sebelumnya"),
     FOC_PHOTO_REQUIRED(400, "FOC dengan items wajib upload minimal 1 foto bukti"),
     CHECKOUT_INVALID_CONTEXT(400, "Context checkout harus ACTIVITY atau WALK_IN dengan ID yang valid"),
+    /**
+     * URL bukti yang dikirim klien BUKAN hasil presign server ini (§17.2).
+     *
+     * <p>Tanpa pemeriksaan ini, field bukti adalah teks bebas: apa pun yang berbentuk URL
+     * akan tersimpan permanen di kolom {@code photo_url}/{@code evidence_url} dan tampil di
+     * layar owner sebagai "bukti", termasuk tautan ke server orang lain yang isinya bisa
+     * berubah kapan saja. Yang ditolak bukan hanya URL di luar bucket, melainkan juga key
+     * yang polanya menyimpang dan key milik TRIP LAIN — bukti kunjungan tetangga tidak
+     * boleh ditempelkan ke dokumen ini.
+     *
+     * <p>400, sejajar {@code RECEIPT_EVIDENCE_REQUIRED} dan {@code FOC_PHOTO_REQUIRED} yang
+     * satu keluarga dengannya: yang salah adalah BENTUK permintaannya, bukan syarat bisnis
+     * yang belum terpenuhi.
+     */
+    FILE_URL_INVALID(400, "URL berkas tidak dikenali sistem; unggah ulang fotonya"),
     ACTIVITY_ALREADY_COMPLETED(422, "Activity sudah di-checkout sebelumnya, tidak bisa di-checkout lagi"),
     DOC_NO_GENERATION_FAILED(500, "Gagal generate doc_no, coba lagi");
 

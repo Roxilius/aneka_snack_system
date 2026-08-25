@@ -50,6 +50,20 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
+            <!-- Check-in (§7.1): memastikan trip benar-benar MILIK sales yang menuturnya
+                 dan benar-benar IN_PROGRESS. Tanpa itu kunjungan bisa ditempelkan ke trip
+                 orang lain atau ke trip yang sudah ditutup — keduanya baru ketahuan saat
+                 laporan tak lagi masuk akal, dan tak ada yang bisa memperbaikinya.
+
+                 Kontrak -client saja; snack-trip (impl) tetap tak terlihat dari sini
+                 (dijaga ArchitectureTest). Tidak melahirkan siklus Maven: modul -client
+                 pure Java dan tak bergantung ke impl mana pun, jadi snack-trip yang
+                 memakai snack-sales-client tetap terbangun. -->
+            <groupId>com.anekasnack</groupId>
+            <artifactId>snack-trip-client</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>

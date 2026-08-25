@@ -14,6 +14,7 @@ import com.anekasnack.sales.client.OutletReceivableSlice;
 import com.anekasnack.sales.client.OutstandingInvoiceSlice;
 import com.anekasnack.sales.client.SalesReceivableClient;
 import com.anekasnack.sales.client.SalesTripClient;
+import com.anekasnack.sales.client.VisitDocumentSlice;
 import com.anekasnack.trip.client.TripClient;
 import com.anekasnack.trip.client.TripClientResponse;
 import com.anekasnack.trip.client.TripPerformanceClient;
@@ -128,7 +129,17 @@ public class SyncServiceImpl implements SyncService {
                 current.map(trip -> new SyncPullResponse.ActiveTripItem(
                         trip.id(), trip.routeId(), outletsInRoute)).orElse(null),
                 invoices.stream().map(i -> toInvoiceItem(i, outletMap, productMap)).toList(),
-                receivables(outletIds));
+                receivables(outletIds),
+                /*
+                 * Dokumen kunjungan hanya untuk trip yang SEDANG berjalan — bukan seluruh
+                 * trip milik sales seperti `outstandingInvoices` di atas. Piutang menuntut
+                 * lingkup sepanjang waktu sebab tagihan lama tetap harus tertagih; riwayat
+                 * kunjungan tidak, dan membuka pintunya untuk seluruh trip akan mengirim
+                 * seluruh riwayat sales lewat jaringan lapangan pada setiap sinkron.
+                 */
+                current.map(trip -> toVisitDocuments(salesTripClient.visitDocumentsByTrip(trip.id())))
+                        .orElseGet(() -> new SyncPullResponse.VisitDocuments(
+                                List.of(), List.of(), List.of(), List.of())));
     }
 
     /**
@@ -271,5 +282,65 @@ public class SyncServiceImpl implements SyncService {
         return new SyncPullResponse.ReceivableItem(
                 r.outletId(), r.outstandingInvoiceCount(), r.outstandingAmount(),
                 r.oldestDueDate(), r.status());
+    }
+
+    /**
+     * Terjemahan slice modul sales ke bentuk wire — satu-satunya tempat keduanya bertemu.
+     *
+     * <p>Dipetakan satu per satu, bukan dioper apa adanya: bentuk wire adalah kontrak dengan
+     * aplikasi, sedangkan slice adalah kontrak antar-modul. Menyatukannya berarti perubahan
+     * bentuk internal modul sales diam-diam mengubah muatan yang sudah dipegang perangkat di
+     * lapangan.</p>
+     */
+    private static SyncPullResponse.VisitDocuments toVisitDocuments(VisitDocumentSlice slice) {
+        return new SyncPullResponse.VisitDocuments(
+                slice.quotations().stream()
+                        .map(q -> new SyncPullResponse.VisitQuotation(
+                                q.id(), q.docNo(), q.activityId(), q.outletId(), q.tripId(),
+                                q.status(), q.isReturned(), q.subtotal(), q.notes(),
+                                q.createdAt(), q.createdTz(),
+                                q.items().stream()
+                                        .map(it -> new SyncPullResponse.VisitLine(
+                                                it.productId(), it.qty(), it.unitPrice(),
+                                                it.subtotal()))
+                                        .toList(),
+                                q.photoUrls()))
+                        .toList(),
+                slice.balances().stream()
+                        .map(b -> new SyncPullResponse.VisitBalance(
+                                b.activityId(), b.quotationId(), b.notes(), b.createdAt(),
+                                b.createdTz(),
+                                b.returnItems().stream()
+                                        .map(r -> new SyncPullResponse.VisitReturnLine(
+                                                r.productId(), r.qtyGood(), r.qtyObbf(),
+                                                r.qtySpoiled()))
+                                        .toList(),
+                                b.photoUrls()))
+                        .toList(),
+                slice.receipts().stream()
+                        .map(r -> new SyncPullResponse.VisitReceipt(
+                                r.id(), r.docNo(), r.activityId(), r.outletId(), r.tripId(),
+                                r.totalAmount(), r.cashAmount(), r.transferAmount(),
+                                r.transferRef(), r.notes(), r.receivedAt(), r.createdTz(),
+                                r.status(),
+                                r.allocations().stream()
+                                        .map(a -> new SyncPullResponse.VisitAllocation(
+                                                a.invoiceId(), a.invoiceDocNo(),
+                                                a.allocatedAmount()))
+                                        .toList(),
+                                r.evidenceUrls()))
+                        .toList(),
+                slice.foc().stream()
+                        .map(f -> new SyncPullResponse.VisitFoc(
+                                f.id(), f.docNo(), f.activityId(), f.outletId(), f.tripId(),
+                                f.isWalkIn(), f.reason(), f.totalValue(), f.notes(),
+                                f.givenAt(), f.createdTz(),
+                                f.items().stream()
+                                        .map(it -> new SyncPullResponse.VisitLine(
+                                                it.productId(), it.qty(), it.unitPrice(),
+                                                it.subtotal()))
+                                        .toList(),
+                                f.photoUrls()))
+                        .toList());
     }
 }

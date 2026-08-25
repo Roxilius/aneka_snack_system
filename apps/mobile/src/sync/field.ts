@@ -1,4 +1,5 @@
 import { env } from "@/src/config/env";
+import { applyPendingEffects } from "./pending-effects";
 import { tripsDao } from "@/src/db/dao";
 import { refreshCargoShipments } from "@/src/features/cargo";
 import { refreshExpenses } from "@/src/features/expenses";
@@ -6,6 +7,7 @@ import { refreshTitips } from "@/src/features/titip";
 import { refreshTopupRequests } from "@/src/features/topup";
 import { refreshCurrentTrip } from "@/src/features/trip";
 import { refreshVanStock } from "@/src/features/van-stock";
+import { refreshOpenQuotations } from "@/src/features/balance-stock";
 import { refreshActivities } from "@/src/features/visits";
 
 /**
@@ -57,6 +59,23 @@ import { refreshActivities } from "@/src/features/visits";
 let sedangMenyegarkan: Promise<void> | null = null;
 
 /**
+ * Segarkan dokumen milik SATU outlet — dipakai saat layar kunjungan dibuka.
+ *
+ * Terpisah dari {@link refreshFieldData} karena lingkupnya memang berbeda: yang itu
+ * berlingkup TRIP dan ditarik saat tab dibuka, sedangkan slip terbuka berlingkup OUTLET
+ * dan melintasi batas trip. Menggabungkannya berarti menarik slip seluruh rute setiap
+ * kali tab Trip dibuka — puluhan permintaan di jaringan lapangan demi dokumen yang
+ * mungkin tak satu pun dibuka hari itu.
+ *
+ * Kegagalannya DITELAN menjadi keheningan yang disengaja: layar sudah menampilkan isi
+ * cache, dan sales yang kehilangan sinyal di depan toko tidak butuh layar merah.
+ */
+export async function refreshOutletDocuments(outletId: string): Promise<void> {
+  if (env.useMock) return;
+  await refreshOpenQuotations(outletId);
+}
+
+/**
  * Segarkan seluruh data lapangan sekali jalan — dipakai tarik-untuk-segarkan di tab Trip,
  * Beranda, Muatan van, dan Rencana kunjungan.
  *
@@ -92,4 +111,12 @@ async function jalankanRefreshFieldData(): Promise<void> {
     // yang belum pernah membuka layar itu.
     refreshVanStock(trip.vanLocationId),
   ]);
+
+  /*
+   * SESUDAH seluruh penyegaran, bukan setelah masing-masing: yang baru saja ditulis di atas
+   * adalah keadaan menurut SERVER, dan server belum mengenal dokumen yang masih mengantre.
+   * Tanpa langkah ini saldo van kembali seperti sebelum slip dicatat, dan kunjungan yang
+   * sudah di-checkout terbuka lagi. Lihat `applyPendingEffects`.
+   */
+  applyPendingEffects();
 }

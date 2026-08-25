@@ -69,6 +69,7 @@ export function ConfirmDialog({
   pesan,
   labelKonfirmasi,
   labelBatal = "Batal",
+  hideCancel = false,
   merusak = false,
   sedangJalan = false,
   onKonfirmasi,
@@ -79,6 +80,15 @@ export function ConfirmDialog({
   pesan: string;
   labelKonfirmasi: string;
   labelBatal?: string;
+  /**
+   * Sheet yang hanya MEMBERI TAHU, bukan menanyakan — satu tombol saja.
+   *
+   * Ada karena dialog "belum tersedia" tidak punya dua jawaban: "Batal" di sebelah "Mengerti"
+   * menawarkan pilihan yang tidak ada, dan pengguna berhenti untuk memikirkan bedanya. Tiga
+   * jalan keluar lain (seret, ketuk latar, tombol kembali) tetap menuju `onBatal`, jadi
+   * pemanggil wajib mengisi keduanya dengan penutup yang sama.
+   */
+  hideCancel?: boolean;
   /** Aksi yang menghilangkan data → tombolnya berwarna bahaya dan berada di bawah. */
   merusak?: boolean;
   sedangJalan?: boolean;
@@ -242,7 +252,7 @@ export function ConfirmDialog({
                   sama dengan susunan bertumpuk sebelumnya: satu kesempatan membaca
                   akibatnya sebelum tangan sampai ke tombolnya. */}
               <View className="flex-row gap-2.5 pt-4">
-                {tombolBatal}
+                {hideCancel ? null : tombolBatal}
                 {tombolKonfirmasi}
               </View>
             </Animated.View>

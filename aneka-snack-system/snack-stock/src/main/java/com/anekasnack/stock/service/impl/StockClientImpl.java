@@ -89,6 +89,30 @@ public class StockClientImpl implements StockClient {
                 .orElseGet(() -> createTitipLocation(trimmed, kind));
     }
 
+    /**
+     * Lokasi {@code OUTLET} milik sebuah toko — temukan dulu, baru buat (D2).
+     *
+     * <p>Nama hanya LABEL; identitasnya {@code outletId}. Toko yang berganti nama tetap
+     * memakai lokasi yang sama, dan saldonya tidak ikut terbelah — pelajaran yang sama
+     * dengan van, yang juga dicari lewat pemiliknya.</p>
+     *
+     * <p>Perlombaan dua permintaan yang hampir bersamaan dijaga index unik parsial di DDL,
+     * bukan hanya oleh urutan "cari lalu buat" di sini: keduanya bisa sama-sama mendapati
+     * lokasinya belum ada, dan tanpa index itu saldo satu toko terbelah tanpa satu pun
+     * galat.</p>
+     */
+    @Override
+    @Transactional
+    public UUID findOrCreateOutletLocation(UUID outletId, String outletName) {
+        if (outletId == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Outlet wajib disebut untuk lokasi stok outlet");
+        }
+        return locationRepository.findByOutletId(outletId)
+                .map(StockLocation::getId)
+                .orElseGet(() -> createOutletLocation(outletId, outletName));
+    }
+
     @Override
     @Transactional(readOnly = true)
     public Optional<UUID> findTransitLocation() {
@@ -152,6 +176,21 @@ public class StockClientImpl implements StockClient {
     @Transactional(readOnly = true)
     public Optional<UUID> vanOwner(UUID locationId) {
         return locationRepository.findById(locationId).map(StockLocation::getOwnerUserId);
+    }
+
+    private UUID createOutletLocation(UUID outletId, String outletName) {
+        StockLocation location = new StockLocation();
+        location.setType(StockLocationType.OUTLET);
+        // Fallback dipakai bila nama outlet tak terbaca (terhapus di tengah jalan): baris
+        // tanpa nama lebih sulit dikenali di daftar lokasi daripada baris ber-id.
+        location.setName(outletName == null || outletName.isBlank()
+                ? "Outlet " + outletId
+                : outletName);
+        location.setOutletId(outletId);
+        location.setActive(true);
+        StockLocation saved = locationRepository.save(location);
+        log.info("Lokasi outlet {} dibuat untuk outlet {}", saved.getId(), outletId);
+        return saved.getId();
     }
 
     private UUID createTitipLocation(String name, TitipPlaceKind kind) {

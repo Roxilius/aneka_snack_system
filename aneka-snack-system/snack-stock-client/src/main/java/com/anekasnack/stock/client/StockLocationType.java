@@ -13,5 +13,15 @@ public enum StockLocationType {
     WAREHOUSE,
     VAN,
     CARGO_IN_TRANSIT,
-    CARGO_TITIP
+    CARGO_TITIP,
+    /**
+     * Barang yang sedang berada DI SEBUAH TOKO (D2, 21 Agu 2026) — konsinyasi yang belum
+     * tertagih maupun direct sale yang belum di-balance.
+     *
+     * <p>Lahir on-demand per outlet, bukan didaftarkan lebih dulu. Tanpa tipe ini, barang
+     * yang keluar van lenyap dari ledger lalu muncul kembali entah dari mana saat diretur —
+     * dan pertanyaan "berapa barang kita yang sedang ada di toko orang" tak punya satu pun
+     * jawaban.</p>
+     */
+    OUTLET
 }

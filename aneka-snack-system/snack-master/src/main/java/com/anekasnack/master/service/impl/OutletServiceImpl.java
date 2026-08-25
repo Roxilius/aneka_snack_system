@@ -27,6 +27,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -207,6 +208,53 @@ public class OutletServiceImpl implements OutletService {
     }
 
     /**
+     * Isi koordinat dari GPS sales, HANYA bila keduanya masih kosong (§7.1, D13–D16).
+     *
+     * <p><b>Pemeriksaan dan penulisannya satu operasi di dalam modul yang memiliki
+     * tabelnya</b>, bukan di modul sales yang memanggilnya. Kalau pemanggil yang
+     * membaca-lalu-menulis, dua check-in yang hampir bersamaan bisa sama-sama membaca
+     * "kosong" lalu yang belakangan menimpa yang duluan — persis hal yang aturan "jangan
+     * menimpa" ini ada untuk mencegahnya.</p>
+     *
+     * <p><b>Diam-diam tidak melakukan apa-apa dalam empat keadaan</b>, dan tak satu pun
+     * dianggap galat: koordinat kiriman tidak lengkap (GPS gagal mengunci), outlet tidak
+     * ditemukan, koordinatnya sudah terisi, atau outletnya sudah terhapus
+     * ({@code @SQLRestriction} membuatnya tak terbaca). Pemanggilnya adalah check-in di
+     * depan pemilik toko — menggagalkannya demi master data berarti kunjungan yang benar
+     * terjadi tidak tercatat sama sekali.</p>
+     *
+     * <p><b>Status outlet tidak diperiksa.</b> Outlet {@code PENDING_APPROVAL} justru yang
+     * paling membutuhkannya: ia lahir dari lapangan (UC-S-05) dan lazimnya tanpa koordinat.</p>
+     *
+     * <p>Cache di-evict + versi daftar di-bump karena baris ini benar-benar berubah — tanpa
+     * itu layar peta owner tetap memajang outlet tanpa titik sampai cache-nya kedaluwarsa
+     * sendiri.</p>
+     */
+    @Override
+    @Transactional
+    public boolean fillCoordinatesIfEmpty(UUID outletId, BigDecimal latitude, BigDecimal longitude) {
+        if (outletId == null || latitude == null || longitude == null) {
+            return false;
+        }
+        Optional<Outlet> found = outletRepository.findById(outletId);
+        if (found.isEmpty()) {
+            log.warn("Koordinat outlet {} tidak diisi: outlet tidak ditemukan", outletId);
+            return false;
+        }
+        Outlet outlet = found.get();
+        if (outlet.getLatitude() != null || outlet.getLongitude() != null) {
+            return false;
+        }
+        outlet.setLatitude(latitude);
+        outlet.setLongitude(longitude);
+        outletRepository.save(outlet);
+        cache.bumpVersion(RES_OUTLETS);
+        cache.evict(MasterDataCache.outletKey(outletId));
+        log.info("Koordinat outlet {} terisi dari GPS lapangan", outletId);
+        return true;
+    }
+
+    /**
      * Batch (OutletClient) — SATU query {@code findAllById} untuk semua id, bukan N×
      * {@link #getOutlet}. Sengaja tanpa per-entity cache dengan alasan yang sama seperti
      * {@code ProductServiceImpl.getProducts}: satu round-trip DB sudah optimal, dan hasil
@@ -249,7 +297,8 @@ public class OutletServiceImpl implements OutletService {
                 o.getLongitude(),
                 o.getStatus().name(),
                 o.getPriceCode() == null ? null : o.getPriceCode().getId(),
-                o.getContactPhone());
+                o.getContactPhone(),
+                o.getPaymentTermDays());
     }
 
     /**
@@ -326,6 +375,15 @@ public class OutletServiceImpl implements OutletService {
         outlet.setPriceCode(findPriceCode(request.priceCodeId()));
         outlet.setContactPerson(request.contactPerson());
         outlet.setContactPhone(request.contactPhone());
+        /*
+         * `null` berarti BIARKAN, bukan kosongkan — berbeda dari `priceCodeId` di atas yang
+         * null-nya melepas penetapan. Sebabnya kolomnya NOT NULL: tidak ada keadaan "outlet
+         * tanpa termin", jadi tidak ada nilai yang bisa mewakili "dihapus". Klien lama yang
+         * belum mengirim field ini karena itu tidak mengubah termin yang sudah disepakati.
+         */
+        if (request.paymentTermDays() != null) {
+            outlet.setPaymentTermDays(request.paymentTermDays());
+        }
         outlet.setLatitude(request.latitude());
         outlet.setLongitude(request.longitude());
     }
@@ -337,7 +395,7 @@ public class OutletServiceImpl implements OutletService {
                 outlet.getAddress(), outlet.getCity(), province.getId(), province.getName(),
                 priceCode == null ? null : priceCode.getId(),
                 priceCode == null ? null : priceCode.getName(),
-                outlet.getContactPerson(), outlet.getContactPhone(),
+                outlet.getContactPerson(), outlet.getContactPhone(), outlet.getPaymentTermDays(),
                 outlet.getLatitude(), outlet.getLongitude(), outlet.getStatus(),
                 outlet.getCreatedAt(), outlet.getApprovedAt(), outlet.getApprovalNotes());
     }

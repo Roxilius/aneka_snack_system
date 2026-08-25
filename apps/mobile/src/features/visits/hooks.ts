@@ -92,6 +92,16 @@ export function useRouteOutlets(): {
  * berarti seluruh penanda di layar tidak bisa dipercaya — dan layar harus bisa
  * mengatakannya alih-alih memajang belasan baris "belum dikunjungi" yang terlihat
  * meyakinkan.
+ *
+ * **Pembedaan itu sempat MUSTAHIL, dan itu bug yang diperbaiki 21 Agu 2026.** Dulu ia
+ * dihitung dari "adakah baris untuk trip ini" — persis pertanyaan yang tidak bisa
+ * membedakan keduanya, sebab jawabannya sama-sama "tidak ada". Akibatnya peringatan itu
+ * muncul di SETIAP trip yang belum ada kunjungannya, yakni setiap trip yang baru dimulai,
+ * bahkan sesudah sinkron berhasil. Peringatan yang selalu muncul berhenti dibaca — dan
+ * kelak, saat perangkat benar-benar belum menarik apa pun, tak ada yang menoleh.
+ *
+ * Yang dipakai sekarang PENANDA PENARIKAN (`activities.fetchedAt.<tripId>`), ditulis
+ * `refreshActivities` sesudah server menjawab — termasuk saat jawabannya kosong.
  */
 export function useOutletVisits(): {
   status: Map<UUID, VisitStatus>;
@@ -102,6 +112,7 @@ export function useOutletVisits(): {
 } {
   const { data: tripRows } = useLiveQuery(tripsDao.activeTripQuery());
   const { data: activityRows } = useLiveQuery(activitiesDao.activitiesQuery());
+  const { data: markerRows } = useLiveQuery(activitiesDao.fetchMarkersQuery());
 
   const tripId = useMemo(() => tripsDao.toDomain(tripRows)[0]?.id ?? null, [tripRows]);
   const semua = useMemo(() => activitiesDao.toDomain(activityRows), [activityRows]);
@@ -114,8 +125,11 @@ export function useOutletVisits(): {
   return {
     ...cacahKunjungan(status),
     status,
-    // Kunjungan trip LAIN tidak dihitung: cache boleh memuat sisa trip sebelumnya, dan
-    // barisnya tidak mengatakan apa pun tentang trip yang sedang berjalan.
-    belumAdaData: tripId ? !semua.some((a) => a.tripId === tripId) : true,
+    /*
+     * Penandanya per TRIP: cache boleh memuat sisa trip sebelumnya, dan penarikan trip
+     * kemarin tidak mengatakan apa pun tentang trip yang sedang berjalan. Tanpa trip aktif,
+     * tak ada yang bisa dipercaya sama sekali.
+     */
+    belumAdaData: !activitiesDao.toFetched(markerRows, tripId),
   };
 }

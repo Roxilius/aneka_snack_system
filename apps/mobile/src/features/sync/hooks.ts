@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useFocusEffect } from "expo-router";
 import type { OutboxEntry } from "@/src/core/types";
-import { catalogDao, outboxDao, syncMetaDao } from "@/src/db/dao";
+import { activitiesDao, catalogDao, outboxDao, outletsDao, syncMetaDao, tripsDao } from "@/src/db/dao";
 import { useLiveQuery } from "@/src/db/reactive";
 import { labelProduk } from "@/src/shared/lib/product-label";
+import { buildVisitQueue, type VisitQueue } from "./visit-queue";
+import { groupOf } from "./queue-groups";
 import { isPushing } from "@/src/sync/engine";
 
 /**
@@ -116,4 +118,52 @@ export function useSedangPush(): boolean {
   }, [terlihat]);
 
   return aktif;
+}
+
+/** Tak ada trip berjalan = tak ada kartu kunjungan, dan itu jawaban yang sah. */
+const ANTREAN_KUNJUNGAN_KOSONG: VisitQueue = { cards: [], lainnya: [] };
+
+/**
+ * Potret antrean kunjungan trip berjalan, dikelompokkan per outlet.
+ *
+ * Tiga langganan dirakit di sini alih-alih di dalam `buildVisitQueue`: fungsi itu murni dan
+ * bisa dibaca tanpa mengenal SQLite, dan itu pula yang membuat aturan langkahnya bisa
+ * diperiksa dengan mata. Hook-nya yang mengurus reaktivitas.
+ */
+export function useVisitQueue(): VisitQueue {
+  const { data: tripRows } = useLiveQuery(tripsDao.activeTripQuery());
+  const trip = useMemo(() => tripsDao.toTripDomain(tripRows)[0] ?? null, [tripRows]);
+
+  /*
+   * `deps: [sejak]` WAJIB — lihat `outboxDao.sinceQuery`. Pada render pertama `trip` masih
+   * null, jadi tanpa deps langganannya menempel pada rentang kosong selamanya dan seluruh
+   * bagian kunjungan tampil kosong pada perangkat yang antreannya justru penuh.
+   */
+  const sejak = trip?.plannedStartDate ?? "";
+  const { data: entryRows } = useLiveQuery(outboxDao.sinceQuery(sejak), [sejak]);
+
+  const { data: activityRows } = useLiveQuery(activitiesDao.activitiesQuery());
+  const { data: outletRows } = useLiveQuery(outletsDao.outletsQuery());
+
+  return useMemo(() => {
+    if (!trip) return ANTREAN_KUNJUNGAN_KOSONG;
+
+    const kunjungan = activitiesDao
+      .toDomain(activityRows)
+      .filter((activity) => activity.tripId === trip.id);
+
+    const nama = new Map(outletsDao.toDomain(outletRows).map((outlet) => [outlet.id, outlet.name]));
+
+    return buildVisitQueue(
+      outboxDao.toDomain(entryRows).filter((entry) => groupOf(entry.entity) === "VISIT"),
+      kunjungan,
+      /*
+       * Outlet yang tak ada di katalog perangkat TETAP berkartu, dengan nama seadanya.
+       * Menjatuhkannya berarti menyembunyikan kunjungan yang belum terkirim hanya karena
+       * penyegaran katalognya tertinggal — persis keadaan yang paling mungkin terjadi pada
+       * outlet yang baru dibuat sales sendiri di lapangan.
+       */
+      (outletId) => nama.get(outletId) ?? "Outlet tanpa nama",
+    );
+  }, [trip, entryRows, activityRows, outletRows]);
 }

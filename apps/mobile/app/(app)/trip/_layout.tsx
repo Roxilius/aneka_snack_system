@@ -1,4 +1,5 @@
 import { Stack } from "expo-router";
+import { HeaderBack } from "@/src/shared/ui/HeaderBack";
 import { useNavigationColors } from "@/src/shared/theme/navigation";
 
 /**
@@ -17,7 +18,18 @@ export default function TripStackLayout() {
 
   return (
     <Stack
-      screenOptions={{ headerShown: true, headerBackTitle: "Trip", headerStyle, headerTintColor }}
+      screenOptions={{
+        headerShown: true,
+        headerStyle,
+        headerTintColor,
+        /*
+         * Tombol kembali dipasang SENDIRI — lihat `HeaderBack`. Keenam layar di bawah ini
+         * dimasuki langsung dari tab (kartu di tab Trip, pintasan di Beranda), sehingga
+         * masing-masing menjadi layar PERTAMA stack ini dan tak mendapat panah bawaan.
+         * Yang kebagian hanya layar kunjungan, satu-satunya yang didorong di atas layar lain.
+         */
+        headerLeft: () => <HeaderBack />,
+      }}
     >
       <Stack.Screen name="outlets" options={{ title: "Rencana kunjungan" }} />
       <Stack.Screen name="van-stock" options={{ title: "Muatan van" }} />
@@ -25,6 +37,24 @@ export default function TripStackLayout() {
       <Stack.Screen name="topup" options={{ title: "Ajukan top-up" }} />
       <Stack.Screen name="cargo" options={{ title: "Ambil cargo" }} />
       <Stack.Screen name="titip" options={{ title: "Titipan" }} />
+      {/* "Pembayaran", bukan "Tagih piutang": yang dicatat di sini adalah uang yang MASUK,
+          dan judul yang menyebut penagihan membuatnya terbaca sebagai daftar tunggakan
+          belaka — padahal layarnya memang mencatat penerimaan. */}
+      <Stack.Screen name="payments" options={{ title: "Pembayaran" }} />
+      {/* Judulnya "Kunjungan", bukan nama outletnya: nama panjang terpotong di bar atas
+          ponsel kecil, dan potongan nama toko terbaca seperti data yang rusak. */}
+      <Stack.Screen name="activity/[outletId]" options={{ title: "Kunjungan" }} />
+      <Stack.Screen name="activity/check-in" options={{ title: "Check-in" }} />
+      <Stack.Screen name="activity/balance" options={{ title: "Balance stock" }} />
+      <Stack.Screen name="activity/slip" options={{ title: "Stock in slip" }} />
+      <Stack.Screen name="activity/payment" options={{ title: "Pembayaran" }} />
+      {/* "Checkout", bukan "Tutup kunjungan": judul header menyebut TEMPAT, sedangkan
+          kalimat perintah adalah milik tombolnya. Ejaannya sama dengan pil roadmap-nya —
+          nama yang berbeda di dua tempat membuat sales mengira keduanya langkah berbeda. */}
+      <Stack.Screen name="activity/checkout" options={{ title: "Checkout" }} />
+      {/* "Riwayat kunjungan", bukan "Riwayat": layar ini berlingkup SATU kunjungan, dan
+          judul yang lebih pendek menjanjikan seluruh riwayat outlet — yang memang ada di
+          tempat lain. */}
     </Stack>
   );
 }

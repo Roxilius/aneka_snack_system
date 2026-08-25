@@ -1,6 +1,7 @@
 import { env } from "@/src/config/env";
 import { cryptoId, systemClock } from "@/src/adapters/system";
 import { fieldDocsCache, stockSnapshot, tripContext } from "@/src/adapters/field-docs";
+import { fileUploader } from "@/src/adapters/files";
 import { httpTransport, mockTransport } from "@/src/adapters/http-transport";
 import { outboxAdapter } from "@/src/adapters/outbox";
 import { syncCache } from "@/src/adapters/sync-cache";
@@ -9,6 +10,7 @@ import type { PushOutboxDeps } from "./usecases/push-outbox";
 import type { EnqueueMutationDeps } from "./usecases/enqueue-mutation";
 import type { PullDeltaDeps } from "./usecases/pull-delta";
 import type { CreateTitipDeps } from "./usecases/create-titip";
+import type { CancelMutationDeps } from "./usecases/cancel-mutation";
 import type { RetryMutationDeps } from "./usecases/retry-mutation";
 
 /**
@@ -24,6 +26,14 @@ export const pushOutboxDeps: PushOutboxDeps = {
   // MOCK-ONLY: satu-satunya percabangan mock yang tersisa di jalur push.
   transport: env.useMock ? mockTransport : httpTransport,
   clock: systemClock,
+  /*
+   * TIDAK ikut bercabang mock, dan itu disengaja: mode mock memang tak punya jalur foto
+   * sama sekali (fitur berkas lahir SESUDAH keputusan "tanpa mock baru", 13 Agu 2026), jadi
+   * tidak ada entri berfoto yang akan mencapainya. Menambahkan cabang palsu di sini hanya
+   * menciptakan jalur kedua yang tak pernah dipakai — dan yang tak pernah dipakai tak
+   * pernah ketahuan salah.
+   */
+  files: fileUploader,
 };
 
 export const pullDeltaDeps: PullDeltaDeps = {
@@ -40,17 +50,22 @@ export const enqueueMutationDeps: EnqueueMutationDeps = {
 /**
  * Tindakan pemilik antrean atas entrinya sendiri — batalkan & coba lagi (tab Sinkron).
  *
- * SATU objek untuk kedua usecase: `cancelMutation` hanya butuh `outbox`, dan bentuk yang
- * lebih lebar tetap memenuhi kontraknya. Konstanta kedua yang nyaris identik hanya menambah
- * tempat yang bisa menyimpang saat port-nya bertambah.
+ * SATU objek untuk kedua usecase: bentuk yang lebih lebar tetap memenuhi kontrak keduanya,
+ * dan konstanta kedua yang nyaris identik hanya menambah tempat yang bisa menyimpang saat
+ * port-nya bertambah — persis yang terjadi ketika pembatalan mulai ikut membuang baris
+ * optimistic dan berkas fotonya.
  *
  * Yang TIDAK ada di sini adalah pagar konkurensi terhadap siklus push yang sedang berjalan:
  * `sync/` berada di ATAS `core/`, jadi usecase tidak boleh mengenalnya. Pagar itu dipasang
  * di layar (`features/sync`), yang memang boleh membaca `isPushing()`.
  */
-export const outboxEntryDeps: RetryMutationDeps = {
+export const outboxEntryDeps: RetryMutationDeps & CancelMutationDeps = {
   outbox: outboxAdapter,
   clock: systemClock,
+  docs: fieldDocsCache,
+  files: fileUploader,
+  stock: stockSnapshot,
+  trip: tripContext,
 };
 
 /**

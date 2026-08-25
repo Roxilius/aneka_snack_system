@@ -75,6 +75,31 @@ public interface StockClient {
     UUID findOrCreateTitipLocation(String name, TitipPlaceKind kind);
 
     /**
+     * Temukan-atau-buat lokasi {@code OUTLET} milik sebuah toko (D2, 21 Agu 2026).
+     *
+     * <p><b>Kenapa barang di toko butuh tempat di ledger.</b> Konsinyasi keluar van
+     * berhari-hari sebelum tertagih, dan direct sale pun baru tuntas saat di-balance. Tanpa
+     * lokasi ini barang itu lenyap dari pembukuan lalu muncul kembali entah dari mana saat
+     * diretur — dan pertanyaan "berapa barang kita yang sedang ada di toko orang" tak punya
+     * satu pun jawaban.</p>
+     *
+     * <p>Lahir on-demand, bukan didaftarkan lebih dulu: outlet bertambah dari lapangan
+     * (UC-S-05), dan lokasi yang harus dibuat manual lebih dulu berarti penjualan pertama di
+     * outlet baru selalu gagal. Pola yang sama dengan {@link #findOrCreateTitipLocation}.</p>
+     *
+     * <p><b>Dicari lewat {@code outletId}, bukan nama.</b> Nama outlet boleh berubah kapan
+     * saja, dan pencocokan lewat nama akan diam-diam membuat lokasi kedua untuk toko yang
+     * sama — saldonya terbelah, dan separuhnya menghilang dari balance berikutnya.</p>
+     *
+     * <p>Saldonya HABIS setiap kali balance stock tuntas (J11). Lokasi outlet yang isinya
+     * menumpuk lintas kunjungan adalah tanda balance-nya belum dikerjakan, bukan keadaan
+     * normal.</p>
+     *
+     * @param outletName dipakai HANYA saat membuat baris baru, untuk menamainya
+     */
+    UUID findOrCreateOutletLocation(UUID outletId, String outletName);
+
+    /**
      * Lokasi {@code CARGO_IN_TRANSIT} — tempat barang yang sudah keluar gudang tetapi
      * belum sampai ke van.
      *

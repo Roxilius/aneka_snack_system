@@ -30,6 +30,7 @@ export function StepperJumlah({
   langkah = 1,
   maks,
   accessibilityLabel = "Jumlah",
+  ringkas = false,
 }: {
   nilai: string;
   onUbah: (nilai: string) => void;
@@ -39,6 +40,23 @@ export function StepperJumlah({
   /** Batas atas bila pemanggilnya memang tahu (mis. sisa di van). */
   maks?: number;
   accessibilityLabel?: string;
+  /**
+   * Varian sempit untuk stepper yang berdiri BERDAMPINGAN dalam satu baris (22 Agu 2026).
+   *
+   * Lahir dari layar Balance stock, satu-satunya yang punya TIGA jumlah per produk (bagus /
+   * dekat exp / rusak). Bentuk penuh menuntut 44+44 px tombol di kiri-kanan setiap kotak,
+   * dan tiga di antaranya pada ponsel 320 px menyisakan kotak angka lebih sempit daripada
+   * angka yang harus dibacanya. Menumpuknya vertikal juga bukan jawaban di sana: kartu
+   * produk membengkak, dan slip berisi delapan produk jadi layar yang harus digulung jauh
+   * hanya untuk memeriksa satu hitungan.
+   *
+   * Yang DIPERKECIL hanya tombolnya (44 → 32) dan jaraknya; kotak angkanya tidak — ia justru
+   * bagian yang dibaca, dan satuan disembunyikan karena label di atas ketiga kolom sudah
+   * mengatakan hal yang sama tiga kali. Sasaran sentuh 32 px di bawah anjuran 44 px, dan itu
+   * diterima sadar HANYA untuk penyesuaian satu-dua angka; mengetik langsung tetap tersedia
+   * dan tetap jalan yang lebih cepat untuk lompatan besar.
+   */
+  ringkas?: boolean;
 }) {
   const ukuran = useUkuranTeks("xl");
   const angka = Number(nilai);
@@ -52,9 +70,10 @@ export function StepperJumlah({
   const bolehTambah = maks === undefined || sekarang < maks;
 
   return (
-    <View className="flex-row items-center gap-2">
+    <View className={ringkas ? "flex-row items-center gap-1" : "flex-row items-center gap-2"}>
       <TombolLangkah
         icon="minus"
+        ringkas={ringkas}
         aktif={sekarang > 0}
         accessibilityLabel={`Kurangi ${accessibilityLabel}`}
         onPress={() => setel(sekarang - langkah)}
@@ -63,8 +82,12 @@ export function StepperJumlah({
       {/* `minHeight`: angka ikut setelan Ukuran teks, dan kotak berukuran mati akan
           memotong angka yang justru sedang diketik. */}
       <View
-        style={{ minHeight: 44 }}
-        className="flex-1 flex-row items-center justify-center gap-1.5 rounded-xl border border-input bg-card px-3 py-2.5"
+        style={{ minHeight: ringkas ? 40 : 44 }}
+        className={
+          ringkas
+            ? "flex-1 flex-row items-center justify-center rounded-xl border border-input bg-card px-1 py-1.5"
+            : "flex-1 flex-row items-center justify-center gap-1.5 rounded-xl border border-input bg-card px-3 py-2.5"
+        }
       >
         {/*
           `TextInput` mentah, bukan `Input`: yang di sana membawa label dan ikonnya sendiri,
@@ -84,13 +107,19 @@ export function StepperJumlah({
           className="min-w-12 text-center font-bold text-foreground"
           placeholderClassName="text-muted-foreground"
         />
-        <Text size="xs" className="text-muted-foreground">
-          {satuan}
-        </Text>
+        {/* Satuan disembunyikan di varian ringkas: label di atas ketiga kolom sudah
+            menyebutnya, dan mengulangnya tiga kali memakan lebar yang justru dibutuhkan
+            angkanya. */}
+        {ringkas ? null : (
+          <Text size="xs" className="text-muted-foreground">
+            {satuan}
+          </Text>
+        )}
       </View>
 
       <TombolLangkah
         icon="plus"
+        ringkas={ringkas}
         aktif={bolehTambah}
         accessibilityLabel={`Tambah ${accessibilityLabel}`}
         onPress={() => setel(sekarang + langkah)}
@@ -112,11 +141,13 @@ function TombolLangkah({
   aktif,
   onPress,
   accessibilityLabel,
+  ringkas = false,
 }: {
   icon: "minus" | "plus";
   aktif: boolean;
   onPress: () => void;
   accessibilityLabel: string;
+  ringkas?: boolean;
 }) {
   return (
     <Pressable
@@ -125,12 +156,19 @@ function TombolLangkah({
       accessibilityState={{ disabled: !aktif }}
       disabled={!aktif}
       onPress={onPress}
-      style={{ width: 44, height: 44 }}
+      style={ringkas ? { width: 32, height: 40 } : { width: 44, height: 44 }}
+      /*
+       * `hitSlop` menambal sasaran sentuh varian ringkas: yang menyusut hanya piksel yang
+       * TERLIHAT, sedangkan daerah yang menerima jempol tetap selebar aslinya. Tanpa ini,
+       * tiga stepper berdampingan menjadi enam sasaran 32 px yang saling berdempetan —
+       * dan yang salah tekan di sana mengubah jumlah barang yang ditagihkan.
+       */
+      hitSlop={ringkas ? { top: 6, bottom: 6, left: 6, right: 6 } : undefined}
       className={`items-center justify-center rounded-xl border border-border ${
         aktif ? "bg-muted" : "bg-muted opacity-40"
       }`}
     >
-      <Feather name={icon} size={18} className="text-foreground" />
+      <Feather name={icon} size={ringkas ? 16 : 18} className="text-foreground" />
     </Pressable>
   );
 }

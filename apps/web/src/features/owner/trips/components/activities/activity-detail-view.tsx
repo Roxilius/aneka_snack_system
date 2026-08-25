@@ -34,6 +34,7 @@ import {
 export function ActivityDetailView({
   activity,
   quotationSlot,
+  balanceSlot,
   invoiceSlot,
   receiptSlot,
   focSlot,
@@ -46,6 +47,14 @@ export function ActivityDetailView({
    * (pola `owner/outlets/[id]`).
    */
   quotationSlot?: React.ReactNode;
+  /**
+   * Retur barang — berdiri TEPAT di antara serah-terima dan tagihan (25 Agu 2026).
+   *
+   * Urutannya mengikuti kejadiannya: barang keluar, sisanya dihitung dan pulang, lalu yang
+   * laku ditagihkan. Ditaruh sesudah tagihan, kartu ini akan terbaca sebagai koreksi atas
+   * tagihan yang sudah terbit — padahal justru ia yang MENENTUKAN besarnya.
+   */
+  balanceSlot?: React.ReactNode;
   invoiceSlot?: React.ReactNode;
   receiptSlot?: React.ReactNode;
   /** Kartu barang gratis — dilayani `activity:read`, izin yang sama dengan halaman. */
@@ -133,6 +142,7 @@ export function ActivityDetailView({
       </section>
 
       {quotationSlot}
+      {balanceSlot}
       {invoiceSlot}
       {receiptSlot}
       {focSlot}

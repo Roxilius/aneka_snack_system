@@ -92,7 +92,8 @@ class OutletServiceTest {
 
     private OutletRequest request() {
         return new OutletRequest(null, "Toko Maju Jaya", "Jl. Sudirman No. 5",
-                "Medan", sumut.getId(), null, "Pak Ucok", "+628111000222", null, null);
+                // paymentTermDays null = pakai baku entity (60 hari), bukan "tanpa termin".
+                "Medan", sumut.getId(), null, "Pak Ucok", "+628111000222", null, null, null);
     }
 
     /** FR-MD-04: outlet buatan owner tidak perlu menunggu approval dirinya sendiri. */
@@ -126,7 +127,7 @@ class OutletServiceTest {
     @Test
     void createKodeDuplikatDitolak409() {
         OutletRequest withCode = new OutletRequest("OL-001", "Toko", "Jl.", "Medan",
-                sumut.getId(), null, null, null, null, null);
+                sumut.getId(), null, null, null, null, null, null);
         when(outletRepository.existsByCode("OL-001")).thenReturn(true);
 
         assertThatThrownBy(() -> outletService.create(withCode, OWNER_ID, true))
@@ -149,7 +150,7 @@ class OutletServiceTest {
         when(outletRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
 
         OutletResponse response = outletService.create(new OutletRequest(null, "Toko", "Jl.",
-                "Medan", sumut.getId(), grosir.getId(), null, null, null, null), OWNER_ID, true);
+                "Medan", sumut.getId(), grosir.getId(), null, null, null, null, null), OWNER_ID, true);
 
         assertThat(response.priceCodeId()).isEqualTo(grosir.getId());
         assertThat(response.priceCodeName()).isEqualTo("Harga Grosir");
@@ -166,7 +167,7 @@ class OutletServiceTest {
         when(priceCodeRepository.findById(hilang)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> outletService.create(new OutletRequest(null, "Toko", "Jl.",
-                "Medan", sumut.getId(), hilang, null, null, null, null), OWNER_ID, true))
+                "Medan", sumut.getId(), hilang, null, null, null, null, null), OWNER_ID, true))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Price code");
     }
@@ -176,7 +177,7 @@ class OutletServiceTest {
     void createDenganProvinceIdTakDikenalDitolak404() {
         UUID hilang = UUID.randomUUID();
         OutletRequest withBadProvince = new OutletRequest(null, "Toko", "Jl.", "Medan",
-                hilang, null, null, null, null, null);
+                hilang, null, null, null, null, null, null);
         when(provinceRepository.findById(hilang)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> outletService.create(withBadProvince, OWNER_ID, true))

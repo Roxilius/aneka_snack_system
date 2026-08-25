@@ -1,3 +1,4 @@
+import { collectPhotoValues, photoKindOf, type OutboxEntity } from "@anekasnack/contracts";
 import { formatCurrency, formatNumber } from "@anekasnack/format";
 import type { OutboxEntry } from "@/src/core/types";
 import { labelKategoriBiaya } from "@/src/shared/lib/expense-category";
@@ -38,12 +39,75 @@ export function ringkasPayload(
   const isi = bacaPayload(entry.payload);
   if (!isi) return null;
 
+  const inti = summarizeBody(entry, isi, namaProduk);
+  const foto = summarizePendingPhotos(entry, isi);
+  if (!inti) return foto;
+  return foto ? `${inti} · ${foto}` : inti;
+}
+
+/**
+ * Berapa foto entri ini yang masih berupa berkas di perangkat (D10/J5).
+ *
+ * Ada karena entri berfoto punya DUA sebab bisa tertahan, dan keduanya terbaca sama di
+ * layar: dokumennya belum terkirim, atau fotonya belum terunggah. Sales yang melihat
+ * "menunggu terkirim" pada entri yang sebenarnya sedang menunggu unggahan besar akan
+ * menyangka antreannya macet — padahal justru sedang bekerja.
+ *
+ * Yang dihitung hanya URI LOKAL: begitu sebuah foto terunggah, payload-nya menyimpan URL
+ * dan angka ini turun sendiri, sampai keterangannya hilang.
+ */
+function summarizePendingPhotos(entry: OutboxEntry, isi: Record<string, unknown>): string | null {
+  const entity = entry.entity as OutboxEntity;
+  if (!photoKindOf(entity)) return null;
+  const pending = collectPhotoValues(entity, isi).filter((value) => value.startsWith("file://"));
+  return pending.length === 0 ? null : `${formatNumber(pending.length)} foto menunggu unggah`;
+}
+
+function summarizeBody(
+  entry: OutboxEntry,
+  isi: Record<string, unknown>,
+  namaProduk: (productId: string) => string,
+): string | null {
   switch (entry.entity) {
     case "EXPENSE": {
       const kategori = teks(isi.category);
       const label = kategori ? labelKategoriBiaya(kategori) : "Biaya";
       const nominal = angka(isi.amount);
       return nominal === null ? label : `${label} ${formatCurrency(nominal)}`;
+    }
+
+    case "RECEIPT": {
+      /*
+       * Bahasa orang yang MENCATATNYA: "Rp 250.000 · 2 tagihan". Label entitas saja tak cukup
+       * begitu ada dua pembayaran dalam satu hari — keduanya berbunyi "Pembayaran", dan yang
+       * salah cuma satu.
+       *
+       * Nominalnya dijumlah dari tunai + transfer, bukan dibaca dari satu field: payload
+       * memang tak membawa totalnya (server yang menjumlahkannya), dan angka yang dipajang
+       * setengahnya justru pada kuitansi campuran adalah angka yang salah.
+       */
+      const cash = angka(isi.cashAmount) ?? 0;
+      const transfer = angka(isi.transferAmount) ?? 0;
+      const total = cash + transfer;
+      const invoiceCount = daftar(isi.selectedInvoiceIds).length;
+      if (total <= 0 && invoiceCount === 0) return null;
+      const amountLabel = total > 0 ? formatCurrency(total) : "Pembayaran";
+      return invoiceCount > 0
+        ? `${amountLabel} · ${formatNumber(invoiceCount)} tagihan`
+        : amountLabel;
+    }
+
+    case "CHECKOUT": {
+      /*
+       * Dua bentuk yang berbeda JAUH artinya bagi sales, dan label entitas ("Penutupan
+       * kunjungan") tak membedakan keduanya: checkout polos hanya menutup kunjungan,
+       * sedangkan yang ber-FOC MENGELUARKAN barang dari van. Membatalkan yang kedua
+       * mengembalikan barangnya; membatalkan yang pertama tidak mengembalikan apa pun.
+       */
+      const foc = objek(isi.foc);
+      if (!foc) return "Tutup kunjungan";
+      const barang = ringkasBarang(foc.items, namaProduk);
+      return barang ? `Tutup kunjungan · ${barang} gratis` : "Tutup kunjungan";
     }
 
     case "TOPUP_REQUEST": {

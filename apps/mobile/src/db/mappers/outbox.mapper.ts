@@ -25,6 +25,7 @@ export function outboxToDomain(row: OutboxRow): OutboxEntry {
     status: row.status as OutboxStatus,
     attempts: row.attempts,
     lastError: row.lastError,
+    photoTripId: row.photoTripId,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -45,6 +46,7 @@ export function outboxToRow(entry: OutboxEntry): OutboxInsert {
     status: entry.status,
     attempts: entry.attempts,
     lastError: entry.lastError,
+    photoTripId: entry.photoTripId,
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt,
   };

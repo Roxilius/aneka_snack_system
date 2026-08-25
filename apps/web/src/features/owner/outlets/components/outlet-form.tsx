@@ -298,6 +298,42 @@ export function OutletForm({
           </Field>
         </div>
 
+        {/*
+          Termin pembayaran (D3) — sumber jatuh tempo SETIAP invoice outlet ini. Ditaruh
+          bersebelahan dengan price code karena keduanya menjawab pertanyaan yang sama dari
+          dua sisi: berapa harganya, dan kapan dibayarnya.
+
+          Placeholder menyebut baku server, bukan mengisi isiannya: isian yang sudah terisi
+          angka membuat owner mengira ia sudah memilihnya sendiri, dan angka baku yang kelak
+          berubah akan diam-diam terkunci pada setiap outlet yang pernah dibuka formnya.
+        */}
+        <Field
+          label="Termin pembayaran (hari)"
+          htmlFor="paymentTermDays"
+          error={errors.paymentTermDays?.message}
+          hint="Kosongkan untuk memakai termin yang sudah berlaku. 0 berarti tunai — jatuh tempo di hari invoice terbit."
+        >
+          <Input
+            id="paymentTermDays"
+            inputMode="numeric"
+            autoComplete="off"
+            placeholder="60"
+            className="tabular"
+            aria-invalid={Boolean(errors.paymentTermDays)}
+            {...register("paymentTermDays", {
+              validate: (value) => {
+                const trimmed = value.trim();
+                if (!trimmed) return true;
+                const parsed = Number(trimmed);
+                if (!Number.isInteger(parsed)) return "Isi angka bulat, tanpa koma.";
+                if (parsed < 0) return "Termin tidak bisa negatif.";
+                if (parsed > 365) return "Maksimal 365 hari.";
+                return true;
+              },
+            })}
+          />
+        </Field>
+
         <div className="space-y-1.5">
           <div className="grid grid-cols-2 gap-3">
             <Field label="Latitude" htmlFor="latitude" error={errors.latitude?.message}>

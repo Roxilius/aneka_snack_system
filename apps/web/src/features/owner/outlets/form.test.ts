@@ -19,6 +19,8 @@ const base: OutletFormValues = {
   priceCodeId: "",
   contactPerson: "Bu Aisyah",
   contactPhone: "+628333222111",
+  // Kosong = "biarkan termin yang berlaku"; fixture ini menguji jalur lain, bukan termin.
+  paymentTermDays: "",
   latitude: "5.5483",
   longitude: "95.3238",
 };

@@ -17,12 +17,16 @@ Tanda `[x]` berarti sudah selesai, `[ ]` belum, `[~]` baru sebagian.
 
 Ringkasan status per 19 Juli 2026 (backend): seluruh entity/tabel untuk semua modul sudah dibuat dan lolos validasi skema. Modul platform, auth, master, dan stock sudah jadi lengkap. Modul trip, sales, notification, dan reporting baru sampai tahap entity — logika bisnisnya belum ada.
 
-**Ringkasan status per 21 Agu 2026 (backend):** platform (termasuk perakit `GET /sync/pull`),
-auth, master, stock, dan **trip** sudah lengkap. `snack-reporting` lengkap untuk dashboard
-ketiga peran + forecast + performance; ekspor & bulk import belum. `snack-sales` masih sisi
-BACA lengkap ditambah dua jalur TULIS (`POST /receipts/office`, `POST /receipts/{id}/void`) —
-penerbitan invoice & pencatatan kunjungan masih kosong (TECH_DEBT T-2), dan itulah satu-satunya
-yang menahan sisa layar sales. `snack-notification` masih entity saja (T-14).
+**Ringkasan status per 24 Agu 2026 (backend):** platform (termasuk perakit `GET /sync/pull`
+dan penyimpanan berkas `POST /files/presign`), auth, master, stock, dan **trip** sudah lengkap.
+`snack-reporting` lengkap untuk dashboard ketiga peran + forecast + performance; ekspor & bulk
+import belum. **`snack-sales` kini punya rantai lapangan yang utuh sampai UANG**: check-in
+(§7.1–7.3), stock in slip (§8.1), balance stock (§9.1), dan pembayaran lapangan (§8.5, 24 Agu
+2026) — di samping sisi BACA yang memang sudah lengkap dan dua jalur bayar kantor
+(`POST /receipts/office`, `POST /receipts/{id}/void`) — dan sejak 24 Agu 2026 **kunjungannya
+bisa DITUTUP dari lapangan** lewat `POST /checkout` (§10.A.1), yang sekaligus satu-satunya
+penerbit FOC. Slip & balance ikut membawa foto bukti opsional pada tanggal yang sama. Yang
+tersisa dari T-2: walk-in dan swap. `snack-notification` masih entity saja (T-14).
 
 Ringkasan status per 25 Juli 2026 (frontend): **fondasi monorepo web + mobile selesai** (Fase 0–4 + pengerasan bagian B) dengan satu slice referensi per app. Aturan arsitektur, konvensi, dan checklist hapus-mock kini ada di `CLAUDE.md` (root) + `docs/FE-DOMAIN-LAYERING.md`, `docs/FE-MOCK-CHECKLIST.md`, `docs/BUILD-MOBILE.md`, dan `README.md` — sehingga `docs/FRONTEND_ARCHITECTURE_PROMPT.md` sudah terserap dan boleh dihapus. Fitur domain web/mobile menyusul mengikuti pola slice referensi (lihat dua section aplikasi di bawah).
 
@@ -246,21 +250,35 @@ Tiga hal yang ditemukan meleset dari dokumen saat digarap, dan sudah diperbaiki:
   menolak setiap kiriman. Ditambahkan ke V008. Lokasi `CARGO_TITIP` sengaja TIDAK di-seed:
   tempat titip arbitrer dan lahir bersama dokumennya.
 
-## Modul sales — kunjungan, penjualan, pembayaran, FOC, swap (sisi BACA + dua jalur bayar; sisi TULIS penjualan menunggu T-2)
+## Modul sales — kunjungan, penjualan, pembayaran, FOC, swap (rantai check-in → slip → balance → bayar → CHECKOUT selesai; walk-in & swap menunggu)
 
 Client yang dipakai: `StockClient`, `ProductClient`, `OutletClient`, `PriceClient`, `TripClient`, `UserClient`, `DocumentNumberClient`.
 
 - [x] Entity semua tabel sales beserta enum-nya
-- [ ] Kunjungan (activity): check-in dengan GPS dan foto, selesai, atau batal (dengan pembatalan menyeluruh)
-- [ ] Stock In Slip: penjualan langsung (invoice) atau konsinyasi (titip untuk dijual); stok keluar dari van
-- [ ] Invoice: dokumen tagihan, daftar yang belum lunas; pembatalan hanya lewat pembatalan kunjungan
-- [ ] Balance stock: hitung retur, tentukan yang laku, terbitkan invoice; bisa terjadi di trip berikutnya
-- [~] Pembayaran: berdiri sendiri (tidak terikat kunjungan), bisa melunasi beberapa
-  invoice sekaligus, boleh dicicil — **sisi BACA selesai 14 Agu 2026** (`GET /receipts`,
-  §8.6, lingkup wajib `invoiceId`/`tripId`/`outletId` + filter tanggal); sisi TULIS
-  (`POST /receipts`) masih kosong
+- [~] Kunjungan (activity): check-in dengan GPS dan foto **selesai 22 Agu 2026** (§7.1–7.3);
+  pembatalan menyeluruh (§7.4) belum
+- [x] **Stock In Slip (22 Agu 2026)**: penjualan langsung (invoice) atau konsinyasi; stok
+  keluar van ke lokasi `OUTLET` (D2/J11), harga dihitung ulang server (D4), satu slip terbuka
+  per outlet (J10)
+- [x] Invoice: dokumen tagihan, daftar yang belum lunas — terbit di DUA tempat (slip direct
+  sale & balance stock); pembatalan hanya lewat pembatalan kunjungan
+- [x] **Balance stock (23 Agu 2026)**: hitung retur, tentukan yang laku, terbitkan invoice;
+  bisa terjadi di trip berikutnya
+- [x] **Pembayaran (24 Agu 2026)**: `POST /receipts` (§8.5) — DUA pintu lewat satu endpoint,
+  di dalam kunjungan (`activityId` terisi) dan di luarnya (`activityId` null, J12); multi-invoice
+  FIFO tertua lebih dulu, boleh dicicil, transfer wajib ber-`transferRef` + foto bukti hasil
+  presign. Sisi BACA selesai 14 Agu 2026 (`GET /receipts`, §8.6)
 - [ ] Walk-in: penjualan sekali klik ke pembeli langsung, wajib lunas
-- [ ] Checkout + FOC (barang gratis): foto wajib, kunjungan ditutup — **sisi BACA sudah dibuka 14 Agu 2026** (`GET /foc-transactions`, §10.A.2, `activity:read`); yang tersisa di sini hanya sisi TULIS lewat `POST /checkout`
+- [x] **Checkout + FOC (24 Agu 2026)**: `POST /checkout` (§10.A.1) — satu-satunya penutup
+  kunjungan sejak §7.3 dicabut, dan satu-satunya penerbit FOC. Foto wajib begitu ada barang
+  (400 `FOC_PHOTO_REQUIRED`), foto TANPA barang ditolak, checkout ulang ditolak 400
+  `ACTIVITY_ALREADY_COMPLETED`. **Harga FOC ditetapkan server dari `products.base_price`** —
+  klien tidak mengirimnya sama sekali. Stok keluar van (`OUT`, `ref_type = FOC`). Konteks
+  `WALK_IN` ikut dibangun tetapi **belum bisa diverifikasi** sampai `POST /walk-in-sales` ada.
+  Sisi BACA sudah dibuka 14 Agu 2026 (`GET /foc-transactions`, §10.A.2)
+- [x] **Foto bukti slip & balance (24 Agu 2026)**: `photoUrls` OPSIONAL di `POST /quotations`
+  dan `POST /balance-stock`, tersimpan di `quotation_photos` / `balance_stock_photos`, jenis
+  berkas `QUOTATION` / `BALANCE` (§17). Ikut muatan `/sync/pull`
 - [ ] Swap (tukar barang) atas retur penjualan langsung yang sudah dibayar; foto wajib, tidak menyentuh uang
 - [ ] Piutang beserta aging (saldo kredit outlet **dicabut** 14 Agu 2026 — lihat di bawah)
 - [x] ~~Refund & saldo kredit outlet~~ — **DIHAPUS SELURUHNYA (14 Agu 2026).** Dua langkah,
@@ -804,12 +822,24 @@ Alur lapangan — **modul trip §6 + §12 SELESAI 13 Agu 2026**, sisanya menungg
   tidak diberikan ke sales. Layar menyebut STATUS dan menutup keempat pintu aksinya selama trip
   masih `PLANNED`: biaya/cargo/titip semuanya menuntut `IN_PROGRESS`, dan aksi yang pasti ditolak
   server tidak boleh ditawarkan
-- [ ] Check-in activity (GPS + foto) → complete/cancel — `/activities*`
-- [ ] Stock In Slip (konsinyasi/direct) — `/quotations`
-- [ ] Balance stock — `/balance-stock`
+- [x] **Check-in activity (GPS + foto) — 22 Agu 2026** — `/activities*`; batal kunjungan belum
+- [x] **Stock In Slip (konsinyasi/direct) — 22 Agu 2026** — `/quotations`
+- [x] **Balance stock — 23 Agu 2026** — `/balance-stock`
 - [ ] Walk-in (wajib lunas) — `/walk-in-sales`
-- [ ] Pembayaran (multi-invoice FIFO, boleh cicil) — `/invoices`, `/receipts`
-- [ ] Checkout + FOC (foto wajib) — `/checkout`
+- [x] **Pembayaran (multi-invoice FIFO, boleh cicil) — 24 Agu 2026** — `/receipts`.
+  DUA layar: langkah 5 rantai kunjungan (`/trip/activity/payment`) dan menu tingkat trip
+  (`/trip/payments`) untuk menagih di luar kunjungan; keduanya memanggil usecase
+  `core/usecases/create-receipt.ts` yang sama, mengantre lewat outbox, menggeser sisa tagihan
+  lokal (dibalik saat entrinya dibatalkan), dan mengunggah bukti transfer lewat presign
+- [x] **Checkout + FOC — 24 Agu 2026** — `/checkout`. Langkah TERAKHIR rantai kunjungan
+  (`/trip/activity/checkout`), **satu layar tanpa pasangan ringkasan** (sesudahnya sales
+  kembali ke hub, jadi tak ada pil yang perlu dibuka lagi). FOC opsional; **tanpa satu pun
+  angka rupiah** — nilainya ditetapkan server. Kunjungan ditandai `COMPLETED` optimistic saat
+  mengantre, dan pembatalan entrinya membalikkan penandaan itu beserta saldo van
+- [x] **Cache foto offline — 24 Agu 2026**: berkas yang sudah terunggah DIPERTAHANKAN sebagai
+  salinan lokal, yang belum punya salinan diunduh di LATAR sesudah sinkron, dan salinan yang
+  tak lagi ditunjuk dokumen mana pun disapu (§17.3). Menutup kotak-kosong-tanpa-keterangan
+  pada foto check-in yang sudah ada sebelumnya
 - [ ] Swap / tukar barang (foto wajib) — `/swaps`
 - [x] **Biaya trip (13 Agu 2026)** — usecase `core/usecases/record-expense.ts` (uang + tak
   reversibel + melewati antrean offline = memenuhi ketiga kriteria conventions §4.6). **Tanpa

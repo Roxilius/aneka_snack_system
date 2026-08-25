@@ -358,7 +358,7 @@ Kolom **Ref** menunjuk padanan di [PDD.md](PDD.md) §3.2; tanda — berarti use 
 | UC-S-10 | Stock In Slip (Konsinyasi / Langsung) | UC-14 | FR-SALES-01…04 | `quotation:create` | ⏳ |
 | UC-S-11 | Terima Pembayaran Multi-Invoice | UC-18 | FR-PAY-* | `receipt:create` | ⏳ |
 | UC-S-12 | Tukar Barang (Swap) | — | FR-SWAP-01 | `quotation:create` | ⏳ |
-| UC-S-14 | Checkout Kunjungan + FOC | — | FR-CHK-*, FR-FOC-* | `activity:create` / `walk_in_sale:create` | ⏳ |
+| UC-S-14 | Checkout Kunjungan + FOC | — | FR-CHK-*, FR-FOC-* | `activity:create` / `walk_in_sale:create` | ✅ |
 | UC-S-15 | Walk-in Sale | UC-17 | FR-SALES-06 | `walk_in_sale:create` | ⏳ |
 | UC-S-16 | Catat Biaya Trip | UC-20 | FR-EXP-* | `expense:create` (baca: `expense:read`) | ✅ |
 | UC-S-17 | Ajukan Permintaan Top-up | — | FR-TOPUP-01 | `topup:create` | ✅ |
@@ -874,9 +874,9 @@ lalu bacaan analitik.
 >
 > Lima hal dibuka backend untuk ini: `GET /activities/{id}`, `GET /quotations`,
 > **`GET /receipts`** (lingkup wajib, 14 Agu 2026), filter **`activityId` pada
-> `/invoices`**, dan **penautan `quotations.activity_id` di seed V012** — kolomnya ada
-> sejak V011 tetapi tak pernah diisi, sehingga rantainya putus di mata rantai pertama dan
-> layar akan selalu berbunyi "tidak ada dokumen".
+> `/invoices`**, dan **penautan `quotations.activity_id`** — kolomnya ada sejak V011,
+> dan sejak `POST /quotations` mendarat (22 Agu 2026) ia diisi dokumen yang benar-benar
+> dibuat sales. Seed V012 yang dulu mengisinya DIHAPUS 23 Agu 2026.
 >
 > **(b) Posisi GPS di peta + penyegaran berkala — masih ⏳.** Butuh
 > `GET /trips/{id}/live-monitor` yang belum ada di API_CONTRACT mana pun (TECH_DEBT T-12).
@@ -965,8 +965,10 @@ lalu bacaan analitik.
 > yaitu sisi TULIS modul penjualan yang belum ada (TECH_DEBT T-2), sehingga
 > `sales.foc_transactions` berisi 0 baris dan tak ada satu pun controller FOC. Yang
 > berubah 14 Agu 2026 adalah **sisi BACA-nya dibuka** (`GET /foc-transactions`) dan seed
-> V012 mengisi baris contohnya. Sisi TULIS-nya TETAP belum ada — FOC baru hanya bisa lahir
-> begitu `POST /checkout` dibuat, jadi laporan ini masih membaca data seed sampai saat itu.
+> seed V012 mengisi baris contohnya — tetapi seed itu DIHAPUS 23 Agu 2026, jadi tabelnya
+> kembali kosong. Sisi TULIS-nya TETAP belum ada: FOC baru hanya bisa lahir begitu
+> `POST /checkout` dibuat, dan sampai saat itu laporan ini memang tidak punya apa pun
+> untuk dibaca.
 > Foto buktinya juga masih dicacah, tidak dirender: belum ada infrastruktur berkas sama
 > sekali (TECH_DEBT T-13), dan `photoUrl` seed menunjuk host yang tak pernah ada.
 
@@ -1093,7 +1095,7 @@ lalu bacaan analitik.
 | **Exception E5 — Salah catat** | Dikoreksi lewat **UC-O-28** (`POST /receipts/{id}/void`), bukan dengan menghapus baris. |
 | **Permission** | `receipt:create_office` — **OWNER saja.** Sengaja BUKAN `receipt:create`, yang ikut dipegang SALES_STAFF lewat sapuan `p.resource IN (…,'receipt')` di V003: sales tidak boleh mencatat uang yang masuk rekening owner — uang itu tak pernah lewat tangannya dan tak masuk rekonsiliasi setorannya. Izinnya dikecualikan eksplisit dari sapuan itu, pola yang sama dengan `receipt:void`. |
 | **Endpoint** | `POST /receipts/office` (§8.5a) — **TERSEDIA (15 Agu 2026)** |
-| **Status** | ✅ TERSEDIA — backend + layar (dialog di `/owner/receivables/[outletId]`). **Catatan jujur:** belum ada satu pun endpoint yang menerbitkan invoice (T-2 masih menyisakan `POST /quotations`, `/balance-stock`, `/checkout`), jadi jalur ini baru berguna atas invoice yang sudah ada di database — hasil seed V012 atau sisipan manual. |
+| **Status** | ✅ TERSEDIA — backend + layar (dialog di `/owner/receivables/[outletId]`). **Catatan jujur:** belum ada satu pun endpoint yang menerbitkan invoice (T-2 masih menyisakan `POST /quotations`, `/balance-stock`, `/checkout`), jadi jalur ini baru berguna atas invoice yang sudah ada di database. **Diperbarui 23 Agu 2026:** `POST /quotations` & `POST /balance-stock` sudah mendarat, jadi invoice kini lahir dari aplikasi; seed V012 dihapus dan tak ada lagi baris contoh. |
 
 > **Kenapa use case ini ada.** Sebelumnya tabel `receipts` tidak punya status sama sekali:
 > sekali tertulis ia permanen, sehingga receipt yang salah input **tidak punya jalan koreksi
@@ -1639,15 +1641,29 @@ cetak dokumen → checkout**. Pembayaran (UC-S-11) sengaja berdiri di luar uruta
 | **Trigger** | Sales selesai bertransaksi di outlet. |
 | **Pre-condition** | Ada kunjungan `STARTED` (konteks `ACTIVITY`) atau walk-in (konteks `WALK_IN`). |
 | **Post-condition** | (1) Kunjungan berstatus `COMPLETED`. (2) Bila ada FOC: `FocTransaction` tercatat beserta alasan & foto, dan stok keluar dari van dengan `refType = FOC`. |
-| **Main Flow** | 1. Sales membuka Checkout; layar merangkum seluruh transaksi kunjungan ini.<br/>2. Sales boleh menambahkan FOC: produk, jumlah, alasan (`SAMPLE`/`PROMO`/`BONUS`/`COMPLAINT_COMPENSATION`/`OTHER`), dan **foto**.<br/>3. `POST /checkout` dengan kunci idempotensi.<br/>4. Kunjungan tuntas; sales melanjutkan ke outlet berikutnya. |
-| **Alternative Flow A — Tanpa FOC** | Checkout tetap dilakukan; ia yang menuntaskan kunjungan. |
+| **Main Flow** | 1. Sales membuka Checkout — langkah TERAKHIR rantai kunjungan.<br/>2. Sales boleh menambahkan FOC: produk, jumlah, alasan (`SAMPLE`/`PROMO`/`BONUS`/`COMPLAINT_COMPENSATION`/`OTHER`), dan **foto**. Harga TIDAK diisi siapa pun di lapangan — server menstempelnya dari `products.base_price`.<br/>3. Dialog konfirmasi menyebut isi FOC-nya, lalu `POST /checkout` dengan kunci idempotensi.<br/>4. Kunjungan tuntas; sales kembali ke layar kunjungan dan melanjutkan ke outlet berikutnya. |
+| **Alternative Flow A — Tanpa FOC** | Bentuk yang paling LAZIM. Checkout tetap dilakukan; ia yang menuntaskan kunjungan, dan tidak melahirkan dokumen apa pun. |
 | **Alternative Flow B — Selalu dikirim TERAKHIR** | Dalam urutan pengurasan antrean, checkout paling belakang: ia menutup kunjungan, jadi mengirimnya lebih dulu akan menutup kunjungan yang isinya belum sampai. |
+| **Alternative Flow C — Membatalkan dari tab Sinkron** | Selama entrinya belum terkirim, membatalkannya MENGEMBALIKAN kunjungan ke `STARTED`, membuang baris FOC optimistic, dan memulihkan saldo van. |
 | **Exception E1 — FOC berisi barang tanpa foto** | **400 `FOC_PHOTO_REQUIRED`**. |
-| **Exception E2 — Konteks tidak sah** | **400 `CHECKOUT_INVALID_CONTEXT`**. |
-| **Exception E3 — Kunjungan sudah di-checkout** | **422 `ACTIVITY_ALREADY_COMPLETED`**. |
+| **Exception E2 — Foto TANPA barang** | **400 `VALIDATION_FAILED`** — ia bukti atas sesuatu yang tak pernah diberikan. |
+| **Exception E3 — Kunjungan sudah di-checkout** | **400 `ACTIVITY_ALREADY_COMPLETED`**, bukan no-op: menjawab "sudah tertutup, tidak apa-apa" akan MEMBUANG FOC yang menyertainya tanpa suara. |
+| **Exception E4 — Id FOC dipakai dua kali** | **409 `DUPLICATE_RESOURCE`**. |
+| **Exception E5 — Stok van kurang** | **422 `STOCK_INSUFFICIENT`**; layar sudah membatasi isian pada sisa muatan van, jadi ini pagar terakhir. |
 | **Permission** | `activity:create` (konteks ACTIVITY) atau `walk_in_sale:create` (konteks WALK_IN) |
 | **Endpoint** | `POST /checkout` (§10.A.1) |
-| **Status** | ⏳ BELUM ADA |
+| **Status** | ✅ TERSEDIA (24 Agu 2026) — konteks `ACTIVITY` terbukti lewat pemakaian; konteks `WALK_IN` ikut dibangun tetapi **belum bisa diverifikasi** sampai UC-S-15 ada |
+
+> **Layarnya SATU, tanpa pasangan ringkasan** — berbeda dari balance stock, stock in slip, dan
+> pembayaran (keputusan pemilik proyek, 24 Agu 2026). Langkah ringkasan ada supaya isian bisa
+> diperiksa sebelum dikirim lalu dibuka lagi sesudahnya; di sini tak ada "sesudahnya": begitu
+> terkirim kunjungannya tertutup dan sales kembali ke hub. Pemeriksaan terakhirnya cukup lewat
+> dialog konfirmasi, yang menyebut isi FOC-nya apa adanya.
+>
+> **Tak ada satu pun angka rupiah di layar ini.** Nilai FOC (`totalValue`) adalah angka
+> INFORMASI yang tak pernah masuk hitungan penjualan mana pun (§8.4b, §14.1) dan ditetapkan
+> SERVER; angka yang dipajang klien tapi ditetapkan server hanya bisa berselisih — dan yang
+> berselisih di sini akan dibacakan ke pemilik toko.
 
 ### 8.3 Penjualan Lain & Logistik Lapangan
 

@@ -49,6 +49,14 @@
 #
 # Redis tetap 6379 (default application.yml, tanpa env var).
 #
+# MINIO @9000 (API) / @9001 (konsol) — penyimpanan foto bukti lapangan.
+# Bucket `anekasnack` dibuat sekali oleh service `minio-init` dan disetel
+# public-read TANPA listing. Kredensial default minioadmin/minioadmin; ganti
+# lewat S3_ACCESS_KEY / S3_SECRET_KEY.
+#
+#   docker compose up -d minio minio-init   # penyimpanan saja
+#   docker compose logs minio-init          # pastikan "bucket siap"
+#
 # Migrasi TIDAK dijalankan otomatis (keputusan: tanpa Flyway, skema di-apply
 # manual). Folder db-migration hanya di-mount read-only ke /migrations;
 # lihat perintah psql di README bagian bawah file ini.
@@ -130,6 +138,54 @@ services:
       retries: 10
     restart: unless-stopped
 
+  minio:
+    # Penyimpanan berkas (foto bukti lapangan) — API_CONTRACT §17, TECH_DEBT T-13/T-17.
+    # Backend TIDAK pernah menerima berkas: klien meminta URL presigned lewat
+    # POST /files/presign lalu meng-PUT langsung ke sini.
+    image: minio/minio:latest
+    container_name: aneka-snack-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-minioadmin}
+      TZ: UTC
+    ports:
+      # 9000 = API (dipakai klien untuk PUT & GET), 9001 = konsol web.
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+    restart: unless-stopped
+
+  minio-init:
+    # Membuat bucket + menyetel policy SEKALI, lalu berhenti (restart: no).
+    #
+    # `mc anonymous set download` = objek boleh DIBACA siapa saja yang tahu URL-nya,
+    # tetapi isi bucket TIDAK bisa didaftar. Itu keputusan sadar (21 Agu 2026): URL
+    # foto disimpan apa adanya di kolom `photo_url` dan tidak pernah kedaluwarsa,
+    # sehingga cache SQLite mobile tetap bisa menampilkannya berhari-hari kemudian —
+    # yang menjaganya hanya key ber-UUID v4 yang tak bisa ditebak. URL presigned yang
+    # berumur pendek akan MATI di dalam cache itu, justru di perangkat yang paling
+    # bergantung padanya.
+    #
+    # Menunggu lewat perulangan, bukan healthcheck: image MinIO tidak memuat curl
+    # maupun bash, jadi bentuk healthcheck yang dipakai service lain di berkas ini
+    # tidak bisa dipakai di sana.
+    image: minio/mc:latest
+    container_name: aneka-snack-minio-init
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      until mc alias set local http://minio:9000 ${S3_ACCESS_KEY:-minioadmin} ${S3_SECRET_KEY:-minioadmin}; do
+        echo 'menunggu minio...'; sleep 1;
+      done;
+      mc mb --ignore-existing local/${S3_BUCKET:-anekasnack};
+      mc anonymous set download local/${S3_BUCKET:-anekasnack};
+      echo 'bucket siap';
+      "
+    restart: "no"
+
   backend:
     build:
       context: ./aneka-snack-system
@@ -151,6 +207,16 @@ services:
       JWT_SECRET: aneka-snack-dev-secret-change-in-production-0123456789
       COOKIE_SECURE: "false"
       TZ: UTC
+      # ⚠ S3_ENDPOINT dipakai untuk MENANDATANGANI URL unggah, dan URL itu dibuka
+      # oleh PONSEL — bukan oleh backend. Jadi nilainya harus alamat yang bisa
+      # dijangkau PERANGKAT, bukan nama service compose. `minio:9000` hanya berlaku
+      # di dalam network compose dan akan membuat unggahan dari ponsel gagal
+      # menyambung, meski backend terlihat sehat. Untuk perangkat fisik, isi dengan
+      # IP LAN mesin ini (mis. http://192.168.1.10:9000).
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://localhost:9000}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
+      S3_BUCKET: ${S3_BUCKET:-anekasnack}
     ports:
       - "8080:8080"
     depends_on:
@@ -162,6 +228,10 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      # Tanpa condition: backend hanya MENANDATANGANI URL dan tidak pernah
+      # memanggil MinIO, jadi ia tidak perlu menunggu bucket siap untuk boot.
+      minio:
+        condition: service_started
     restart: unless-stopped
 
   web:
@@ -186,6 +256,7 @@ services:
 volumes:
   postgres-data:
   redis-data:
+  minio-data:
 # ---------------------------------------------------------------------
 # Menjalankan migrasi — dua cara, pilih salah satu (JANGAN campur: psql tidak
 # mengisi flyway_schema_history, sehingga `flyway migrate` sesudahnya menolak

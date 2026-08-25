@@ -70,8 +70,17 @@ done
 > path `/migrations` jadi `C:/Program Files/Git/migrations`.
 
 ```powershell
-Get-ChildItem *.sql | Sort-Object Name | ForEach-Object {
-  docker exec aneka-snack-postgres psql -U postgres -d aneka_snack -v ON_ERROR_STOP=1 -f "/migrations/$($_.Name)"
+docker compose up -d postgres redis
+docker exec aneka-snack-postgres psql -U postgres -d postgres `
+  -c "DROP DATABASE IF EXISTS aneka_snack;" `
+  -c "CREATE DATABASE aneka_snack;"
+
+Get-ChildItem V*.sql | ForEach-Object {
+    docker exec aneka-snack-postgres psql `
+      -U postgres `
+      -d aneka_snack `
+      -v ON_ERROR_STOP=1 `
+      -f "/migrations/$($_.Name)"
 }
 ```
 

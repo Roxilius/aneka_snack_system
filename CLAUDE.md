@@ -356,9 +356,48 @@ packages: types/theme leaf ; contracts ← types,constants ; app → semua   (ac
   langsung tampil bertanda "menunggu terkirim" — sales berdiri di depan bon yang baru dibayarnya,
   dan daftar kosong sampai ada sinyal membuatnya mencatat dua kali; (c) dokumen yang LAHIR
   offline ditautkan ke `clientId` entri outbox lewat kolom `client_id` + `prunePending`, sebab
-  `POST`-nya tidak menerima id dari klien sehingga barisnya takkan pernah tertimpa versi server;
+  `POST`-nya **di jalur INI** tidak menerima id dari klien sehingga barisnya takkan pernah
+  tertimpa versi server — **dan itu BUKAN aturan umum**: sejak J8 (21 Agu 2026) dokumen rantai
+  kunjungan justru MENYUPLAI UUID-nya sendiri dan berbagi id dengan versi servernya, sehingga
+  tak ada yang perlu ditautkan (lihat "Id dokumen datang dari KLIEN" di bawah);
   (d) **aksi yang pasti ditolak server tidak ditawarkan** — keempat pintu ditutup selama trip
   masih `PLANNED`, dan layarnya MENJELASKAN sebabnya.
+- **Id dokumen rantai kunjungan datang dari KLIEN** (J8, 21 Agu 2026; §3.1a). Activity,
+  quotation, invoice, receipt, dan FOC membawa UUID v4 buatan perangkat; server memakainya
+  sebagai PK dan membalas 409 `DUPLICATE_RESOURCE` bila bentrok. Tanpa itu dokumen anak
+  mustahil diantrekan offline — semuanya menunjuk induk yang id-nya baru lahir di server.
+  **Nomor dokumen (`docNo`) TETAP milik server**: ia deret berurut tanpa lompatan, dan dua
+  perangkat yang offline bersamaan akan mencetak nomor yang sama. Baris optimistic karena itu
+  lahir ber-`docNo` KOSONG, dan layar wajib mengatakannya — bukan mengarangnya.
+  Konsekuensi di backend yang mudah terlewat: id yang ditetapkan membuat Spring Data memanggil
+  `merge()`, jadi **hasil `save()` yang dipakai**, bukan objek yang tadi dirakit — baris anak
+  yang menunjuk objek asli ditolak `TransientPropertyValueException`, 500 tanpa keterangan, dan
+  hanya pada dokumen yang punya baris anak.
+- **`features/checkout` = acuan langkah TERAKHIR** (24 Agu 2026, §10.A.1). Empat hal khas.
+  (a) **Tak punya pasangan RINGKASAN**, sendirian di antara langkah kunjungan: ringkasan ada
+  supaya isian bisa diperiksa lalu dibuka lagi *sesudahnya*, dan di sini tak ada sesudahnya —
+  begitu terkirim kunjungannya tertutup dan sales kembali ke hub. Pemeriksaan terakhirnya
+  cukup `ConfirmDialog` yang MENYEBUT isi FOC-nya. (b) **Bentuk yang paling LAZIM adalah yang
+  kosong** — kebanyakan kunjungan berakhir tanpa barang gratis, jadi tombol utamanya berbunyi
+  "Tutup kunjungan" apa adanya dan bagian FOC berdiri sebagai isian opsional di bawahnya,
+  bukan form yang harus dilewati. (c) **Angka yang ditetapkan SERVER tidak dipajang klien**:
+  harga FOC datang dari `products.base_price`, jadi layar ini tak memuat satu pun rupiah —
+  angka yang dipajang klien tapi ditetapkan server hanya bisa berselisih, dan yang berselisih
+  di sini dibacakan ke pemilik toko. (d) **Foto TANPA barang ditolak**, bukan diabaikan: ia
+  bukti atas sesuatu yang tak pernah diberikan, dan menerimanya diam-diam meninggalkan berkas
+  yang tak bisa ditelusuri ke dokumen mana pun.
+- **Foto bukti punya SALINAN LOKAL, dan alamatnya lewat `shared/lib/photo-source.ts`**
+  (24 Agu 2026, §17.3). Bukti tersimpan di server sebagai URL, dan tanpa jaringan `<Image>`
+  yang menunjuknya gagal DIAM-DIAM — kotak kosong tanpa keterangan, justru pada sales yang
+  sedang offline menjawab sanggahan pemilik toko. Karena itu: berkas yang sudah terunggah
+  **dipertahankan** (bukan dibuang), yang belum punya salinan **diunduh di LATAR sesudah
+  sinkron** (sinkron tak menunggunya), dan salinan yang tak lagi ditunjuk dokumen mana pun
+  **disapu** — muatan `/sync/pull` adalah potret PENUH trip berjalan, jadi foto trip lama
+  hilang sendiri tanpa ambang umur maupun ukuran. Nama berkas salinannya **diturunkan dari
+  URL** (`{uuid}.{ext}` di ujung key §17.2), bukan disimpan sebagai peta di database: peta itu
+  akan jadi sumber kebenaran KEDUA yang bisa menyimpang dari isi direktori. Layar yang
+  menampilkan foto WAJIB memakai `photoSource()`; yang belum tersalin diberi penanda, sebab
+  kotak kosong yang diam terbaca sebagai bukti yang HILANG.
 - **Layar draf ber-BARIS mobile (`features/titip`) — empat aturan tambahan** (21 Agu 2026).
   (a) **Baris draf baru MEWARISI setelan baris terakhir**, bukan selalu lahir `GOOD`: campuran
   memang sah, tapi penitipan yang lazim seragam, dan baku `GOOD` menuntut satu ketukan

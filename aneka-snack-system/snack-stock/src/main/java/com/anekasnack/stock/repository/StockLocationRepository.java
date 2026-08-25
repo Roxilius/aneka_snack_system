@@ -46,6 +46,21 @@ public interface StockLocationRepository extends JpaRepository<StockLocation, UU
     Optional<StockLocation> findTitipByName(@Param("name") String name);
 
     /**
+     * Lokasi {@code OUTLET} milik sebuah toko (D2) — dicari lewat {@code outletId}, bukan
+     * nama, karena nama toko boleh berubah sementara saldonya tidak boleh ikut berpindah.
+     *
+     * <p>Tanpa penyaring {@code isActive}: lokasi outlet tidak pernah dinonaktifkan seperti
+     * lokasi titip, dan menyaringnya justru akan membuat lokasi kedua lahir untuk toko yang
+     * sama begitu ada yang menonaktifkannya secara manual.</p>
+     */
+    @Query("""
+            select l from StockLocation l
+            where l.type = com.anekasnack.stock.client.StockLocationType.OUTLET
+              and l.outletId = :outletId
+            """)
+    Optional<StockLocation> findByOutletId(@Param("outletId") UUID outletId);
+
+    /**
      * Lokasi transit cargo — dipakai {@code StockClient.findTransitLocation}.
      *
      * <p>{@code order by createdAt} membuat hasilnya STABIL bila kelak ada lebih dari

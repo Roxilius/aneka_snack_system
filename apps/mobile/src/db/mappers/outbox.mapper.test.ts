@@ -14,6 +14,7 @@ function makeRow(over: Partial<OutboxRow> = {}): OutboxRow {
     status: "pending",
     attempts: 0,
     lastError: null,
+    photoTripId: null,
     createdAt: "2026-07-30T02:00:00Z",
     updatedAt: "2026-07-30T02:00:00Z",
     ...over,
@@ -32,6 +33,7 @@ describe("outboxToDomain", () => {
       status: "pending",
       attempts: 0,
       lastError: null,
+      photoTripId: null,
       createdAt: "2026-07-30T02:00:00Z",
       updatedAt: "2026-07-30T02:00:00Z",
     });

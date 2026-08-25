@@ -42,6 +42,7 @@ function fakeTrip(over: Partial<ReturnType<TripContextPort["current"]>> = {}): T
 const tripKosong: TripContextPort = { current: () => null };
 
 interface FakeCache extends FieldDocsCachePort {
+  activities: unknown[];
   expenses: unknown[];
   topups: unknown[];
   titips: StockTitip[];
@@ -51,11 +52,36 @@ interface FakeCache extends FieldDocsCachePort {
 
 function fakeCache(titips: StockTitip[] = [], cargos: CargoShipment[] = []): FakeCache {
   const cache: FakeCache = {
+    activities: [],
     expenses: [],
     topups: [],
     titips: [],
     pickups: [],
     cargoDitandai: [],
+    insertPendingActivity: (activity) => void cache.activities.push(activity),
+    findActivity: () => null,
+    removePendingActivity: (id) => {
+      cache.activities = cache.activities.filter(
+        (activity) => (activity as { id: string }).id !== id,
+      );
+    },
+    insertPendingInvoice: () => undefined,
+    removePendingInvoice: () => undefined,
+    listOutstandingInvoices: () => [],
+    insertPendingReceipt: () => undefined,
+    findReceipt: () => null,
+    removePendingReceipt: () => undefined,
+    markActivityCompleted: () => undefined,
+    unmarkActivityCompleted: () => undefined,
+    insertPendingFoc: () => undefined,
+    removePendingFoc: () => undefined,
+    shiftInvoicePaid: () => undefined,
+    unmarkQuotationReturned: () => undefined,
+    insertPendingQuotation: () => undefined,
+    findQuotation: () => null,
+    findOpenQuotation: () => null,
+    markQuotationReturned: () => undefined,
+    removeQuotation: () => undefined,
     insertPendingExpense: (expense) => void cache.expenses.push(expense),
     insertPendingTopup: (request) => void cache.topups.push(request),
     insertPendingTitip: (titip) => void cache.titips.push(titip),

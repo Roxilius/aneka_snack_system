@@ -20,6 +20,18 @@ public record QuotationResponse(
         UUID activityId,
         UUID outletId,
         UUID tripId,
+        /**
+         * POTRET pembeli saat dokumen terbit (22 Agu 2026) — pada walk-in ia identitas
+         * satu-satunya, pada slip outlet ia salinan nama toko PADA SAAT transaksi.
+         *
+         * <p><b>Bukan nama yang BERLAKU sekarang.</b> Layar yang menampilkan outlet
+         * membaca namanya dari pelabelan {@code OutletClient}; kolom ini dipakai justru
+         * ketika pelabelan itu tak lagi bisa menjawab — outlet yang sudah di-soft-delete
+         * atau berganti nama. Menampilkannya sebagai "nama outlet" akan memajang nama
+         * lama sebagai data yang tampak sah.</p>
+         */
+        String customerName,
+        String customerPhone,
         boolean isWalkIn,
         QuotationStatus status,
         boolean isReturned,
@@ -28,6 +40,16 @@ public record QuotationResponse(
         LocalDateTime createdAt,
         List<Item> items,
         InvoiceSummary invoice,
+        /**
+         * Foto bukti barang yang diserahkan (24 Agu 2026) — daftar KOSONG bila memang tak
+         * ada, tak pernah null.
+         *
+         * <p>Hanya URL-nya, tanpa id maupun caption, berbeda dari
+         * {@code FocTransactionResponse.Photo}. Yang dilakukan pembacanya cuma menampilkan
+         * gambarnya; id foto baru berguna bila ada endpoint yang menghapus atau memberi
+         * keterangan per foto, dan tak satu pun dari keduanya ada.</p>
+         */
+        List<String> photoUrls,
         String createdTz
 ) {
 

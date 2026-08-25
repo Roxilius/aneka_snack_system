@@ -121,6 +121,19 @@ CREATE TABLE master.outlets (
     price_code_id   UUID REFERENCES master.price_codes(id),
     contact_person  VARCHAR(100),
     contact_phone   VARCHAR(20),
+    -- Termin pembayaran outlet (D3, 21 Agu 2026) — sumber `due_date` invoice: invoice
+    -- MEWARISINYA saat terbit (`issued_at + payment_term_days`), bukan menghitungnya dari
+    -- aturan global. Sebelum kolom ini ada, `due_date` tak punya asal-usul sama sekali dan
+    -- selalu NULL, sehingga sebaran umur piutang (§13.1a) mustahil menyatakan satu baris
+    -- pun OVERDUE.
+    --
+    -- NOT NULL supaya tak pernah ada outlet yang terminnya "tidak diketahui": nilai yang
+    -- hilang akan diterjemahkan pemanggil menjadi nol atau menjadi tanpa-jatuh-tempo, dan
+    -- keduanya tebakan yang tampak seperti data.
+    -- 0 SAH dan berarti tunai — jatuh tempo pada hari invoice terbit.
+    -- Baku 60 hari (keputusan 21 Agu 2026): konsinyasi di dagang ini diselesaikan pada
+    -- kunjungan berikutnya, dan jarak antar-kunjungan satu outlet terhitung bulanan.
+    payment_term_days INTEGER NOT NULL DEFAULT 60 CHECK (payment_term_days >= 0),
     latitude        DECIMAL(10, 7),
     longitude       DECIMAL(10, 7),
     status          VARCHAR(30) NOT NULL DEFAULT 'PENDING_APPROVAL'

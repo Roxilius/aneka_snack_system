@@ -1,10 +1,11 @@
 import { vi } from "vitest";
-import type { SyncPullData } from "@anekasnack/contracts";
+import type { FileKind, SyncPullData } from "@anekasnack/contracts";
 import type { LoginResult, User } from "@anekasnack/types";
 import { PermanentDispatchError } from "../errors";
 import type {
   AuthApiPort,
   ClockPort,
+  FilePort,
   IdPort,
   OutboxPort,
   SessionStatePort,
@@ -28,6 +29,7 @@ export function makeEntry(over: Partial<OutboxEntry> = {}): OutboxEntry {
     status: "pending",
     attempts: 0,
     lastError: null,
+    photoTripId: null,
     createdAt: "2026-07-29T01:00:00.000Z",
     updatedAt: "2026-07-29T01:00:00.000Z",
     ...over,
@@ -67,6 +69,36 @@ export function fakeTransport() {
     sent,
     dispatch: vi.fn(async (entry: OutboxEntry) => {
       sent.push(entry);
+    }),
+  };
+  return port;
+}
+
+/**
+ * Pengunggah berkas palsu — mengembalikan URL yang bisa ditebak dari URI-nya, dan mencatat
+ * apa yang dibuang. Tanpa jaringan dan tanpa berkas sungguhan.
+ */
+export function fakeFiles() {
+  const uploaded: string[] = [];
+  const discarded: string[] = [];
+  const retained: { localUri: string; remoteUrl: string }[] = [];
+  const port: FilePort & {
+    uploaded: string[];
+    discarded: string[];
+    retained: { localUri: string; remoteUrl: string }[];
+  } = {
+    uploaded,
+    discarded,
+    retained,
+    upload: vi.fn(async (uris: readonly string[], kind: FileKind, tripId: string) => {
+      uploaded.push(...uris);
+      return uris.map((uri) => `https://cdn/${kind}/${tripId}/${uri.split("/").pop()}`);
+    }),
+    discard: vi.fn((uris: readonly string[]) => {
+      discarded.push(...uris);
+    }),
+    retain: vi.fn((entries: readonly { localUri: string; remoteUrl: string }[]) => {
+      retained.push(...entries);
     }),
   };
   return port;
@@ -124,6 +156,10 @@ export function fakeStock(qtyPerPasangan: Record<string, number> = {}): StockSna
               has: () => true,
             },
           ),
+    // Tidak menggeser peta di atas: baku `fakeStock` sengaja berlimpah lewat Proxy, dan
+    // menerapkan delta padanya menukar "saldo yang tak dibatasi" dengan angka yang harus
+    // ikut dijaga tiap test — persis yang dihindari peta baku itu.
+    applyDelta: () => undefined,
   };
 }
 
@@ -187,6 +223,7 @@ export function fakeSyncCache(syncedAt: string | null = null) {
     setActiveTrip: rec("setActiveTrip"),
     replaceInvoices: rec("replaceInvoices"),
     replaceReceivables: rec("replaceReceivables"),
+    replaceVisitDocuments: rec("replaceVisitDocuments"),
     setSyncedAt: rec("setSyncedAt"),
   };
   return port;

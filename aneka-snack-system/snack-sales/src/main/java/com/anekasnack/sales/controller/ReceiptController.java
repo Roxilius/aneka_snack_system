@@ -1,9 +1,11 @@
 package com.anekasnack.sales.controller;
 
+import com.anekasnack.common.idempotency.Idempotent;
 import com.anekasnack.common.web.ApiResponse;
 import com.anekasnack.common.web.PageResponse;
 import com.anekasnack.sales.entity.ReceiptStatus;
 import com.anekasnack.sales.model.CreateOfficeReceiptRequest;
+import com.anekasnack.sales.model.CreateReceiptRequest;
 import com.anekasnack.sales.model.ReceiptResponse;
 import com.anekasnack.sales.model.VoidReceiptRequest;
 import com.anekasnack.sales.service.ReceiptQueryService;
@@ -48,9 +50,10 @@ import java.util.UUID;
  * §8.5a) dan {@code POST /receipts/{id}/void} ({@code receipt:void}, §8.8). Keduanya
  * memindahkan uang; melihat kuitansi dan mengubahnya bukan wewenang yang sama.</p>
  *
- * <p><b>{@code POST /receipts} (§8.5, jalur sales lapangan) TETAP belum ada</b> dan
- * jalur kantor bukan penggantinya — {@code tripId}-nya wajib bila kelak dibuat. Ia
- * menunggu alur kunjungan → quotation → invoice (TECH_DEBT T-2).</p>
+ * <p><b>{@code POST /receipts} (§8.5, jalur sales lapangan) dibuka 24 Agu 2026</b>,
+ * setelah alur kunjungan → slip → invoice mendarat. Ia berizin {@code receipt:create}
+ * milik SALES dan menuntut {@code tripId}; jalur kantor tetap berdiri sendiri dan bukan
+ * penggantinya.</p>
  */
 @RestController
 @RequestMapping("/api/receipts")
@@ -107,6 +110,38 @@ public class ReceiptController {
                 receiptQueryService.listReceipts(invoiceId, tripId, outletId, status,
                         dateFrom, dateTo, pageable),
                 "Operation successful", http.getRequestURI());
+    }
+
+    /**
+     * Mencatat pembayaran yang diterima SALES DI LAPANGAN, di dalam sebuah trip
+     * (§8.5, 24 Agu 2026).
+     *
+     * <p><b>Dua pintu, satu endpoint.</b> Sales menagih dari dalam kunjungan (langkah 5
+     * alur outlet) dan dari menu pembayaran yang menyapu piutang lama tanpa singgah resmi.
+     * Yang membedakan keduanya hanya terisi-tidaknya {@code activityId} di body — bukan
+     * endpoint kedua, sebab aturan uangnya sama persis dan yang disalin akan menyimpang.</p>
+     *
+     * <p><b>{@code X-Idempotency-Key} DIWAJIBKAN di sini</b>, berbeda dari jalur kantor.
+     * Permintaan ini datang dari outbox mobile yang mencoba ulang saat sinyal kembali, dan
+     * tanpa kunci itu satu pembayaran yang terkirim dua kali menjadi dua kuitansi — uang
+     * yang tak pernah diterima, menutup tagihan yang masih berdiri. Penegakannya di filter
+     * idempotency ({@code snack-common}), bukan di sini.</p>
+     *
+     * <p>Siapa yang menerima uang diambil dari SESI, alasan yang sama dengan jalur kantor:
+     * kuitansi yang bisa diatasnamakan orang lain membuat rekonsiliasi setoran menagih
+     * sales yang salah.</p>
+     */
+    @PostMapping
+    @Idempotent
+    @PreAuthorize("hasAuthority('receipt:create')")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ApiResponse<ReceiptResponse> createReceipt(
+            @Valid @RequestBody CreateReceiptRequest request,
+            Authentication authentication,
+            HttpServletRequest http) {
+        UUID salesUserId = UUID.fromString(authentication.getName());
+        return ApiResponse.created(receiptService.createFieldReceipt(request, salesUserId),
+                "Pembayaran berhasil dicatat", http.getRequestURI());
     }
 
     /**

@@ -21,6 +21,7 @@ CREATE TABLE `outbox` (
 	`status` text DEFAULT 'pending' NOT NULL,
 	`attempts` integer DEFAULT 0 NOT NULL,
 	`last_error` text,
+	`photo_trip_id` text,
 	`created_at` text NOT NULL,
 	`updated_at` text NOT NULL
 );
@@ -187,7 +188,8 @@ CREATE TABLE `activities` (
 	`cancel_reason` text,
 	`notes` text,
 	`photos` text,
-	`created_tz` text NOT NULL
+	`created_tz` text NOT NULL,
+	`synced` integer DEFAULT true NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE `stock_titips` (
@@ -202,5 +204,77 @@ CREATE TABLE `stock_titips` (
 	`items` text NOT NULL,
 	`created_tz` text NOT NULL,
 	`client_id` text,
+	`synced` integer DEFAULT true NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE `quotations` (
+	`id` text PRIMARY KEY NOT NULL,
+	`doc_no` text NOT NULL,
+	`activity_id` text,
+	`outlet_id` text,
+	`trip_id` text,
+	`status` text NOT NULL,
+	`is_returned` integer DEFAULT false NOT NULL,
+	`subtotal` integer DEFAULT 0 NOT NULL,
+	`notes` text,
+	`created_at` text,
+	`items` text,
+	`photo_urls` text,
+	`created_tz` text NOT NULL,
+	`synced` integer DEFAULT true NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE `visit_drafts` (
+	`activity_id` text NOT NULL,
+	`step` text NOT NULL,
+	`payload` text NOT NULL,
+	`updated_at` text NOT NULL,
+	PRIMARY KEY(`activity_id`, `step`)
+);
+--> statement-breakpoint
+CREATE TABLE `visit_balances` (
+	`activity_id` text NOT NULL,
+	`quotation_id` text,
+	`notes` text,
+	`created_at` text,
+	`created_tz` text NOT NULL,
+	`return_items` text NOT NULL,
+	`photo_urls` text,
+	PRIMARY KEY(`activity_id`, `quotation_id`)
+);
+--> statement-breakpoint
+CREATE TABLE `receipts` (
+	`id` text PRIMARY KEY NOT NULL,
+	`doc_no` text NOT NULL,
+	`activity_id` text,
+	`outlet_id` text,
+	`trip_id` text,
+	`total_amount` integer DEFAULT 0 NOT NULL,
+	`cash_amount` integer DEFAULT 0 NOT NULL,
+	`transfer_amount` integer DEFAULT 0 NOT NULL,
+	`transfer_ref` text,
+	`notes` text,
+	`received_at` text,
+	`created_tz` text NOT NULL,
+	`status` text DEFAULT 'ACTIVE' NOT NULL,
+	`allocations` text,
+	`evidence_urls` text,
+	`synced` integer DEFAULT true NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE `foc_transactions` (
+	`id` text PRIMARY KEY NOT NULL,
+	`doc_no` text NOT NULL,
+	`activity_id` text,
+	`outlet_id` text,
+	`trip_id` text,
+	`is_walk_in` integer DEFAULT false NOT NULL,
+	`reason` text NOT NULL,
+	`total_value` integer DEFAULT 0 NOT NULL,
+	`notes` text,
+	`given_at` text,
+	`created_tz` text NOT NULL,
+	`items` text,
+	`photo_urls` text,
 	`synced` integer DEFAULT true NOT NULL
 );

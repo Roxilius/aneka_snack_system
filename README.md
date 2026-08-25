@@ -20,7 +20,7 @@ Sistem inventory & penjualan Aneka Snack: backend Spring Boot (`aneka-snack-syst
 # 0. sekali saja
 pnpm install
 cd snack-common && mvn install && cd ..
-docker compose up -d postgres pgbouncer redis
+docker compose up -d postgres pgbouncer redis minio minio-init
 cd db-migration && flyway -configFiles=configfile.conf migrate && cd ..
 
 # 1. backend  → :8080   (wajib duluan)
@@ -60,13 +60,28 @@ pnpm mobile     # Expo start (apps/mobile)
 
 **Jalankan ini lebih dulu.** Web dan mobile menunjuk ke sini.
 Semua perintah dari **root repo**. Infra, backend, dan web memakai satu `docker-compose.yml`
-di root (5 service: `postgres` `pgbouncer` `redis` `backend` `web`).
+di root (7 service: `postgres` `pgbouncer` `redis` `minio` `minio-init` `backend` `web`).
 
-**1a) Infra lokal** — PostgreSQL **@5433** · PgBouncer **@6433** · Redis **@6379**
+**1a) Infra lokal** — PostgreSQL **@5433** · PgBouncer **@6433** · Redis **@6379** ·
+MinIO **@9000** (konsol **@9001**)
 (port 5432 sengaja dihindari karena dipakai PostgreSQL Windows lokal):
 ```bash
-docker compose up -d postgres pgbouncer redis
+docker compose up -d postgres pgbouncer redis minio minio-init
 ```
+
+> **MinIO = penyimpanan foto bukti lapangan** (kunjungan, FOC, bukti transfer, swap, struk
+> biaya). Bucket `anekasnack` dibuat sekali oleh `minio-init` dan disetel **public-read tanpa
+> listing**; pastikan lognya berbunyi `bucket siap`. Kredensial default
+> `minioadmin`/`minioadmin`, konsolnya di <http://localhost:9001>.
+>
+> **Backend tidak pernah menerima berkas** — ia hanya menandatangani URL unggah
+> (`POST /api/files/presign`, API_CONTRACT §17) dan perangkat meng-`PUT` langsung ke MinIO.
+>
+> ⚠ **`S3_ENDPOINT` harus alamat yang dijangkau PERANGKAT.** Untuk emulator/web cukup
+> `http://localhost:9000`; untuk ponsel fisik isi IP LAN mesin ini (mis.
+> `http://192.168.1.10:9000`). Salah isi gagalnya di ponsel, bukan di backend — tidak ada
+> jejaknya di log aplikasi. Env lainnya: `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`,
+> `S3_PUBLIC_URL`, `S3_PRESIGN_TTL`, `S3_MAX_SIZE`.
 
 **1b) Migrasi DB — MANUAL, sekali** (tanpa Flyway di backend; app pakai `ddl-auto=validate`
 → **gagal start** bila skema belum di-apply). Flyway CLI konek **langsung ke Postgres :5433**:
@@ -89,7 +104,10 @@ cd snack-common && mvn install && cd ..
 ```bash
 cd aneka-snack-system
 mvn install -DskipTests
-$env:DB_PORT="6433"; mvn -pl snack-app spring-boot:run     # http://localhost:8080
+$env:DB_PORT = "6433"
+$env:S3_ENDPOINT = "http://172.20.10.2:9000"
+mvn -pl snack-app spring-boot:run     
+# http://localhost:8080
 ```
 > Baris `$env:...` di atas **PowerShell**. Bash/Git Bash: `DB_PORT=6433 mvn -pl snack-app spring-boot:run`.
 >

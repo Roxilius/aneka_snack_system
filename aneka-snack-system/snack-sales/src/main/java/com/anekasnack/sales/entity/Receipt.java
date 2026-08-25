@@ -4,9 +4,10 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -27,8 +28,26 @@ import java.util.UUID;
 @NoArgsConstructor
 public class Receipt {
 
+    /**
+     * Id dokumen, DITETAPKAN service — bukan {@code @GeneratedValue}.
+     *
+     * <p>{@code @GeneratedValue} DILEPAS 25 Agu 2026, dan ketiadaannya bukan kosmetik.
+     * Dokumen ini boleh lahir OFFLINE dan membawa UUID buatan perangkat (J8, §3.1a), jadi
+     * id-nya sudah terisi saat {@code save()} dipanggil. Spring Data melihat id tidak null,
+     * menyimpulkan entity ini DETACHED, lalu memanggil {@code merge()} — dan pada identifier
+     * ber-{@code @GeneratedValue}, Hibernate memperlakukan id yang ada sebagai janji bahwa
+     * barisnya ADA di database. Barisnya belum ada, maka yang terbit adalah
+     * {@code StaleObjectStateException} ("Row was already updated or deleted by another
+     * transaction") — 500 tanpa keterangan, pada dokumen yang sama sekali baru.</p>
+     *
+     * <p>Dengan identifier ASSIGNED, {@code merge()} yang tak menemukan barisnya jatuh
+     * kembali ke penyisipan — persis yang dimaksud. Konsekuensinya: SETIAP jalur yang membuat
+     * dokumen ini WAJIB menetapkan id-nya sendiri; id null tidak lagi diisi siapa pun.</p>
+     *
+     * <p>Pola yang sama sudah dipakai {@code Activity}, {@code Quotation}, dan
+     * {@code Invoice} sejak 21 Agu 2026.</p>
+     */
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
     @Column(name = "doc_no", nullable = false, length = 20)
@@ -37,6 +56,22 @@ public class Receipt {
     /** FK lintas modul ke outlets(id) — UUID polos; null bila walk-in. */
     @Column(name = "outlet_id")
     private UUID outletId;
+
+    /**
+     * Kunjungan yang menaungi penerimaan ini (J12, 24 Agu 2026) — <b>null pada dua jalur
+     * yang sah</b>, bukan data yang kurang lengkap.
+     *
+     * <p>Terisi bila sales menagih DI DALAM kunjungan (langkah 5 alur outlet). Kosong bila
+     * ia menagih lewat menu pembayaran di luar kunjungan — menyapu piutang lama tanpa
+     * singgah resmi — dan kosong pula pada kuitansi KANTOR ({@code /receipts/office}), yang
+     * bahkan tak punya trip.</p>
+     *
+     * <p>Relasi entity, bukan UUID polos: {@code activities} hidup di modul yang sama, dan
+     * FK-nya memang berdiri di DDL. Yang dilepas hanya FK LINTAS modul.</p>
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "activity_id")
+    private Activity activity;
 
     /**
      * FK lintas modul ke trips(id) — UUID polos. <b>NULL berarti "tidak lahir dari

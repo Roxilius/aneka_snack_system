@@ -43,6 +43,15 @@ public class StockLocation {
     @Column(name = "owner_user_id")
     private UUID ownerUserId;
 
+    /**
+     * Diisi HANYA bila {@code type = OUTLET} (D2) — identitas lokasi ini adalah outletnya,
+     * bukan namanya. Kolom tersendiri, bukan menumpang {@link #ownerUserId}: yang itu
+     * menunjuk {@code auth.users}, dan satu kolom yang menunjuk dua tabel berbeda tergantung
+     * {@code type} baru ketahuan rusak saat ada yang men-join-nya.
+     */
+    @Column(name = "outlet_id")
+    private UUID outletId;
+
     /** JSONB bebas, mis. lokasi loket cargo titip (city, no resi). */
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "metadata")

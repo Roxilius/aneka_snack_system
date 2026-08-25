@@ -48,7 +48,26 @@ public record SyncPullResponse(
         List<PriceCodeItem> priceCodeItems,
         ActiveTripItem activeTrip,
         List<InvoiceItem> outstandingInvoices,
-        List<ReceivableItem> receivables
+        List<ReceivableItem> receivables,
+        /**
+         * Dokumen kunjungan trip BERJALAN — slip (termasuk yang sudah diretur) dan
+         * balance-nya. Ditambahkan 23 Agu 2026.
+         *
+         * <p><b>Kenapa muatan ini ada.</b> Aplikasi mobile memajang riwayat PER KUNJUNGAN.
+         * Sebelum ini, satu-satunya sumbernya adalah cache perangkat yang sedang dipakai —
+         * muatan sync lama hanya membawa slip yang masih TERBUKA, dan dokumen balance tak
+         * punya tabel cache sama sekali. Akibatnya riwayat hidup hanya di perangkat yang
+         * mencatatnya dan hilang permanen begitu sales ganti HP, memasang ulang aplikasi,
+         * atau menekan "Hapus data lokal" — termasuk saat dibutuhkan menjawab sanggahan
+         * outlet atas tagihannya.</p>
+         *
+         * <p>Slip yang ikut BUKAN hanya milik trip ini: balance trip berjalan menutup slip
+         * yang lahir pada trip SEBELUMNYA, dan itu bentuk normalnya. Alasan lengkapnya di
+         * {@code VisitDocumentSlice}.</p>
+         *
+         * <p>Tak pernah null; trip yang belum menyerahkan apa pun dijawab daftar kosong.</p>
+         */
+        VisitDocuments visitDocuments
 ) {
 
     /** Katalog yang boleh dijual. Hanya produk AKTIF yang ikut. */
@@ -166,5 +185,102 @@ public record SyncPullResponse(
     public record ReceivableItem(
             UUID outletId, int outstandingInvoiceCount, long outstandingAmount,
             LocalDate oldestDueDate, String status) {
+    }
+
+    /**
+     * Slip, balance, & kuitansi trip berjalan — bentuk cache-nya, bukan bentuk dokumennya
+     * di server.
+     */
+    public record VisitDocuments(List<VisitQuotation> quotations, List<VisitBalance> balances,
+                                 List<VisitReceipt> receipts, List<VisitFoc> foc) {
+    }
+
+    /**
+     * Slip, TERMASUK yang sudah diretur — berbeda dari muatan lama yang hanya membawa yang
+     * terbuka. Yang terbuka menjawab "apa yang masih tertinggal di toko"; yang ini menjawab
+     * "apa yang terjadi di kunjungan itu", dan slip tertutup justru bagian terbesarnya.
+     */
+    public record VisitQuotation(
+            UUID id, String docNo, UUID activityId, UUID outletId, UUID tripId,
+            String status, boolean isReturned, long subtotal, String notes,
+            LocalDateTime createdAt, String createdTz, List<VisitLine> items,
+            List<String> photoUrls) {
+    }
+
+    /**
+     * Balance, dikelompokkan per {@code (activityId, quotationId)}.
+     *
+     * <p>Baris ber-qty {@code 0/0/0} IKUT: ia pernyataan "produk ini sudah dihitung, ternyata
+     * laku habis" — berbeda dari produk yang tak pernah dihitung.</p>
+     */
+    public record VisitBalance(
+            UUID activityId, UUID quotationId, String notes, LocalDateTime createdAt,
+            String createdTz, List<VisitReturnLine> returnItems, List<String> photoUrls) {
+    }
+
+    /**
+     * Barang gratis yang diserahkan pada trip ini (24 Agu 2026), termasuk yang walk-in.
+     *
+     * <p><b>Kenapa ia ikut muatan sinkron</b> padahal FOC tak bernilai uang bagi siapa pun:
+     * alasannya sama dengan slip, balance, dan kuitansi — riwayat kunjungan di perangkat harus
+     * selamat dari ganti HP. Yang hilang bila ia absen bukan angka melainkan JAWABAN: pemilik
+     * toko yang bertanya "contoh yang kemarin itu berapa" tak bisa dijawab dari layar mana
+     * pun, dan pemberian kedua atas hal yang sama tak punya penahan.</p>
+     *
+     * <p>{@code totalValue} adalah nilai INFORMASI, bukan pendapatan (§8.4b, §14.1). Layar
+     * mobile memang tidak memajangnya sama sekali (keputusan pemilik proyek); ia dikirim
+     * supaya jalur baca yang lain tidak perlu menghitungnya ulang dari harga katalog hari ini
+     * — harga dasar berubah, dan dokumen yang sudah terbit tidak.</p>
+     *
+     * <p>{@code outletId} null pada FOC walk-in (dipaksa CHECK {@code foc_walk_in_or_outlet});
+     * {@code activityId} boleh null selama kunjungan walk-in implisit belum ada.</p>
+     */
+    public record VisitFoc(
+            UUID id, String docNo, UUID activityId, UUID outletId, UUID tripId,
+            boolean isWalkIn, String reason, long totalValue, String notes,
+            LocalDateTime givenAt, String createdTz, List<VisitLine> items,
+            List<String> photoUrls) {
+    }
+
+    /** Baris slip. Harga adalah SNAPSHOT saat dokumen terbit, bukan harga hari ini. */
+    public record VisitLine(UUID productId, int qty, long unitPrice, long subtotal) {
+    }
+
+    /** Baris balance, per kondisi. */
+    public record VisitReturnLine(UUID productId, int qtyGood, int qtyObbf, int qtySpoiled) {
+    }
+
+    /**
+     * Kuitansi LAPANGAN trip ini (24 Agu 2026) — termasuk yang sudah di-{@code VOID}.
+     *
+     * <p>Yang batal ikut karena perangkat harus bisa BERHENTI mengaku sebuah tagihan sudah
+     * dibayar; kuitansi batal yang dihilangkan dari muatan meninggalkan perangkat dengan
+     * keadaan lama tanpa satu pun tanda bahwa keadaan itu sudah dicabut.</p>
+     *
+     * <p>{@code activityId} boleh null — kuitansi yang dicatat lewat menu pembayaran di luar
+     * kunjungan. Kuitansi KANTOR tak pernah muncul di sini sama sekali: ia tak punya trip.</p>
+     */
+    public record VisitReceipt(
+            UUID id, String docNo, UUID activityId, UUID outletId, UUID tripId,
+            long totalAmount, long cashAmount, long transferAmount, String transferRef,
+            String notes, LocalDateTime receivedAt, String createdTz, String status,
+            List<VisitAllocation> allocations, List<String> evidenceUrls) {
+    }
+
+    /**
+     * Ke mana uang sebuah kuitansi pergi — dikirim, bukan disimpulkan perangkat.
+     *
+     * <p>Satu kuitansi bisa menutup beberapa tagihan (FIFO tertua lebih dulu), dan perangkat
+     * yang membagi sendiri totalnya akan menghasilkan pembagian yang berbeda dari catatan
+     * kantor — pada dokumen yang justru dibacakan ke pemilik toko.</p>
+     *
+     * <p><b>{@code invoiceDocNo} ikut sejak 25 Agu 2026.</b> Tanpanya riwayat pembayaran di
+     * perangkat cuma bisa menulis "Tagihan belum bernomor" untuk kuitansi yang justru SUDAH
+     * tersinkron. Menebaknya dari cache tagihan tak bisa: yang sudah LUNAS berhenti ikut
+     * {@code outstandingInvoices}, dan justru tagihan lunas itulah yang paling sering muncul
+     * di riwayat pembayaran. {@code null} bila tagihannya sudah tak ada — nomor karangan akan
+     * dibacakan sales ke pemilik toko lalu tidak cocok dengan apa pun di kantor.</p>
+     */
+    public record VisitAllocation(UUID invoiceId, String invoiceDocNo, long allocatedAmount) {
     }
 }

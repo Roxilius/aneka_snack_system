@@ -17,8 +17,27 @@ import java.util.UUID;
 public record BalanceStockRequest(
         @NotNull UUID activityId,
         @NotNull UUID quotationId,
+        /*
+         * Id invoice DARI KLIEN, dan boleh null. Alasannya sama dengan `invoiceId` pada
+         * pembuatan slip: kuitansi atas outlet yang membayar di tempat menunjuk
+         * `selectedInvoiceIds`, dan tanpa id yang sudah dipegang perangkat, kuitansi itu
+         * mustahil diantrekan selagi sales offline.
+         *
+         * Null pada slip DIRECT SALE, yang memang tidak menerbitkan invoice saat di-balance.
+         * Yang memutuskan terbit atau tidak adalah STATUS slipnya, bukan ada-tidaknya nilai
+         * ini -- klien yang selalu mengirimnya tetap benar.
+         */
+        UUID invoiceId,
         @NotEmpty @Valid List<ReturnItem> returnItems,
-        String notes
+        String notes,
+        /**
+         * Foto bukti perhitungan di rak — <b>OPSIONAL</b> (keputusan pemilik proyek,
+         * 24 Agu 2026), alasan yang sama dengan {@code CreateQuotationRequest.photoUrls}.
+         *
+         * <p>Berisi URL hasil {@code POST /files/presign} ber-{@code kind=BALANCE} (§17);
+         * URL di luar itu ditolak 400 {@code FILE_URL_INVALID}.</p>
+         */
+        List<String> photoUrls
 ) {
 
     public record ReturnItem(

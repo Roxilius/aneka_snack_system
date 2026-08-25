@@ -6,9 +6,11 @@ import com.anekasnack.master.client.ProductClientResponse;
 import com.anekasnack.sales.entity.Invoice;
 import com.anekasnack.sales.entity.Quotation;
 import com.anekasnack.sales.entity.QuotationItem;
+import com.anekasnack.sales.entity.QuotationPhoto;
 import com.anekasnack.sales.model.QuotationResponse;
 import com.anekasnack.sales.repository.InvoiceRepository;
 import com.anekasnack.sales.repository.QuotationItemRepository;
+import com.anekasnack.sales.repository.QuotationPhotoRepository;
 import com.anekasnack.sales.repository.QuotationRepository;
 import com.anekasnack.sales.service.QuotationQueryService;
 import com.anekasnack.sales.service.support.SalesLabeler;
@@ -34,15 +36,19 @@ public class QuotationQueryServiceImpl implements QuotationQueryService {
 
     private final QuotationRepository quotationRepository;
     private final QuotationItemRepository quotationItemRepository;
+    private final QuotationPhotoRepository quotationPhotoRepository;
     private final InvoiceRepository invoiceRepository;
     private final SalesLabeler labeler;
 
     @Override
     @Transactional(readOnly = true)
     public PageResponse<QuotationResponse> listQuotations(UUID activityId, UUID tripId,
+                                                          UUID outletId, Boolean isReturned,
                                                           Pageable pageable) {
-        SalesScope.requireAny(param("activityId", activityId), param("tripId", tripId));
-        Page<Quotation> page = quotationRepository.search(activityId, tripId, pageable);
+        SalesScope.requireAny(param("activityId", activityId), param("tripId", tripId),
+                param("outletId", outletId));
+        Page<Quotation> page = quotationRepository.search(activityId, tripId, outletId,
+                isReturned, pageable);
         List<UUID> quotationIds = page.getContent().stream().map(Quotation::getId).toList();
 
         // `in ()` kosong bukan SQL yang sah — halaman tanpa quotation berhenti di sini.
@@ -73,10 +79,19 @@ public class QuotationQueryServiceImpl implements QuotationQueryService {
                 .collect(Collectors.toSet());
         Map<UUID, ProductClientResponse> products = labeler.products(productIds);
 
+        // Foto bukti sehalaman sekaligus (24 Agu 2026) — anti N+1, alasan yang sama dengan
+        // item dan invoice di atasnya.
+        Map<UUID, List<String>> photosByQuotation = quotationIds.isEmpty() ? Map.of()
+                : quotationPhotoRepository.findByQuotationIdIn(quotationIds).stream()
+                        .collect(Collectors.groupingBy(photo -> photo.getQuotation().getId(),
+                                Collectors.mapping(QuotationPhoto::getPhotoUrl,
+                                        Collectors.toList())));
+
         return PageResponses.from(page.map(q -> toQuotationResponse(
                 q,
                 itemsByQuotation.getOrDefault(q.getId(), List.of()),
                 invoiceByQuotation.get(q.getId()),
+                photosByQuotation.getOrDefault(q.getId(), List.of()),
                 products)));
     }
 
@@ -100,11 +115,12 @@ public class QuotationQueryServiceImpl implements QuotationQueryService {
      */
     private static QuotationResponse toQuotationResponse(
             Quotation quotation, List<QuotationItem> items, Invoice invoice,
-            Map<UUID, ProductClientResponse> products) {
+            List<String> photoUrls, Map<UUID, ProductClientResponse> products) {
         return new QuotationResponse(
                 quotation.getId(), quotation.getDocNo(),
                 quotation.getActivity() == null ? null : quotation.getActivity().getId(),
                 quotation.getOutletId(), quotation.getTripId(),
+                quotation.getCustomerName(), quotation.getCustomerPhone(),
                 quotation.isWalkIn(), quotation.getStatus(), quotation.isReturned(),
                 quotation.getSubtotal(), quotation.getNotes(), quotation.getCreatedAt(),
                 items.stream()
@@ -119,6 +135,7 @@ public class QuotationQueryServiceImpl implements QuotationQueryService {
                 invoice == null ? null : new QuotationResponse.InvoiceSummary(
                         invoice.getId(), invoice.getDocNo(),
                         invoice.getTotalAmount(), invoice.getStatus()),
+                photoUrls,
                 quotation.getCreatedTz());
     }
 }

@@ -18,7 +18,9 @@ import { Text } from "@/src/shared/ui/Text";
 import type { Tone } from "@/src/shared/ui/tone";
 import { runSync } from "@/src/sync/engine";
 import { labelEntitas } from "../entity-labels";
-import { batalkanMutasi, cobaLagiMutasi } from "../mutations";
+import { groupEntries, groupOf } from "../queue-groups";
+import type { VisitCard, VisitQueue, VisitStepStatus } from "../visit-queue";
+import { batalkanMutasi, cobaLagiMutasi, DependentMutationsError } from "../mutations";
 import { ringkasPayload } from "../payload-summary";
 import {
   useLastSyncedAt,
@@ -26,6 +28,7 @@ import {
   useNeedsReviewOutbox,
   usePendingOutbox,
   useSedangPush,
+  useVisitQueue,
 } from "../hooks";
 
 /**
@@ -78,10 +81,10 @@ export function SyncScreen() {
    * untuk setiap entri antrean — pola yang sama sudah ditulis alasannya di layar Cargo.
    */
   const namaProduk = useNamaProduk();
+  const kunjungan = useVisitQueue();
 
   const [berjalan, setBerjalan] = useState(false);
   const [hasil, setHasil] = useState<Hasil | null>(null);
-  const [rincianTerbuka, setRincianTerbuka] = useState(false);
 
   /*
    * Pagar konkurensi dipasang di LAYAR, bukan di usecase: `core/` dilarang mengimpor
@@ -131,7 +134,7 @@ export function SyncScreen() {
         pesan: `${label} dibatalkan dan dihapus dari perangkat ini. Bila catatannya masih dibutuhkan, catat ulang sekarang lewat layar asalnya.`,
       });
     } catch (err) {
-      setAksi({ tone: "danger", pesan: pesanGalat(err) });
+      setAksi({ tone: "danger", pesan: pesanGalat(err, [...pending, ...macet], namaProduk) });
     } finally {
       setKonfirmasi(null);
     }
@@ -146,7 +149,7 @@ export function SyncScreen() {
     try {
       cobaLagiMutasi(entry.clientId);
     } catch (err) {
-      setAksi({ tone: "danger", pesan: pesanGalat(err) });
+      setAksi({ tone: "danger", pesan: pesanGalat(err, [...pending, ...macet], namaProduk) });
       return;
     }
     setAksi({
@@ -211,22 +214,12 @@ export function SyncScreen() {
             jumlah={pending.length}
             nada={pending.length > 0 ? "warning" : "netral"}
             pemisah={false}
-            onTekan={pending.length > 0 ? () => setRincianTerbuka((buka) => !buka) : undefined}
-            terbuka={rincianTerbuka}
             keterangan={
               pending.length > 0
-                ? "Terkirim sendiri begitu ada jaringan. Buka daftarnya bila ada yang salah catat dan perlu dibatalkan."
+                ? "Terkirim sendiri begitu ada jaringan. Rinciannya di bawah, dikelompokkan menurut jenis pekerjaannya."
                 : "Semua yang dicatat di perangkat ini sudah sampai ke server."
             }
           />
-          {rincianTerbuka && pending.length > 0 ? (
-            <DaftarMenunggu
-              entries={pending}
-              namaProduk={namaProduk}
-              sibuk={sibuk}
-              onBatalkan={setKonfirmasi}
-            />
-          ) : null}
           <BarisAntrean
             icon="alert-triangle"
             label="Berhenti mencoba"
@@ -255,15 +248,19 @@ export function SyncScreen() {
         ) : null}
       </View>
 
-      {macet.length > 0 ? (
-        <DaftarMacet
-          entries={macet}
-          namaProduk={namaProduk}
-          sibuk={sibuk}
-          onBatalkan={setKonfirmasi}
-          onCobaLagi={(entry) => void cobaLagi(entry)}
-        />
-      ) : null}
+      {/*
+       * Rincian antrean, DIPILAH menurut jenis pekerjaannya (22 Agu 2026) — sebelumnya satu
+       * daftar datar terurut waktu, tempat lima dokumen satu kunjungan berselang-seling
+       * dengan biaya trip dan penitipan yang kebetulan dicatat di antaranya.
+       */}
+      <RincianAntrean
+        kunjungan={kunjungan}
+        sisa={[...pending, ...macet].filter((entry) => groupOf(entry.entity) !== "VISIT")}
+        namaProduk={namaProduk}
+        sibuk={sibuk}
+        onBatalkan={setKonfirmasi}
+        onCobaLagi={(entry) => void cobaLagi(entry)}
+      />
 
       <Keterangan mode={env.useMock} />
 
@@ -286,8 +283,37 @@ export function SyncScreen() {
   );
 }
 
-/** Galat usecase sudah berbahasa Indonesia; sisanya tidak boleh bocor mentah ke layar. */
-function pesanGalat(err: unknown): string {
+/**
+ * Galat usecase sudah berbahasa Indonesia; sisanya tidak boleh bocor mentah ke layar.
+ *
+ * Penolakan karena ADA YANG MENUNJUK dokumen ini disebut ISInya, bukan cacahnya. `core`
+ * sengaja hanya menyerahkan daftar `clientId` — peringkas yang bisa menuliskannya dengan
+ * bahasa pencatatnya ("Hitung sisa titipan — 3 produk") hidup di sini, dan sebuah usecase
+ * yang mengimpornya akan menembus batas lapisan demi satu kalimat. Tanpa penyebutan itu,
+ * sales harus menebak entri mana yang harus dibatalkan lebih dulu di antrean berisi enam
+ * baris berlabel mirip.
+ */
+function pesanGalat(
+  err: unknown,
+  antrean: OutboxEntry[],
+  namaProduk: (productId: string) => string,
+): string {
+  if (err instanceof DependentMutationsError) {
+    const penghalang = err.blockerClientIds
+      .map((clientId) => antrean.find((entry) => entry.clientId === clientId))
+      .filter((entry): entry is OutboxEntry => entry !== undefined)
+      .map((entry) => {
+        const ringkasan = ringkasPayload(entry, namaProduk);
+        return ringkasan
+          ? `• ${labelEntitas(entry.entity)} — ${ringkasan}`
+          : `• ${labelEntitas(entry.entity)}`;
+      });
+    return [
+      "Belum bisa dibatalkan — mutasi berikut masih menunjuk catatan ini:",
+      penghalang.join("\n"),
+      "Batalkan mutasi itu lebih dulu (urut dari yang paling akhir dicatat), lalu kembali ke sini.",
+    ].join("\n\n");
+  }
   return err instanceof Error && err.message
     ? err.message
     : "Gagal memproses entri ini. Coba lagi setelah sinkronisasi selesai.";
@@ -423,43 +449,47 @@ function TombolBaris({
 }
 
 /**
- * Rincian antrean yang MENUNGGU — dibuka dengan menekan barisnya.
+ * Daftar entri di dalam sebuah bagian — satu bentuk untuk yang MENUNGGU maupun yang MACET.
  *
- * Angka saja menjawab "berapa", bukan "apa". Sales yang melihat "3 menunggu terkirim" tidak
- * bisa tahu apakah yang tertahan itu biaya solar yang baru dicatat atau penitipan barang di
- * loket, dan keduanya menuntut tindakan yang berbeda bila ternyata tak kunjung terkirim.
+ * Sebelumnya keduanya punya komponennya sendiri di dua tempat berbeda di layar. Itu masuk
+ * akal selama antrean disajikan datar; begitu antrean dipilah per jenis pekerjaan, memisah
+ * keduanya berarti satu kunjungan bisa muncul di dua tempat sekaligus — sekali di kartunya,
+ * sekali lagi di daftar macet — dan sales harus menyadari sendiri bahwa itu catatan yang sama.
  *
- * Sengaja TIDAK ditampilkan terus-menerus: pada hari normal antrean ini kosong atau berisi
- * satu-dua baris yang akan hilang sendiri, dan daftar yang selalu terbuka menarik perhatian
- * ke sesuatu yang justru tidak menuntut apa-apa.
- *
- * Isinya menjorok sejauh lebar lencana baris induknya (32 px + jarak 14 px) sehingga
- * terbaca sebagai RINCIAN baris di atasnya, bukan sebagai daftar ketiga yang berdiri
- * sendiri di dalam kartu yang sama.
- *
- * **Hanya Batalkan yang ditawarkan di sini, tanpa Coba lagi.** Entri `pending` memang sudah
- * akan dicoba sendiri pada siklus berikutnya; tombol yang menjanjikan sesuatu yang toh
- * terjadi tanpa ditekan hanya membuat sales mengira antreannya macet.
+ * Perbedaan keduanya tetap DIPAJANG, hanya tidak lagi lewat pemisahan tempat: yang macet
+ * membawa lencana merah, keterangan galat terakhir dari server, dan tombol **Coba lagi**.
+ * Yang menunggu tidak mendapat tombol itu — ia memang akan dicoba sendiri pada siklus
+ * berikutnya, dan tombol yang menjanjikan sesuatu yang toh terjadi membuat sales mengira
+ * antreannya macet.
  */
-function DaftarMenunggu({
+function DaftarEntri({
   entries,
   namaProduk,
   sibuk,
   onBatalkan,
+  onCobaLagi,
 }: {
   entries: OutboxEntry[];
   namaProduk: (productId: string) => string;
   sibuk: boolean;
   onBatalkan: (entry: OutboxEntry) => void;
+  onCobaLagi: (entry: OutboxEntry) => void;
 }) {
   return (
-    <View style={{ paddingLeft: 46 }} className="gap-0 pb-1">
+    <View className="gap-0">
       {entries.map((e, i) => {
         const ringkasan = ringkasPayload(e, namaProduk);
+        const macet = e.status === "needs_review";
         return (
           <View key={e.clientId} className={cn("gap-2 py-2.5", i > 0 && "border-border border-t")}>
             <View className="flex-row items-start gap-2.5">
-              <View className="mt-1.5 h-1.5 w-1.5 rounded-full bg-decor" />
+              {macet ? (
+                <View className="mt-0.5">
+                  <IconBadge icon="alert-triangle" tone="danger" size="sm" />
+                </View>
+              ) : (
+                <View className="mt-1.5 h-1.5 w-1.5 rounded-full bg-decor" />
+              )}
               <View className="flex-1 gap-0.5">
                 <Text size="sm" className="font-medium text-foreground">
                   {labelEntitas(e.entity)}
@@ -478,101 +508,47 @@ function DaftarMenunggu({
                       bukan aplikasinya yang diam. */}
                   {e.attempts > 0 ? ` · ${e.attempts} kali dicoba` : ""}
                 </Text>
-              </View>
-            </View>
 
-            <View className="flex-row pl-4">
-              <TombolBaris
-                icon="trash-2"
-                label="Batalkan"
-                nada="danger"
-                mati={sibuk}
-                onPress={() => onBatalkan(e)}
-              />
-            </View>
-          </View>
-        );
-      })}
-    </View>
-  );
-}
+                {/*
+                  Entri yang DITAHAN menyebut sebabnya. Ia menunggu dokumen sebelumnya
+                  terkirim, dan mencobanya sekarang pasti ditolak — jadi ia sengaja tidak
+                  dicoba, dan jatah percobaannya utuh.
 
-/**
- * Rincian yang macet. Menyebut ENTITAS dan ISINYA, bukan endpoint mentahnya — yang membaca
- * layar ini adalah sales, dan "POST /expenses" tak memberitahunya catatan mana yang perlu
- * diketik ulang. `lastError` tetap dipajang karena admin yang ditelepon sales membutuhkannya,
- * dan tidak ada tempat lain untuk melihatnya.
- *
- * `lastError` duduk di dalam kotak bernada bahaya alih-alih sebagai baris merah yang
- * melayang: ia satu-satunya teks di layar ini yang BUKAN bahasa manusia, dan kotaknya
- * mengatakan itu — yang di dalamnya untuk dibacakan ke admin, bukan untuk ditindaklanjuti
- * sendiri.
- *
- * Di sinilah **kedua** tombol ditawarkan. Entri yang menyerah setelah lima percobaan tidak
- * selalu cacat: lima kegagalan berturut-turut di ruas jalan tanpa sinyal adalah keadaan yang
- * dirancang untuk terjadi, dan Coba lagi mengisi ulang jatah percobaannya tanpa mengganti
- * `idempotencyKey` — kunci yang sama itulah yang mencegah entri yang ternyata SUDAH diterima
- * melahirkan dokumen kedua.
- */
-function DaftarMacet({
-  entries,
-  namaProduk,
-  sibuk,
-  onBatalkan,
-  onCobaLagi,
-}: {
-  entries: OutboxEntry[];
-  namaProduk: (productId: string) => string;
-  sibuk: boolean;
-  onBatalkan: (entry: OutboxEntry) => void;
-  onCobaLagi: (entry: OutboxEntry) => void;
-}) {
-  return (
-    <View className="gap-2">
-      <SectionTitle
-        judul="Rincian yang berhenti mencoba"
-        keterangan="Coba lagi bila penyebabnya sudah berlalu — sinyal putus, misalnya. Bila catatannya memang salah, batalkan dulu di sini lalu catat ulang lewat layar asalnya; mencatat ulang tanpa membatalkan yang lama membuat keduanya terkirim. Keterangan di bawah untuk dibacakan ke admin."
-      />
-      {entries.map((e) => {
-        const ringkasan = ringkasPayload(e, namaProduk);
-        return (
-          <Card key={e.clientId} className="gap-3">
-            <View className="flex-row items-start gap-3.5">
-              <IconBadge icon="alert-triangle" tone="danger" size="sm" />
-              <View className="flex-1 gap-0.5">
-                <Text size="base" className="font-semibold text-foreground">
-                  {labelEntitas(e.entity)}
-                </Text>
-                {ringkasan ? (
-                  <Text size="sm" className="text-foreground/80">
-                    {ringkasan}
+                  Tanpa kalimat ini, entri yang diam di antrean terbaca sebagai antrean yang
+                  macet: sales akan membatalkannya lalu mencatat ulang, persis yang tak perlu
+                  terjadi sebab ia berangkat sendiri begitu induknya sampai.
+                */}
+                {!macet && e.lastError ? (
+                  <Text size="xs" className="text-warning-strong">
+                    {e.lastError}
                   </Text>
                 ) : null}
-                <Text size="xs" className="text-muted-foreground">
-                  {formatDateTime(e.createdAt)} · {e.attempts} kali percobaan
-                </Text>
               </View>
             </View>
 
-            {e.lastError ? (
-              <View className="rounded-xl bg-danger-soft p-3">
+            {/* Galat terakhir dari server dipajang APA ADANYA — ia untuk dibacakan ke admin,
+                dan meringkasnya membuang justru bagian yang bisa ditindaklanjuti. */}
+            {macet && e.lastError ? (
+              <View className="ml-4 rounded-xl bg-danger-soft p-3">
                 <Text size="xs" className="text-danger-strong">
                   {e.lastError}
                 </Text>
               </View>
             ) : null}
 
-            <View className="flex-row gap-2">
-              <View className="flex-1">
-                <TombolBaris
-                  icon="refresh-cw"
-                  label="Coba lagi"
-                  nada="primary"
-                  mati={sibuk}
-                  onPress={() => onCobaLagi(e)}
-                />
-              </View>
-              <View className="flex-1">
+            <View className="flex-row gap-2 pl-4">
+              {macet ? (
+                <View className="flex-1">
+                  <TombolBaris
+                    icon="refresh-cw"
+                    label="Coba lagi"
+                    nada="primary"
+                    mati={sibuk}
+                    onPress={() => onCobaLagi(e)}
+                  />
+                </View>
+              ) : null}
+              <View className={macet ? "flex-1" : ""}>
                 <TombolBaris
                   icon="trash-2"
                   label="Batalkan"
@@ -582,7 +558,7 @@ function DaftarMacet({
                 />
               </View>
             </View>
-          </Card>
+          </View>
         );
       })}
     </View>
@@ -604,5 +580,166 @@ function Keterangan({ mode }: { mode: boolean }) {
           : "Mode ONLINE: data berasal dari server Aneka Snack."}
       </Text>
     </View>
+  );
+}
+
+/**
+ * Rincian antrean, dipilah menurut jenis pekerjaannya.
+ *
+ * Kunjungan berdiri lebih dulu dan berbentuk KARTU BERLANGKAH, bukan daftar entri: ia
+ * satu-satunya golongan yang dokumennya saling menunjuk, dan urutan itulah yang menentukan
+ * apa yang boleh dibatalkan lebih dulu. Golongan lain berdiri sendiri-sendiri, jadi daftar
+ * biasa sudah menjawab pertanyaan tentangnya.
+ */
+function RincianAntrean({
+  kunjungan,
+  sisa,
+  namaProduk,
+  sibuk,
+  onBatalkan,
+  onCobaLagi,
+}: {
+  kunjungan: VisitQueue;
+  sisa: OutboxEntry[];
+  namaProduk: (productId: string) => string;
+  sibuk: boolean;
+  onBatalkan: (entry: OutboxEntry) => void;
+  onCobaLagi: (entry: OutboxEntry) => void;
+}) {
+  const golongan = groupEntries(sisa);
+  const adaKunjungan = kunjungan.cards.length > 0 || kunjungan.lainnya.length > 0;
+  if (!adaKunjungan && golongan.length === 0) return null;
+
+  return (
+    <>
+      {adaKunjungan ? (
+        <View className="gap-2">
+          <SectionTitle
+            judul="Kunjungan outlet"
+            keterangan="Satu kartu = satu kunjungan. Titik-titiknya menunjukkan sudah sampai langkah mana catatan kunjungan itu terkirim."
+          />
+          {kunjungan.cards.map((kartu) => (
+            <KartuKunjungan
+              key={kartu.activityId}
+              kartu={kartu}
+              namaProduk={namaProduk}
+              sibuk={sibuk}
+              onBatalkan={onBatalkan}
+              onCobaLagi={onCobaLagi}
+            />
+          ))}
+          {/*
+            Entri kunjungan yang tak tertaut kunjungan trip berjalan — kunjungan trip lama
+            yang belum sempat terkirim. Tetap dipajang: entri yang hilang dari layar terbaca
+            sebagai entri yang sudah sampai.
+          */}
+          {kunjungan.lainnya.length > 0 ? (
+            <Card className="gap-0 py-1">
+              <Text size="xs" className="px-1 pt-1 text-hint">
+                Dari kunjungan di luar trip yang sedang berjalan
+              </Text>
+              <DaftarEntri
+                entries={kunjungan.lainnya}
+                namaProduk={namaProduk}
+                sibuk={sibuk}
+                onBatalkan={onBatalkan}
+                onCobaLagi={onCobaLagi}
+              />
+            </Card>
+          ) : null}
+        </View>
+      ) : null}
+
+      {golongan.map((bagian) => (
+        <View key={bagian.id} className="gap-2">
+          <SectionTitle judul={bagian.label} />
+          <Card className="gap-0 py-1">
+            <DaftarEntri
+              entries={bagian.entries}
+              namaProduk={namaProduk}
+              sibuk={sibuk}
+              onBatalkan={onBatalkan}
+              onCobaLagi={onCobaLagi}
+            />
+          </Card>
+        </View>
+      ))}
+    </>
+  );
+}
+
+const WARNA_LANGKAH: Record<VisitStepStatus, { titik: string; teks: string }> = {
+  terkirim: { titik: "bg-success", teks: "text-success" },
+  mengantre: { titik: "bg-warning", teks: "text-warning" },
+  macet: { titik: "bg-danger", teks: "text-danger" },
+  belum: { titik: "bg-decor", teks: "text-hint" },
+};
+
+/**
+ * Satu kunjungan: outlet, kemajuan enam langkahnya, lalu entri yang belum terkirim.
+ *
+ * Jam check-in ikut dipajang karena satu outlet boleh dikunjungi lebih dari sekali dalam
+ * satu trip — dua kartu bernama sama tanpa pembeda menuntut sales menebak yang mana.
+ */
+function KartuKunjungan({
+  kartu,
+  namaProduk,
+  sibuk,
+  onBatalkan,
+  onCobaLagi,
+}: {
+  kartu: VisitCard;
+  namaProduk: (productId: string) => string;
+  sibuk: boolean;
+  onBatalkan: (entry: OutboxEntry) => void;
+  onCobaLagi: (entry: OutboxEntry) => void;
+}) {
+  return (
+    <Card className="gap-3">
+      <View className="flex-row items-start gap-3">
+        <IconBadge icon="map-pin" tone={kartu.macet > 0 ? "danger" : "warning"} size="sm" />
+        <View className="flex-1 gap-0.5">
+          <Text size="sm" className="font-semibold text-foreground">
+            {kartu.outletName}
+          </Text>
+          <Text size="xs" className="text-muted-foreground">
+            {kartu.checkInAt ? `Check-in ${formatDateTime(kartu.checkInAt)}` : "Waktu check-in tak tercatat"}
+          </Text>
+        </View>
+      </View>
+
+      {/*
+        Enam titik berlabel, bukan bilah kemajuan berpersen: langkah kunjungan tidak
+        dikerjakan berurutan wajib (balance & swap opsional), jadi "60% selesai" akan
+        mengaku tahu sesuatu yang tidak diketahui siapa pun.
+      */}
+      <View className="flex-row flex-wrap gap-x-3 gap-y-2">
+        {kartu.steps.map((langkah) => {
+          const warna = WARNA_LANGKAH[langkah.status];
+          return (
+            <View key={langkah.label} className="flex-row items-center gap-1.5">
+              <View className={cn("h-2 w-2 rounded-full", warna.titik)} />
+              <Text size="xs" className={warna.teks}>
+                {langkah.label}
+              </Text>
+            </View>
+          );
+        })}
+      </View>
+
+      <Text size="xs" className="text-hint">
+        {kartu.macet > 0
+          ? `${formatNumber(kartu.macet)} berhenti mencoba${kartu.menunggu > 0 ? ` · ${formatNumber(kartu.menunggu)} menunggu` : ""}`
+          : `${formatNumber(kartu.menunggu)} menunggu terkirim`}
+      </Text>
+
+      <DaftarEntri
+        entries={kartu.entries}
+        namaProduk={namaProduk}
+        sibuk={sibuk}
+        onBatalkan={onBatalkan}
+        onCobaLagi={onCobaLagi}
+      />
+    </Card>
   );
 }

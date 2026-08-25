@@ -4,7 +4,7 @@ import { outboxDao } from "@/src/db/dao";
 import { useLiveQuery } from "@/src/db/reactive";
 import type { PenyegaranLapangan } from "@/src/shared/lib/field-refresh";
 import { runSync } from "./engine";
-import { refreshFieldData } from "./field";
+import { refreshFieldData, refreshOutletDocuments } from "./field";
 
 /** Jalankan sync saat konektivitas kembali online (pemicu netinfo). */
 export function useAutoSync(enabled: boolean): void {
@@ -77,4 +77,23 @@ export function useFieldRefresh(): PenyegaranLapangan {
   }, [refresh]);
 
   return { refreshing, error, refresh };
+}
+
+/**
+ * Tarik dokumen milik satu outlet saat layar kunjungannya dibuka.
+ *
+ * Ada di `src/sync/` dengan alasan yang sama seperti {@link useFieldRefresh}: orkestratornya
+ * mengimpor `features/*`, jadi fitur tidak boleh menunjuk balik ke sana. Layar menerimanya
+ * sebagai PROP dari route.
+ *
+ * Menyegarkan SEKALI saat outletnya berganti, bukan terus-menerus: slip terbuka berubah
+ * hanya karena sales sendiri yang mengubahnya, dan mutasi itu sudah menulis cache secara
+ * optimistic.
+ */
+export function useOutletDocuments(outletId: string | null): void {
+  useEffect(() => {
+    if (!outletId) return;
+    // Kegagalan sengaja diabaikan — lihat catatan di `refreshOutletDocuments`.
+    void refreshOutletDocuments(outletId).catch(() => undefined);
+  }, [outletId]);
 }

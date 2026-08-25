@@ -136,9 +136,11 @@ erDiagram
     outlets ||--o{ activities : visited
     activities ||--o{ activity_photos : has
     activities ||--o{ activity_stock_returns : has
+    activities ||--o{ balance_stock_photos : has
     activities ||--o{ quotations : creates
 
     quotations ||--o{ quotation_items : has
+    quotations ||--o{ quotation_photos : has
     quotations ||--|| invoices : becomes
     invoices ||--o{ invoice_items : has
 
@@ -747,12 +749,43 @@ CREATE TABLE activity_stock_returns (
     qty_obbf        INTEGER NOT NULL DEFAULT 0 CHECK (qty_obbf >= 0),
     qty_spoiled     INTEGER NOT NULL DEFAULT 0 CHECK (qty_spoiled >= 0),
     notes           TEXT,
-    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
-    CHECK (qty_good + qty_obbf + qty_spoiled > 0)
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+    -- CHECK (qty_good + qty_obbf + qty_spoiled > 0) DICABUT 23 Agu 2026.
+    --
+    -- Service menulis satu baris untuk SETIAP produk di slip, termasuk yang laku HABIS —
+    -- barisnya 0/0/0. Constraint lama menolaknya, sehingga setiap balance dengan minimal
+    -- satu produk terjual habis gagal seluruhnya: kasus paling lazim di lapangan.
+    --
+    -- Baris nol memang harus ada: ia pernyataan "sudah dihitung, ternyata habis" — berbeda
+    -- dari produk yang tak pernah dihitung, dan pembedaan itulah yang menopang aturan
+    -- "yang tak dihitung ditagihkan penuh". Ketiga qty tetap dijaga >= 0 masing-masing.
 );
 
 CREATE INDEX idx_activity_stock_returns_activity ON activity_stock_returns(activity_id);
 CREATE INDEX idx_activity_stock_returns_quotation ON activity_stock_returns(quotation_id);
+
+-- Foto bukti perhitungan sisa titipan (24 Agu 2026) — OPSIONAL.
+--
+-- Kuncinya BERPASANGAN (`activity_id`, `quotation_id`), bukan satu id dokumen, dan itu
+-- konsekuensi langsung dari bentuk tabel di atasnya: balance stock TIDAK punya baris dokumen
+-- sendiri. Satu balance adalah sekumpulan baris `activity_stock_returns` yang dikelompokkan
+-- per (kunjungan, slip). Menggantungkan foto pada salah satu baris produknya akan membuat foto
+-- rak menempel pada produk yang kebetulan terdaftar pertama, dan ikut hilang bila produk itu
+-- kelak dikeluarkan dari perhitungan.
+--
+-- Tanpa FK ke `quotations`: kolom `quotation_id` di tabel induknya pun tanpa constraint, dan
+-- foto tidak boleh punya syarat yang lebih ketat daripada dokumen yang difotonya.
+CREATE TABLE balance_stock_photos (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    activity_id     UUID NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+    quotation_id    UUID,
+    photo_url       VARCHAR(500) NOT NULL,
+    caption         VARCHAR(200),
+    captured_at     TIMESTAMP NOT NULL DEFAULT NOW(),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_balance_stock_photos_doc ON balance_stock_photos(activity_id, quotation_id);
 ```
 
 ### 3.7 Sales: Quotation, Invoice, Receipt
@@ -795,6 +828,22 @@ CREATE TABLE quotation_items (
 
 CREATE INDEX idx_quotation_items_quotation ON quotation_items(quotation_id);
 
+-- Foto bukti barang yang diserahkan lewat slip (24 Agu 2026) — OPSIONAL.
+--
+-- Opsional dengan sengaja, berbeda dari `foc_photos` yang wajib: slip adalah dokumen yang SAH
+-- tanpa foto, dan mewajibkannya berarti barang yang benar-benar diserahkan tidak tercatat sama
+-- sekali hanya karena kamera perangkat bermasalah.
+CREATE TABLE quotation_photos (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    quotation_id    UUID NOT NULL REFERENCES quotations(id) ON DELETE CASCADE,
+    photo_url       VARCHAR(500) NOT NULL,
+    caption         VARCHAR(200),
+    captured_at     TIMESTAMP NOT NULL DEFAULT NOW(),
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_quotation_photos_quotation ON quotation_photos(quotation_id);
+
 CREATE TABLE invoices (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- IN-MMyy-NNNNNN
@@ -834,6 +883,13 @@ CREATE TABLE receipts (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- OR-MMyy-NNNNNN
     outlet_id       UUID REFERENCES outlets(id),                  -- nullable jika walk-in
+    -- Kunjungan yang menaungi penerimaan ini (J12, 24 Agu 2026). NULLABLE, dan ketiga
+    -- keadaannya sah: kuitansi yang dicatat DI DALAM kunjungan mengisinya; yang dicatat
+    -- lewat menu pembayaran di luar kunjungan tidak; dan kuitansi KANTOR memang tak pernah
+    -- punya trip, apalagi kunjungan. Dipakai layar mobile untuk memajang kembali "apa yang
+    -- terjadi di kunjungan itu" — pertanyaan yang tak bisa dijawab `trip_id` saja, sebab
+    -- satu trip memuat belasan kunjungan.
+    activity_id     UUID REFERENCES activities(id),
     -- NULLABLE sejak 15 Agu 2026: NULL berarti penerimaan ini TIDAK LAHIR DARI TRIP —
     -- outlet mentransfer ke rekening owner dan owner mencatatnya di kantor
     -- (`POST /receipts/office`, API_CONTRACT §8.5a). Kolomnya dulu NOT NULL karena satu-
@@ -876,6 +932,7 @@ CREATE TABLE receipts (
 
 CREATE INDEX idx_receipts_outlet ON receipts(outlet_id, received_at);
 CREATE INDEX idx_receipts_trip ON receipts(trip_id);
+CREATE INDEX idx_receipts_activity ON receipts(activity_id);
 
 CREATE TABLE receipt_invoice_allocations (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -953,7 +1010,13 @@ CREATE INDEX idx_foc_photos_foc ON foc_photos(foc_transaction_id);
 ```
 
 **Catatan business rule (di-handle service layer):**
-- Wajib minimal 1 record `foc_photos` per `foc_transactions` (validasi di `FocService` saat create).
+- Wajib minimal 1 record `foc_photos` per `foc_transactions` (ditegakkan `CheckoutServiceImpl`,
+  400 `FOC_PHOTO_REQUIRED`) — satu-satunya tabel foto yang WAJIB. `quotation_photos` dan
+  `balance_stock_photos` opsional; alasannya di komentar DDL masing-masing.
+- `foc_items.unit_price` diisi SERVER dari `products.base_price` (24 Agu 2026), tidak pernah
+  dari body permintaan: nilai FOC adalah angka INFORMASI yang tak pernah ditagihkan ke siapa
+  pun, jadi menolak checkout demi selisihnya berarti menahan kunjungan di lapangan tanpa sebab
+  yang berarti.
 - FOC mengurangi stok van: setiap item generate `stock_movements` OUT dari van (movement_type = OUT, ref_type = baru `FOC`).
 - Karena ref_type `FOC` baru, perlu ditambah ke CHECK constraint `stock_movements.ref_type` (lihat §3.4) saat migration.
 
@@ -1602,6 +1665,10 @@ INSERT INTO permissions (resource, action, description) VALUES
   ('activity', 'cancel', 'Cancel activity'),
   ('quotation', 'create', 'Membuat quotation'),
   ('balance_stock', 'create', 'Catat balance stock & generate invoice'),
+  -- Ditambahkan 23 Agu 2026 bersama GET /balance-stock (§9.1a). Keluarga izinnya SENDIRI,
+  -- bukan menumpang `invoice:read`: menumpang membuat pencabutan akses balance kelak
+  -- mustahil tanpa ikut mencabut akses invoice.
+  ('balance_stock', 'read', 'Melihat balance stock yang sudah tercatat'),
   ('receipt', 'create', 'Catat pembayaran'),
   -- ('refund','create') & ('refund','approve') DICABUT 14 Agu 2026 (§3.9).
   ('walk_in_sale', 'create', 'Walk-in sale'),
@@ -1794,7 +1861,10 @@ db-migration/
 ├── V009__initial_trip_schema.sql
 ├── V010__seed_initial_trip_data.sql
 ├── V011__initial_sales_schema.sql
-├── V012__seed_initial_sales_data.sql
+│   -- V012 (seed sales) DIHAPUS 23 Agu 2026: seluruh dokumen penjualan kini lahir dari
+│      pengujian lewat aplikasi/API, bukan dari baris contoh. Nomornya sengaja tidak
+│      dipakai ulang — deret migrasi yang melompat lebih jujur daripada nomor yang
+│      berisi hal lain daripada yang pernah ditulis di dokumen dan changelog.
 ├── V013__initial_notification_schema.sql      -- (tanpa seed)
 ├── V014__initial_reporting_schema.sql
 ├── V015__seed_initial_reporting_data.sql

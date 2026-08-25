@@ -5,8 +5,6 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OneToOne;
@@ -32,8 +30,16 @@ import java.util.UUID;
 @NoArgsConstructor
 public class Invoice {
 
+    /**
+     * <b>DITETAPKAN, bukan digenerate Hibernate</b> (21 Agu 2026) — pola yang sama dengan
+     * {@code Activity}: dokumen ini boleh lahir OFFLINE, dan yang menunjuknya (kuitansi
+     * menunjuk invoice, balance menunjuk quotation) harus punya sesuatu untuk ditunjuk pada
+     * detik dokumennya dicatat — bukan setelah antreannya terkirim.
+     *
+     * <p>Service yang menetapkannya: id kiriman klien bila ada, {@code UUID.randomUUID()}
+     * bila tidak. Id yang sudah terpakai dibalas 409 {@code DUPLICATE_RESOURCE}.</p>
+     */
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
     @Column(name = "doc_no", nullable = false, length = 20)

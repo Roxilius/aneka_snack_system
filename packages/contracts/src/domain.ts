@@ -219,6 +219,8 @@ export const outletSchema = z.object({
   priceCodeName: z.string().nullish(),
   contactPerson: z.string().nullish(),
   contactPhone: z.string().nullish(),
+  /** Termin pembayaran (hari) — sumber `dueDate` invoice outlet ini (D3). */
+  paymentTermDays: z.number().int().nonnegative().nullish(),
   latitude: z.number().nullish(),
   longitude: z.number().nullish(),
   status: outletStatusSchema,
@@ -727,6 +729,16 @@ export const quotationSchema = z.object({
   activityId: uuidSchema.nullish(),
   outletId: uuidSchema.nullish(),
   tripId: uuidSchema.nullish(),
+  /**
+   * POTRET pembeli saat dokumen terbit — pada walk-in identitas satu-satunya, pada slip
+   * outlet salinan nama & nomor toko PADA SAAT transaksi.
+   *
+   * **Bukan nama yang berlaku sekarang.** Yang terkini datang dari pelabelan server
+   * (`outletName` di dokumen lain); kolom ini berguna justru saat pelabelan itu tak lagi
+   * bisa menjawab — outlet yang berganti nama atau sudah dihapus.
+   */
+  customerName: z.string().nullish(),
+  customerPhone: z.string().nullish(),
   isWalkIn: z.boolean().optional(),
   status: z.enum(QUOTATION_STATUSES),
   isReturned: z.boolean().optional(),
@@ -746,6 +758,12 @@ export const quotationSchema = z.object({
    */
   items: z.array(lineItemSchema).optional(),
   invoice: quotationInvoiceSummarySchema.nullish(),
+  /**
+   * Foto bukti barang yang diserahkan (24 Agu 2026) — OPSIONAL, dan `nullish` bukan
+   * `.default([])`: dokumen yang terbit SEBELUM tanggal itu memang tak punya foto, dan
+   * daftar kosong buatan tak bisa dibedakan dari "sudah dicek, memang tak ada".
+   */
+  photoUrls: z.array(z.string()).nullish(),
   createdTz: createdTzSchema,
 });
 
@@ -1426,6 +1444,289 @@ export const createExpensePayloadSchema = z.object({
   createdTz: createdTzSchema,
 });
 
+/**
+ * `POST /activities` (§7.1) — check-in kunjungan outlet.
+ *
+ * **`id` dibuat KLIEN** (keputusan 21 Agu 2026), dan itu satu-satunya skema payload di
+ * berkas ini yang begitu. Sebabnya: seluruh dokumen yang menempel pada kunjungan —
+ * quotation, checkout, swap, foto susulan — menunjuk `activityId`. Selama id-nya baru ada
+ * setelah server menjawab, tak satu pun dari mereka bisa diantrekan di lapangan tanpa
+ * sinyal, sebab tidak ada apa pun yang bisa ditunjuk.
+ */
+export const checkInPayloadSchema = z.object({
+  id: uuidSchema,
+  tripId: uuidSchema,
+  outletId: uuidSchema,
+  /**
+   * `CLOSED` = outlet tertutup saat didatangi. Kunjungan yang SAH, jadi ia langsung
+   * `COMPLETED` di server — bukan `CANCELED`, yang berarti "catatan ini keliru".
+   */
+  serviceType: z.enum(ACTIVITY_SERVICE_TYPES),
+  /**
+   * Null bila perangkat gagal mengunci GPS (R-06). Mewajibkannya menghalangi kunjungan di
+   * tempat bersinyal buruk — persis tempat yang paling sering didatangi.
+   */
+  checkInLat: z.number().nullish(),
+  checkInLng: z.number().nullish(),
+  /** Opsional — backend memakai waktu terima bila absen. */
+  checkInAt: z.string().nullish(),
+  notes: z.string().nullish(),
+  /**
+   * Foto saat TIBA, opsional (revisi FR-ACT-01b). Berisi URI lokal saat mengantre; mesin
+   * sinkron menukarnya dengan URL hasil presign sebelum dokumennya dikirim (§17.3).
+   */
+  photoUrls: z.array(z.string().min(1)).nullish(),
+  createdTz: createdTzSchema,
+});
+
+/**
+ * `POST /activities/{id}/photos` (§7.2) — foto yang diambil SESUDAH check-in. Id activity
+ * ada di URL, bukan di body.
+ *
+ * Daftar kosong DITOLAK: permintaan yang tak membawa foto tak punya arti, dan yang
+ * mengirimnya adalah bug klien — bukan sales yang memilih tidak memotret.
+ */
+export const activityPhotosPayloadSchema = z.object({
+  photoUrls: z.array(z.string().min(1)).min(1).max(10),
+  caption: z.string().nullish(),
+  capturedAt: z.string().nullish(),
+});
+
+/**
+ * `POST /quotations` (§8.1) — stock in slip: konsinyasi atau direct sale.
+ *
+ * `confirmWithInvoice` menentukan keduanya; barangnya bergerak dengan cara yang sama, yang
+ * berbeda hanya terbit-tidaknya tagihan.
+ *
+ * **`unitPrice` tetap dikirim walau server menghitung ulang** (D4). Ia yang tercetak di slip
+ * yang dipegang pemilik toko, jadi slip dan tagihan yang berselisih harus ketahuan saat sales
+ * masih berdiri di sana — bukan berminggu-minggu kemudian di layar owner.
+ */
+export const createQuotationPayloadSchema = z.object({
+  id: uuidSchema,
+  /**
+   * Id invoice yang akan terbit bila `confirmWithInvoice` true — juga dari klien (§3.1a).
+   * Tanpa itu, kuitansi atas penjualan yang sama tidak bisa diantrekan offline: ia menunjuk
+   * `selectedInvoiceIds`, dan id invoice baru ada setelah server menjawab.
+   */
+  invoiceId: uuidSchema.nullish(),
+  /** WAJIB: slip tanpa kunjungan tak bisa ditelusuri ke kedatangan siapa pun. */
+  activityId: uuidSchema,
+  outletId: uuidSchema,
+  tripId: uuidSchema,
+  items: z
+    .array(
+      z.object({
+        productId: uuidSchema,
+        qty: positiveIntSchema,
+        /** Nol SAH (barang promo); yang tak pernah sah adalah minus. */
+        unitPrice: rupiahSchema,
+      }),
+    )
+    .min(1),
+  confirmWithInvoice: z.boolean(),
+  notes: z.string().nullish(),
+  /**
+   * Foto barang yang diserahkan — OPSIONAL (keputusan pemilik proyek, 24 Agu 2026).
+   *
+   * Opsional dengan sengaja, berbeda dari foto FOC yang wajib: slip adalah dokumen yang SAH
+   * tanpa foto, dan mewajibkannya berarti barang yang benar-benar diserahkan tidak tercatat
+   * sama sekali hanya karena kamera perangkat bermasalah — di tempat yang justru paling
+   * sering bersinyal buruk.
+   *
+   * Isinya URI LOKAL saat mengantre; mesin sinkron menukarnya dengan URL hasil presign
+   * (`OUTBOX_PHOTO_FIELDS.QUOTATION`) sebelum dokumennya dikirim.
+   */
+  photoUrls: z.array(z.string()).nullish(),
+  createdTz: createdTzSchema,
+});
+
+/**
+ * `POST /balance-stock` (§9.1) — menutup satu slip: menghitung sisa di rak, mengembalikannya
+ * ke van, dan menerbitkan tagihan atas yang laku.
+ *
+ * **Ketiga qty WAJIB ada, termasuk yang nol.** Server memperlakukan produk yang tak dihitung
+ * sebagai LAKU — yakni ditagihkan — jadi field yang absen menagih outlet untuk barang yang
+ * masih ada di raknya. Nol yang tertulis berarti "sudah dihitung dan memang habis".
+ *
+ * **Tanpa `createdTz`**, satu-satunya payload mutasi yang begitu, dan itu bukan kelalaian:
+ * invoice dan mutasi stok yang lahir dari sini MEWARISI zona slip yang ditutupnya — keduanya
+ * bercerita tentang barang yang dititipkan di hari itu, bukan tentang hari perhitungannya.
+ */
+export const balanceStockPayloadSchema = z.object({
+  activityId: uuidSchema,
+  quotationId: uuidSchema,
+  /**
+   * Id invoice yang akan terbit untuk qty yang laku — dari klien, alasan yang SAMA dengan
+   * `createQuotationPayloadSchema.invoiceId` (§3.1a).
+   *
+   * Sempat tidak ada, dan itu lubang yang nyata (22 Agu 2026): balance stock adalah tempat
+   * KEDUA invoice lahir, jadi tanpa id dari klien, tagihan hasil balance hanya bisa ditunjuk
+   * setelah server menjawab. Akibatnya outlet yang membayar di tempat tak bisa dibuatkan
+   * kuitansi selama sales offline — dan sales yang seharian tanpa sinyal harus menagih
+   * besok, padahal uangnya sudah di tangan hari ini.
+   *
+   * `nullish` karena slip DIRECT SALE tidak menerbitkan invoice saat di-balance: invoicenya
+   * sudah terbit ketika slip dibuat, dan balance hanya mencatat kembalinya barang (§9.1.2).
+   * Klien tetap boleh mengirimnya; server yang memutuskan terbit atau tidak berdasarkan
+   * status slipnya, bukan berdasarkan ada-tidaknya field ini.
+   */
+  invoiceId: uuidSchema.nullish(),
+  returnItems: z
+    .array(
+      z.object({
+        productId: uuidSchema,
+        qtyGood: z.number().int().nonnegative(),
+        qtyObbf: z.number().int().nonnegative(),
+        qtySpoiled: z.number().int().nonnegative(),
+      }),
+    )
+    .min(1),
+  notes: z.string().nullish(),
+  /** Foto bukti perhitungan di rak — OPSIONAL, alasan sama `createQuotationPayloadSchema`. */
+  photoUrls: z.array(z.string()).nullish(),
+});
+
+/**
+ * `POST /receipts` (§8.5) — kuitansi LAPANGAN: sales menagih di dalam sebuah trip.
+ *
+ * **Skema BERDIRI SENDIRI, bukan `receiptCreateSchema` lama yang dilonggarkan.** Yang lama
+ * lahir sebelum jalurnya ada: ia tak punya `id` maupun `createdTz`, dan `tripId`-nya
+ * opsional. Ketiganya bukan detail — id dari klien adalah syarat mutlak agar kuitansi bisa
+ * dicatat tanpa sinyal (J8), `createdTz` menentukan jam yang tercetak di kuitansi pelanggan,
+ * dan `tripId` yang opsional membuat permintaan sales yang kehilangannya diam-diam berubah
+ * menjadi kuitansi kantor — uangnya lalu hilang dari rekonsiliasi setoran trip.
+ *
+ * **`activityId` OPSIONAL, dan itu bukan kelonggaran yang sama** (J12). Sales menagih dari
+ * dua pintu: di dalam kunjungan (langkah 5) dan lewat menu pembayaran yang menyapu piutang
+ * lama tanpa singgah resmi. Keduanya terjadi di dalam trip; yang absen hanya kunjungannya.
+ *
+ * **Transfer menuntut `transferRef` DAN minimal satu bukti foto** (D5) — pagar yang tidak
+ * dimiliki jalur kantor. Uang lapangan berpindah tangan tanpa saksi lalu ikut rekonsiliasi
+ * setoran; nomor referensi saja adalah angka yang diketik sendiri oleh orang yang menerima
+ * uangnya.
+ *
+ * Batas atas nominal (≤ Σ sisa tagihan invoice terpilih) TIDAK dijaga di sini: ia baru
+ * diketahui setelah invoicenya dibaca, jadi itu wewenang layar dan server.
+ */
+export const createReceiptPayloadSchema = z
+  .object({
+    id: uuidSchema,
+    /** Kosong = ditagih di luar kunjungan; terisi = ditagih di dalamnya (J12). */
+    activityId: uuidSchema.nullish(),
+    outletId: uuidSchema,
+    tripId: uuidSchema,
+    /** Server mengalokasikannya FIFO tertua lebih dulu; urutan di sini tidak berarti. */
+    selectedInvoiceIds: z.array(uuidSchema).min(1),
+    cashAmount: rupiahSchema,
+    transferAmount: rupiahSchema,
+    transferRef: z.string().nullish(),
+    notes: z.string().nullish(),
+    /**
+     * Berisi URI LOKAL saat mengantre; mesin sinkron menukarnya dengan URL hasil presign
+     * sebelum dokumennya dikirim (§17.3). Karena itu BUKAN `z.string().url()` — skema yang
+     * menuntut URL di sini akan menolak justru payload yang lahir di daerah tanpa sinyal,
+     * yaitu satu-satunya keadaan yang membuat antrean ini ada.
+     */
+    evidenceUrls: z.array(z.string().min(1)).nullish(),
+    createdTz: createdTzSchema,
+  })
+  .superRefine((v, ctx) => {
+    if (v.cashAmount + v.transferAmount <= 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Total bayar harus lebih besar dari 0",
+        path: ["cashAmount"],
+      });
+    }
+    // `trim()` sengaja: kolom terisi spasi lolos `!!v.transferRef` tapi tak merujuk apa pun,
+    // dan itu persis bentuk yang lahir dari isian yang tersentuh lalu dikosongkan lagi.
+    if (v.transferAmount > 0 && !v.transferRef?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Nomor referensi transfer wajib diisi",
+        path: ["transferRef"],
+      });
+    }
+    if (v.transferAmount > 0 && (v.evidenceUrls?.length ?? 0) < 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Foto bukti transfer wajib dilampirkan",
+        path: ["evidenceUrls"],
+      });
+    }
+  });
+
+/**
+ * `POST /checkout` (§10.A.1) — langkah TERAKHIR kunjungan, 24 Agu 2026.
+ *
+ * <b>Ia menutup kunjungan; FOC yang mungkin menyertainya adalah efek sampingnya.</b> Itulah
+ * sebabnya `foc` boleh null dan tidak ada `id` di akar payload: checkout tanpa barang gratis
+ * tidak melahirkan dokumen apa pun, jadi id di akar akan menjadi field yang pada kebanyakan
+ * kiriman tidak menunjuk apa-apa.
+ *
+ * <b>Baris FOC TANPA harga</b> (keputusan pemilik proyek, 24 Agu 2026). Berbeda dari slip,
+ * yang `unitPrice`-nya dikirim lalu dicocokkan server dengan price code (D4). Nilai FOC
+ * (`totalValue`) adalah angka INFORMASI yang tak pernah ditagihkan ke siapa pun (§8.4b,
+ * §14.1); server menstempelnya dari harga DASAR produk, dan klien tak diberi kesempatan
+ * menyimpang sama sekali. Menolak checkout demi angka yang tidak menagih apa-apa berarti
+ * menahan kunjungan di lapangan tanpa sebab yang berarti.
+ *
+ * <b>Dua penolakan yang ditegakkan di sini, bukan hanya di server.</b> Begitu entri masuk
+ * antrean, satu-satunya yang menemukan cacatnya adalah server — lima percobaan kemudian,
+ * saat sales sudah jauh dari toko yang menerima barangnya.
+ */
+export const checkoutPayloadSchema = z
+  .object({
+    context: z.enum(["ACTIVITY", "WALK_IN"]),
+    /** Wajib pada konteks `ACTIVITY` — ditegakkan `superRefine` di bawah. */
+    activityId: uuidSchema.nullish(),
+    /** Wajib pada konteks `WALK_IN`; kunjungan walk-in implisit belum ada (Tahap 5). */
+    walkInTripId: uuidSchema.nullish(),
+    walkInReceiptId: uuidSchema.nullish(),
+    recipientName: z.string().nullish(),
+    recipientPhone: z.string().nullish(),
+    foc: z
+      .object({
+        /** Id dokumen dari KLIEN (J8) — tanpa itu FOC yang lahir offline tak bisa ditunjuk. */
+        id: uuidSchema,
+        items: z
+          .array(z.object({ productId: uuidSchema, qty: positiveIntSchema }))
+          .min(1),
+        reason: z.enum(FOC_REASONS),
+        notes: z.string().nullish(),
+        /**
+         * WAJIB minimal 1 begitu ada barang. Isinya URI LOKAL saat mengantre; mesin sinkron
+         * menukarnya dengan URL hasil presign (`OUTBOX_PHOTO_FIELDS.CHECKOUT`, jenis `FOC`).
+         */
+        photoUrls: z.array(z.string()).min(1),
+        createdTz: createdTzSchema,
+      })
+      .nullish(),
+  })
+  .superRefine((v, ctx) => {
+    /*
+     * Konteks menentukan pengenal mana yang wajib, dan keduanya TIDAK saling menggantikan:
+     * checkout kunjungan yang kehilangan `activityId` akan diam-diam terbaca sebagai checkout
+     * walk-in — barang gratisnya lalu tercatat tanpa outlet, dan kunjungannya tak pernah
+     * tertutup.
+     */
+    if (v.context === "ACTIVITY" && !v.activityId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Kunjungan wajib disebut",
+        path: ["activityId"],
+      });
+    }
+    if (v.context === "WALK_IN" && !v.walkInTripId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Trip wajib disebut",
+        path: ["walkInTripId"],
+      });
+    }
+  });
+
 /** `POST /topup-requests` (§6.3) — permintaan, TIDAK menggerakkan stok apa pun. */
 export const createTopupPayloadSchema = z.object({
   tripId: uuidSchema,
@@ -1486,6 +1787,36 @@ export const titipPickupPayloadSchema = z.object({
    */
   items: z.array(z.object({ titipItemId: uuidSchema, qty: positiveIntSchema })).min(1),
   createdTz: createdTzSchema,
+});
+
+// ── Balance stock / retur barang (§9.1a) ─────────────────────────────────────
+
+/**
+ * Satu dokumen balance stock seperti yang dibaca layar riwayat.
+ *
+ * <b>Baris ber-qty `0/0/0` SAH dan wajib lolos</b>: ia pernyataan "produk ini sudah dihitung,
+ * ternyata laku habis" — berbeda dari produk yang tak pernah dihitung, dan pembedaan itulah
+ * yang menopang aturan "yang tak dihitung ditagihkan penuh".
+ */
+export const balanceStockDocumentSchema = z.object({
+  activityId: uuidSchema,
+  quotationId: uuidSchema.nullish(),
+  activityStockReturnIds: z.array(uuidSchema),
+  notes: z.string().nullish(),
+  createdAt: z.string().nullish(),
+  createdTz: createdTzSchema,
+  returnItems: z.array(
+    z.object({
+      productId: uuidSchema,
+      /** `null` bila produknya sudah dihapus — barisnya tetap dirender. */
+      productName: z.string().nullish(),
+      qtyGood: z.number().int().nonnegative(),
+      qtyObbf: z.number().int().nonnegative(),
+      qtySpoiled: z.number().int().nonnegative(),
+    }),
+  ),
+  /** `nullish`, bukan `.default([])`: dokumen yang terbit sebelum 24 Agu 2026 memang tak berfoto. */
+  photoUrls: z.array(z.string()).nullish(),
 });
 
 // ── FOC / barang gratis (§10.A) ──────────────────────────────────────────────
@@ -1552,6 +1883,21 @@ export const focListSchema = z.object({
   summary: focListSummarySchema,
 });
 
+/**
+ * Jawaban `POST /checkout` (§10.A.1, 24 Agu 2026).
+ *
+ * <b>Yang dijawab adalah KEADAAN kunjungan, bukan dokumen.</b> `foc` null pada checkout yang
+ * tidak memberikan apa pun — bentuk yang paling lazim — dan itu bukan kegagalan: kunjungan
+ * tetap tertutup. `activityId`/`activityStatus` null pada konteks walk-in, yang memang tak
+ * menutup kunjungan mana pun.
+ */
+export const checkoutResultSchema = z.object({
+  context: z.enum(["ACTIVITY", "WALK_IN"]),
+  activityId: uuidSchema.nullish(),
+  activityStatus: z.enum(ACTIVITY_STATUSES).nullish(),
+  foc: focTransactionSchema.nullish(),
+});
+
 // ── Kuitansi / penerimaan pembayaran (§8.5) ──────────────────────────────────
 /**
  * Satu baris alokasi: kuitansi ini menutup invoice mana, sebesar berapa.
@@ -1594,6 +1940,12 @@ export const receiptSchema = z.object({
    * kontrak.
    */
   tripId: uuidSchema.nullish(),
+  /**
+   * Kunjungan tempat uang ini diserahkan (J12, 24 Agu 2026) — `null` bila ditagih di luar
+   * kunjungan. `nullish`, bukan wajib: kuitansi yang terbit sebelum kolomnya ada tidak
+   * membawanya sama sekali, dan menolaknya berarti daftar kuitansi lama gagal dimuat.
+   */
+  activityId: uuidSchema.nullish(),
   isWalkIn: z.boolean(),
   totalAmount: rupiahSchema,
   cashAmount: rupiahSchema,

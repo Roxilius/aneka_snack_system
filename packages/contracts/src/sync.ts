@@ -1,6 +1,14 @@
 /** Skema boundary agregat `GET /api/sync/pull` (§15.1). Divalidasi penuh di mobile. */
 import { z } from "zod";
 import { rupiahSchema, uuidSchema } from "./common";
+
+/**
+ * Zona pembuatan dokumen (id IANA). Bentuknya sengaja sama dengan `domain.ts` alih-alih
+ * mengekspornya dari sana: keabsahan id zona ditegakkan SERVER lewat `@ValidTimeZone`, jadi
+ * skema boundary di sini hanya memastikan nilainya ADA — dan menariknya lintas berkas hanya
+ * untuk satu `z.string().min(1)` menambah tautan tanpa menambah jaminan.
+ */
+const createdTzSchema = z.string().min(1);
 import { invoiceSchema, outletSchema, productSchema, receivableSchema } from "./domain";
 
 /**
@@ -78,6 +86,175 @@ export const syncActiveTripSchema = z.object({
  * DICABUT 14 Agu 2026 bersama V011 §3.9 dan tidak boleh kembali ke bundel ini: piutang
  * di perangkat akan menyusut sebesar uang yang tak punya jalan lahir.
  */
+/**
+ * Dokumen kunjungan trip berjalan (§15.1, 23 Agu 2026).
+ *
+ * <b>Kenapa muatan ini ada.</b> Aplikasi memajang riwayat PER KUNJUNGAN, dan sebelum ini
+ * satu-satunya sumbernya adalah cache perangkat yang sedang dipakai — muatan sync lama hanya
+ * membawa slip yang masih TERBUKA, sedangkan dokumen balance tak punya tabel cache sama
+ * sekali. Riwayat karena itu hidup hanya di perangkat yang mencatatnya, dan hilang permanen
+ * begitu sales ganti HP atau menghapus data lokal — termasuk saat dibutuhkan menjawab
+ * sanggahan outlet atas tagihannya.
+ */
+export const syncVisitQuotationSchema = z.object({
+  id: uuidSchema,
+  /** Kosong pada slip yang lahir offline dan belum tersinkron — nomornya milik server. */
+  docNo: z.string(),
+  activityId: uuidSchema.nullish(),
+  outletId: uuidSchema.nullish(),
+  tripId: uuidSchema.nullish(),
+  status: z.string(),
+  /**
+   * Yang membedakan "masih tertinggal di toko" dari "sudah dihitung".
+   *
+   * Slip ber-`true` IKUT di muatan ini — berbeda dari muatan lama yang hanya membawa yang
+   * terbuka. Tanpanya, baris balance di perangkat menyebut slip yang tak ada di sana.
+   */
+  isReturned: z.boolean(),
+  subtotal: rupiahSchema,
+  notes: z.string().nullish(),
+  createdAt: z.string().nullish(),
+  createdTz: createdTzSchema,
+  items: z.array(
+    z.object({
+      productId: uuidSchema,
+      qty: z.number().int(),
+      unitPrice: rupiahSchema,
+      subtotal: rupiahSchema,
+    }),
+  ),
+  /** Foto bukti barang yang diserahkan (24 Agu 2026) — kosong bila memang tak ada. */
+  photoUrls: z.array(z.string()),
+});
+
+export const syncVisitBalanceSchema = z.object({
+  activityId: uuidSchema,
+  /** `null` hanya dari data lama; penulis satu-satunya selalu mengisinya. */
+  quotationId: uuidSchema.nullish(),
+  notes: z.string().nullish(),
+  createdAt: z.string().nullish(),
+  /** DIWARISI kunjungannya — tabel returnya tak punya kolom zona sendiri. */
+  createdTz: createdTzSchema,
+  /**
+   * Baris ber-qty `0/0/0` IKUT dan tidak boleh disaring: ia pernyataan "produk ini sudah
+   * dihitung, ternyata laku habis" — berbeda dari produk yang tak pernah dihitung, dan
+   * pembedaan itulah yang menopang aturan "yang tak dihitung ditagihkan penuh".
+   */
+  returnItems: z.array(
+    z.object({
+      productId: uuidSchema,
+      qtyGood: z.number().int().nonnegative(),
+      qtyObbf: z.number().int().nonnegative(),
+      qtySpoiled: z.number().int().nonnegative(),
+    }),
+  ),
+  /** Foto bukti perhitungan di rak (24 Agu 2026) — kosong bila memang tak ada. */
+  photoUrls: z.array(z.string()),
+});
+
+/**
+ * Kuitansi LAPANGAN trip berjalan (24 Agu 2026, bersama `POST /receipts`).
+ *
+ * <b>Kenapa ia ikut di muatan ini.</b> Alasannya sama dengan slip & balance, tapi taruhannya
+ * lebih besar: yang hilang di sini adalah UANG. Tanpa muatan ini, "kunjungan itu sudah
+ * dibayar berapa" hanya diketahui perangkat yang mencatatnya — dan sales yang tak melihat
+ * pembayaran kemarin akan menagihnya lagi ke toko yang sudah membayar.
+ *
+ * <b>Kuitansi VOID IKUT.</b> Perangkat harus bisa BERHENTI mengaku sebuah tagihan sudah
+ * dibayar begitu kantor membatalkan penerimaannya; yang batal disaring dari muatan
+ * meninggalkan perangkat dengan keadaan lama, tanpa satu pun tanda bahwa keadaan itu sudah
+ * dicabut. Layar yang memutuskan cara menampilkannya.
+ */
+export const syncVisitReceiptSchema = z.object({
+  id: uuidSchema,
+  /** Kosong pada kuitansi yang lahir offline — deret nomornya milik server. */
+  docNo: z.string(),
+  /** `null` pada kuitansi lewat menu pembayaran di luar kunjungan (J12). */
+  activityId: uuidSchema.nullish(),
+  outletId: uuidSchema.nullish(),
+  tripId: uuidSchema.nullish(),
+  totalAmount: rupiahSchema,
+  cashAmount: rupiahSchema,
+  transferAmount: rupiahSchema,
+  transferRef: z.string().nullish(),
+  notes: z.string().nullish(),
+  receivedAt: z.string().nullish(),
+  createdTz: createdTzSchema,
+  /** `ACTIVE` atau `VOID` — teks, seperti status slip. */
+  status: z.string(),
+  /**
+   * Ke mana uangnya pergi — DIKIRIM, bukan disimpulkan perangkat. Satu kuitansi bisa
+   * menutup beberapa tagihan (FIFO tertua lebih dulu), dan perangkat yang membaginya
+   * sendiri akan berselisih dengan catatan kantor pada dokumen yang justru dibacakan ke
+   * pemilik toko.
+   */
+  allocations: z.array(
+    z.object({
+      invoiceId: uuidSchema,
+      /**
+       * Nomor tagihannya (25 Agu 2026) — `nullish` karena tagihan yang sudah tak ada tak
+       * punya nomor untuk disebut, dan nomor karangan akan dibacakan sales ke pemilik toko
+       * lalu tidak cocok dengan apa pun di kantor.
+       *
+       * Tanpa field ini riwayat pembayaran cuma bisa menulis "Tagihan belum bernomor" untuk
+       * kuitansi yang justru SUDAH tersinkron: menebaknya dari cache tagihan mustahil, sebab
+       * yang sudah LUNAS berhenti ikut `outstandingInvoices` — dan justru tagihan lunas itulah
+       * yang paling sering muncul di riwayat.
+       */
+      invoiceDocNo: z.string().nullish(),
+      allocatedAmount: rupiahSchema,
+    }),
+  ),
+  evidenceUrls: z.array(z.string()),
+});
+
+/**
+ * Barang gratis yang diserahkan pada trip berjalan (24 Agu 2026, bersama `POST /checkout`).
+ *
+ * <b>Kenapa ia ikut</b> padahal FOC tak bernilai uang bagi siapa pun: alasannya sama dengan
+ * slip, balance, dan kuitansi — riwayat kunjungan di perangkat harus selamat dari ganti HP.
+ * Yang hilang bila ia absen bukan angka melainkan JAWABAN: pemilik toko yang bertanya
+ * "contoh yang kemarin itu berapa" tak bisa dijawab dari layar mana pun, dan pemberian kedua
+ * atas hal yang sama tak punya penahan.
+ *
+ * <b>`totalValue` nilai INFORMASI, bukan pendapatan</b> (§8.4b, §14.1). Layar mobile memang
+ * tidak memajangnya sama sekali (keputusan pemilik proyek); ia dikirim supaya pembaca lain
+ * tak menghitungnya ulang dari harga katalog HARI INI — harga dasar berubah, dokumen yang
+ * sudah terbit tidak.
+ */
+export const syncVisitFocSchema = z.object({
+  id: uuidSchema,
+  /** Kosong pada FOC yang lahir offline — deret nomornya milik server. */
+  docNo: z.string(),
+  /** `null` selama kunjungan walk-in implisit belum ada (Tahap 5). */
+  activityId: uuidSchema.nullish(),
+  /** `null` pada FOC walk-in — dipaksa CHECK `foc_walk_in_or_outlet`. */
+  outletId: uuidSchema.nullish(),
+  tripId: uuidSchema.nullish(),
+  isWalkIn: z.boolean(),
+  reason: z.string(),
+  totalValue: rupiahSchema,
+  notes: z.string().nullish(),
+  givenAt: z.string().nullish(),
+  createdTz: createdTzSchema,
+  items: z.array(
+    z.object({
+      productId: uuidSchema,
+      qty: z.number().int(),
+      unitPrice: rupiahSchema,
+      subtotal: rupiahSchema,
+    }),
+  ),
+  photoUrls: z.array(z.string()),
+});
+
+export const syncVisitDocumentsSchema = z.object({
+  quotations: z.array(syncVisitQuotationSchema),
+  balances: z.array(syncVisitBalanceSchema),
+  receipts: z.array(syncVisitReceiptSchema),
+  foc: z.array(syncVisitFocSchema),
+});
+
 export const syncPullSchema = z.object({
   syncedAt: z.string(),
   products: z.array(productSchema),
@@ -87,6 +264,12 @@ export const syncPullSchema = z.object({
   activeTrip: syncActiveTripSchema.nullable(),
   outstandingInvoices: z.array(syncInvoiceSchema),
   receivables: z.array(receivableSchema),
+  /**
+   * Trip yang belum menyerahkan apa pun tetap membawa objeknya dengan dua larik kosong —
+   * bukan absen. Field yang kadang ada kadang tidak menuntut setiap pembacanya menangani
+   * dua bentuk, dan yang lupa menanganinya baru ketahuan pada trip yang paling sepi.
+   */
+  visitDocuments: syncVisitDocumentsSchema,
 });
 
 /** Bentuk hasil pull yang sudah tervalidasi — dipakai port sync di mobile. */

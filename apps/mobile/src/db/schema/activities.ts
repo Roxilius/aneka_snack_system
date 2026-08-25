@@ -1,4 +1,4 @@
-import { sqliteTable, text, real } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, real, integer } from "drizzle-orm/sqlite-core";
 
 /**
  * Kunjungan lapangan (§7) — cache BACA saja.
@@ -48,6 +48,17 @@ export const activities = sqliteTable("activities", {
   /** JSON string `ActivityPhoto[]`; NULL bila kunjungan tanpa foto. */
   photos: text("photos"),
   createdTz: text("created_tz").notNull(),
+  /**
+   * `false` = kunjungan ini dicatat DI PERANGKAT dan belum sampai ke server (21 Agu 2026,
+   * bersama `POST /activities`).
+   *
+   * **Tanpa `client_id` yang menyertainya, berbeda dari dokumen lapangan** — dan itu justru
+   * akibat langsung dari keputusan id-dari-klien: `POST /activities` memakai id kiriman
+   * perangkat apa adanya, jadi baris optimistic dan versi servernya BERBAGI id yang sama.
+   * Tidak ada yang perlu ditautkan, dan tidak ada `prunePending` yang perlu ditulis;
+   * jawaban server cukup menimpanya.
+   */
+  synced: integer("synced", { mode: "boolean" }).notNull().default(true),
 });
 
 export type ActivityRow = typeof activities.$inferSelect;

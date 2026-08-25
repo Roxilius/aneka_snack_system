@@ -133,6 +133,14 @@ export interface Outlet {
   priceCodeName?: string | null;
   contactPerson?: string | null;
   contactPhone?: string | null;
+  /**
+   * Termin pembayaran dalam HARI (D3, 21 Agu 2026) — invoice outlet ini mewarisinya
+   * sebagai `dueDate` saat terbit. `0` berarti tunai: jatuh tempo pada hari yang sama.
+   *
+   * Opsional di tipe, bukan karena boleh kosong di server (kolomnya NOT NULL) melainkan
+   * karena potret outlet yang lebih ramping juga memakai tipe ini.
+   */
+  paymentTermDays?: number | null;
   latitude?: number | null;
   longitude?: number | null;
   status: OutletStatus;
@@ -708,6 +716,21 @@ export interface LineItem {
 export interface Quotation extends DocumentTimeZone {
   id: UUID;
   docNo: string;
+  /**
+   * POTRET pembeli saat dokumen terbit — walk-in memakainya sebagai identitas tunggal,
+   * slip outlet sebagai salinan nama toko pada saat transaksi.
+   *
+   * Bukan nama yang BERLAKU: yang terkini datang dari master data. Berguna justru saat
+   * outletnya berganti nama atau sudah dihapus.
+   */
+  customerName?: string | null;
+  customerPhone?: string | null;
+  /**
+   * Catatan bebas sales saat slip dibuat — `QuotationResponse` mengirimnya dan
+   * `quotationSchema` memvalidasinya, tetapi tipe BASE ini sempat melewatkannya. Akibatnya
+   * field-nya sampai ke klien lalu tak terlihat TypeScript.
+   */
+  notes?: string | null;
   /** `null` pada walk-in — pembeli di depan van tak punya outlet. */
   outletId?: UUID | null;
   tripId?: UUID | null;
@@ -744,6 +767,14 @@ export interface Quotation extends DocumentTimeZone {
    * quotation ber-invoice begitu env diarahkan ke backend nyata.
    */
   invoice?: QuotationInvoiceSummary | null;
+  /**
+   * Foto bukti barang yang diserahkan (24 Agu 2026) — OPSIONAL sejak lahirnya.
+   *
+   * Opsional dengan sengaja, berbeda dari foto FOC yang wajib: slip adalah dokumen yang SAH
+   * tanpa foto, dan mewajibkannya berarti barang yang benar-benar diserahkan tidak tercatat
+   * sama sekali hanya karena kamera perangkat bermasalah.
+   */
+  photoUrls?: string[] | null;
 }
 
 /** Sambungan rantai `activity → quotation → invoice` (§7.3). */
@@ -786,13 +817,19 @@ export interface ReceiptAllocation {
 }
 
 /**
- * Satu penerimaan uang. **Tidak menempel pada kunjungan** — `sales.receipts` sengaja tak
- * punya `activity_id` (API_CONTRACT §8.5): pembayaran berdiri sendiri supaya boleh
- * dilakukan sebelum atau sesudah checkout, bahkan pada kunjungan penagihan tersendiri di
- * hari lain. Satu kuitansi juga boleh melunasi BEBERAPA invoice sekaligus, sehingga ia
- * tak punya satu kunjungan pun untuk ditunjuk.
+ * Satu penerimaan uang.
  *
- * Tautannya karena itu lewat `allocations` → invoice → quotation → activity.
+ * **Sejak 24 Agu 2026 ia BOLEH menempel pada kunjungan** (`activityId`, J12) — sebelumnya
+ * tidak, dan catatan lama di sini menyatakan sebaliknya. Yang membuat aturan itu berubah
+ * bukan selera melainkan alur lapangan: menagih adalah langkah KELIMA di dalam kunjungan,
+ * dan riwayat kunjungan yang tak bisa menyebut pembayarannya memaksa pembacanya menebak
+ * dari jam.
+ *
+ * Tautannya tetap bisa lewat `allocations` → invoice → quotation → activity, dan itu jalur
+ * yang berbeda maknanya: yang satu menjawab "tagihan mana yang ditutup", yang satu lagi
+ * "uangnya diserahkan pada kedatangan yang mana". Satu kuitansi boleh melunasi BEBERAPA
+ * invoice — kerap dari beberapa kunjungan — jadi keduanya memang tak bisa saling
+ * menggantikan.
  */
 
 export interface Receipt extends DocumentTimeZone {
@@ -800,6 +837,11 @@ export interface Receipt extends DocumentTimeZone {
   docNo: string;
   /** `null` pada walk-in — pembeli di depan van tak punya outlet. */
   outletId?: UUID | null;
+  /**
+   * Kunjungan tempat uang ini diserahkan (J12); `null` bila ditagih di luar kunjungan —
+   * lewat menu pembayaran tingkat trip, atau dicatat owner di kantor.
+   */
+  activityId?: UUID | null;
   /** Hasil pelabelan `OutletClient`; `null` bila outletnya sudah dihapus. */
   outletName?: string | null;
   /**
@@ -840,6 +882,42 @@ export interface WalkInSaleResult {
   quotation: Quotation;
   invoice: Invoice;
   receipt: Receipt;
+}
+
+// ─── Balance stock (retur barang) ───────────────────────────────────────────
+
+/** Satu produk yang dihitung ulang di rak, dipilah per kondisi saat pulang. */
+export interface BalanceReturnItem {
+  productId: UUID;
+  /** `null` bila produknya sudah dihapus — barisnya tetap ada. */
+  productName?: string | null;
+  qtyGood: number;
+  qtyObbf: number;
+  qtySpoiled: number;
+}
+
+/**
+ * Satu DOKUMEN balance stock (§9.1a) — apa yang dihitung ulang di rak pada satu kunjungan,
+ * untuk satu slip.
+ *
+ * <b>Dokumen, bukan baris.</b> Yang tersimpan di server adalah satu baris per produk; yang
+ * dibaca orang adalah perhitungannya sebagai satu kesatuan. Karena itu `notes` berdiri di
+ * sini, bukan di tiap baris — catatannya memang ditulis SEKALI untuk seluruh perhitungan.
+ *
+ * <b>Tanpa `id` tunggal</b>, dan itu bukan field yang terlupa: dokumen ini memang tak punya
+ * satu id di server (yang ber-id adalah barisnya), sehingga `activityStockReturnIds` yang
+ * menjadi pengenalnya.
+ */
+export interface BalanceStockDocument extends DocumentTimeZone {
+  activityId: UUID;
+  /** Slip yang ditutupnya; `null` hanya dari data lama atau sisipan manual. */
+  quotationId?: UUID | null;
+  activityStockReturnIds: UUID[];
+  notes?: string | null;
+  createdAt?: ISODateString | null;
+  returnItems: BalanceReturnItem[];
+  /** Foto bukti perhitungan (24 Agu 2026) — daftar kosong bila memang tak ada. */
+  photoUrls?: string[] | null;
 }
 
 // ─── Checkout + FOC ─────────────────────────────────────────────────────────

@@ -51,6 +51,17 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
+            <!-- POST /files/presign — S3ObjectStorageSigner (snack-common) menandatangani
+                 URL unggah ke MinIO. Dideklarasikan ULANG di sini karena dependensi SDK di
+                 snack-common ber-scope OPTIONAL, jadi tidak transitif: modul yang hanya
+                 memvalidasi URL (pencocokan string murni) tidak ikut membayar SDK-nya, dan
+                 hanya modul yang benar-benar MENANDATANGANI yang menariknya.
+                 Tidak ada satu pun panggilan jaringan ke MinIO dari backend, sehingga
+                 penyimpanan yang mati TIDAK menjatuhkan aplikasi. -->
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>s3</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>

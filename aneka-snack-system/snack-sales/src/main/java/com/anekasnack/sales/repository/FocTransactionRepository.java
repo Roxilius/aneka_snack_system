@@ -20,6 +20,18 @@ import java.util.UUID;
 public interface FocTransactionRepository extends JpaRepository<FocTransaction, UUID> {
 
     /**
+     * Seluruh FOC satu trip — muatan {@code GET /sync/pull} (§15.1), 24 Agu 2026.
+     *
+     * <p>Sengaja TIDAK menumpang {@link #search}: yang itu mengembalikan {@code Page}, dan
+     * cacah totalnya adalah query kedua yang tak dipakai siapa pun di sini. Paket sinkron
+     * memang membawa SELURUH dokumen trip berjalan, bukan sehalaman — perangkat yang menerima
+     * separuh riwayat tak punya cara mengetahui bahwa separuhnya hilang.</p>
+     *
+     * <p>Urut {@code givenAt asc} supaya dokumen tidak bertukar tempat antar-sinkron.</p>
+     */
+    List<FocTransaction> findByTripIdOrderByGivenAtAsc(UUID tripId);
+
+    /**
      * Daftar berfilter — SELURUH filternya opsional, termasuk lingkupnya.
      *
      * <p>Sengaja TANPA lingkup wajib, berbeda dari {@code InvoiceRepository.search} dan

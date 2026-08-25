@@ -4,12 +4,17 @@ import com.anekasnack.common.exception.BusinessException;
 import com.anekasnack.common.exception.CommonErrorCode;
 import com.anekasnack.platform.client.DocumentNumberClient;
 import com.anekasnack.platform.client.ErrorCode;
+import com.anekasnack.platform.client.FileKind;
+import com.anekasnack.platform.client.FileStorageClient;
+import com.anekasnack.sales.entity.Activity;
 import com.anekasnack.sales.entity.Invoice;
 import com.anekasnack.sales.entity.InvoiceStatus;
 import com.anekasnack.sales.entity.Receipt;
+import com.anekasnack.sales.entity.ReceiptEvidence;
 import com.anekasnack.sales.entity.ReceiptInvoiceAllocation;
 import com.anekasnack.sales.entity.ReceiptStatus;
 import com.anekasnack.sales.model.CreateOfficeReceiptRequest;
+import com.anekasnack.sales.model.CreateReceiptRequest;
 import com.anekasnack.sales.model.ReceiptResponse;
 import com.anekasnack.sales.repository.InvoiceRepository;
 import com.anekasnack.sales.repository.ReceiptAllocationRepository;
@@ -18,6 +23,7 @@ import com.anekasnack.sales.repository.ReceiptRepository;
 import com.anekasnack.sales.service.ReceiptService;
 import com.anekasnack.sales.service.support.ReceiptAssembler;
 import com.anekasnack.sales.service.support.SalesLabeler;
+import com.anekasnack.sales.service.support.VisitGuard;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -38,9 +44,16 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * Sisi TULIS kuitansi: catat pembayaran kantor (§8.5a) &amp; batalkan pembayaran (§8.8).
+ * Sisi TULIS kuitansi: catat pembayaran lapangan (§8.5), catat pembayaran kantor (§8.5a),
+ * &amp; batalkan pembayaran (§8.8).
  *
- * <p>Kedua jalur menyentuh TIGA tabel sekaligus — {@code receipts},
+ * <p><b>Ketiga jalur berbagi ALOKASI, bukan pagar.</b> {@link #allocateFifo} dan
+ * {@link #applyPaymentStatus} ditulis SEKALI dan dipakai bersama — dua salinan aturan uang
+ * akan menyimpang tepat pada kasus yang paling jarang diuji, yaitu pembayaran yang PERSIS
+ * melunasi lalu dibatalkan. Yang berbeda-beda justru PAGARnya: jalur lapangan menuntut trip
+ * berjalan dan foto bukti transfer, jalur kantor sengaja tidak.</p>
+ *
+ * <p>Ketiga jalur menyentuh TIGA tabel sekaligus — {@code receipts},
  * {@code receipt_invoice_allocations}, dan {@code invoices} — sehingga keduanya
  * {@code @Transactional} penuh. Kegagalan di tengah tanpa transaksi akan menyisakan
  * kuitansi tanpa alokasi (uang tercatat masuk tapi tak menutup tagihan apa pun) atau
@@ -65,53 +78,125 @@ public class ReceiptServiceImpl implements ReceiptService {
     private final ReceiptEvidenceRepository evidenceRepository;
     private final InvoiceRepository invoiceRepository;
     private final DocumentNumberClient documentNumberClient;
+    private final FileStorageClient fileStorageClient;
+    private final VisitGuard visitGuard;
     private final SalesLabeler labeler;
+
+    /**
+     * Kuitansi LAPANGAN (§8.5) — sales menagih di dalam trip, dengan atau tanpa kunjungan.
+     *
+     * <p>Urutan pagarnya disengaja: yang paling murah dan paling sering gagal lebih dulu,
+     * sehingga permintaan yang pasti ditolak tidak sempat menyentuh penyimpanan berkas
+     * maupun tabel invoice.</p>
+     */
+    @Override
+    @Transactional
+    public ReceiptResponse createFieldReceipt(CreateReceiptRequest request, UUID salesUserId) {
+        visitGuard.requireOwnActiveTrip(request.tripId(), salesUserId,
+                "pembayaran tidak bisa dicatat");
+        /*
+         * Kunjungan hanya diperiksa bila DISEBUT. Kuitansi tanpa kunjungan adalah bentuk yang
+         * sah di jalur ini (J12) — sales menyapu piutang lama lewat menu pembayaran, tanpa
+         * singgah resmi — jadi ketiadaannya bukan data yang kurang lengkap. Yang tidak boleh
+         * adalah kunjungan yang DISEBUT tapi sudah ditutup, milik orang lain, atau milik
+         * outlet yang berbeda dari yang membayar.
+         */
+        Activity activity = request.activityId() == null ? null
+                : visitGuard.requireOpenActivity(request.activityId(), request.outletId(),
+                        salesUserId);
+        /*
+         * Kunjungan harus milik trip yang SAMA. Kunjungan trip lama yang tak pernah ditutup
+         * masih berstatus STARTED dan lolos pagar di atas; menempelkan kuitansi hari ini
+         * padanya membuat muatan sinkron trip berjalan kehilangan barisnya — muatan itu
+         * disaring per trip — sehingga pembayaran yang benar-benar terjadi tak pernah sampai
+         * kembali ke perangkat mana pun.
+         */
+        if (activity != null && !request.tripId().equals(activity.getTripId())) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Kunjungan ini milik trip lain; pembayarannya tidak bisa dicatat di trip ini");
+        }
+
+        UUID id = request.id() == null ? UUID.randomUUID() : request.id();
+        if (receiptRepository.existsById(id)) {
+            throw new BusinessException(ErrorCode.DUPLICATE_RESOURCE,
+                    "Kuitansi dengan id " + id + " sudah ada");
+        }
+
+        /*
+         * Bukti transfer WAJIB di jalur ini, berbeda dari jalur kantor (D5). Uang lapangan
+         * berpindah tangan tanpa saksi lalu ikut rekonsiliasi setoran; `transferRef` saja
+         * adalah angka yang diketik sendiri oleh orang yang menerima uangnya.
+         */
+        long total = requireValidAmounts(request.cashAmount(), request.transferAmount(),
+                request.transferRef(), request.evidenceUrls(), true);
+        // Bahwa URL-nya benar-benar terbit dari presign milik TRIP INI — tanpa ini kolom
+        // bukti hanyalah teks bebas yang bisa menunjuk server siapa pun (§17.2).
+        fileStorageClient.validateUrls(FileKind.RECEIPT, request.tripId(), request.evidenceUrls());
+
+        List<Invoice> invoices = loadSelectedInvoices(request.outletId(),
+                request.selectedInvoiceIds());
+        requireWithinOutstanding(total, invoices);
+
+        Receipt receipt = new Receipt();
+        receipt.setId(id);
+        receipt.setDocNo(documentNumberClient.next(DOC_PREFIX));
+        receipt.setOutletId(request.outletId());
+        receipt.setActivity(activity);
+        receipt.setTripId(request.tripId());
+        receipt.setWalkIn(false);
+        receipt.setTotalAmount(total);
+        receipt.setCashAmount(request.cashAmount());
+        receipt.setTransferAmount(request.transferAmount());
+        receipt.setTransferRef(request.transferRef());
+        receipt.setNotes(request.notes());
+        receipt.setReceivedByUserId(salesUserId);
+        receipt.setCreatedTz(request.createdTz());
+        /*
+         * Hasil `save()` yang DIPAKAI, bukan objek yang tadi dirakit — konsekuensi langsung
+         * dari id yang ditetapkan klien (§3.1a). Spring Data melihat id tidak null,
+         * menyimpulkan entity ini DETACHED, lalu memanggil `merge()`; yang dikembalikan
+         * merge adalah salinan MANAGED yang baru. Anak yang menunjuk objek asli — di sini
+         * alokasi DAN bukti transfer — ditolak `TransientPropertyValueException`, 500 tanpa
+         * keterangan.
+         */
+        Receipt saved = receiptRepository.save(receipt);
+
+        saveEvidences(saved, request.evidenceUrls());
+        List<ReceiptInvoiceAllocation> allocations = allocateFifo(saved, invoices, total);
+        invoiceRepository.saveAll(invoices);
+        allocationRepository.saveAll(allocations);
+
+        log.info("Kuitansi lapangan {} dicatat: {} untuk {} invoice outlet {} (trip {}, kunjungan {})",
+                saved.getDocNo(), total, allocations.size(), request.outletId(), request.tripId(),
+                activity == null ? "-" : activity.getId());
+
+        return assemble(saved, allocations, invoices);
+    }
 
     @Override
     @Transactional
     public ReceiptResponse createOfficeReceipt(CreateOfficeReceiptRequest request,
                                                UUID receivedByUserId) {
-        long total = request.cashAmount() + request.transferAmount();
         /*
-         * Nol ditolak di sini, bukan diserahkan ke CHECK `total_amount > 0` di DDL:
-         * pelanggaran CHECK sampai ke klien sebagai 500 tanpa keterangan apa pun.
-         *
-         * Penjaga ini sekaligus menangkap luapan Long — dua nilai raksasa yang
-         * dijumlahkan berbalik jadi negatif, dan negatif tetap tertahan di sini.
+         * Bukti unggahan TIDAK diwajibkan di sini, dan itu bukan kelonggaran yang terlupa:
+         * owner mencatat transfer yang sudah masuk rekeningnya sendiri, dan `transferRef`
+         * adalah jejak yang justru bisa dicocokkan ke mutasi bank. Yang menuntut foto adalah
+         * uang yang berpindah tangan di lapangan.
          */
-        if (total <= 0) {
-            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
-                    "cashAmount + transferAmount harus lebih besar dari 0");
-        }
-        /*
-         * transferRef diwajibkan di service, dengan alasan yang sama: DDL sudah punya
-         * CHECK `transfer_amount = 0 OR transfer_ref IS NOT NULL`, tapi galatnya 500.
-         * String kosong ikut ditolak — ia lolos CHECK (bukan NULL) sementara maknanya
-         * sama saja: tidak ada nomor yang bisa dicocokkan ke mutasi rekening.
-         */
-        if (request.transferAmount() > 0
-                && (request.transferRef() == null || request.transferRef().isBlank())) {
-            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
-                    "transferRef wajib diisi bila transferAmount lebih besar dari 0");
-        }
+        long total = requireValidAmounts(request.cashAmount(), request.transferAmount(),
+                request.transferRef(), null, false);
 
-        List<Invoice> invoices = loadSelectedInvoices(request);
-        long outstanding = invoices.stream()
-                .mapToLong(invoice -> invoice.getTotalAmount() - invoice.getPaidAmount())
-                .sum();
-        /*
-         * Kelebihan bayar DITOLAK, tidak disimpan sebagai saldo. Tempat menampungnya
-         * memang tidak ada lagi — `customer_credit_balances` dicabut 14 Agu 2026 — jadi
-         * menerima kelebihannya berarti uang yang masuk database tanpa tagihan yang
-         * ditutupnya, dan tanpa layar mana pun yang bisa menunjukkannya kembali.
-         */
-        if (total > outstanding) {
-            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
-                    "Jumlah pembayaran (" + total + ") melebihi sisa tagihan invoice terpilih ("
-                            + outstanding + ")");
-        }
+        List<Invoice> invoices = loadSelectedInvoices(request.outletId(),
+                request.selectedInvoiceIds());
+        requireWithinOutstanding(total, invoices);
 
         Receipt receipt = new Receipt();
+        /*
+         * Id ditetapkan DI SINI, tidak lagi oleh `@GeneratedValue` (25 Agu 2026): identifier
+         * `Receipt` kini ASSIGNED demi jalur lapangan yang membawa UUID dari perangkat (J8).
+         * Kuitansi KANTOR tak punya id kiriman — ia lahir online — jadi ia yang membuatkannya.
+         */
+        receipt.setId(UUID.randomUUID());
         receipt.setDocNo(documentNumberClient.next(DOC_PREFIX));
         receipt.setOutletId(request.outletId());
         // tripId sengaja dibiarkan null — INILAH yang membedakan kuitansi kantor dari
@@ -202,6 +287,79 @@ public class ReceiptServiceImpl implements ReceiptService {
     }
 
     /**
+     * Nominal yang sah, dan totalnya. Dipakai KEDUA jalur catat — yang membedakan hanya
+     * {@code evidenceRequired}.
+     *
+     * <p>Nol ditolak di sini, bukan diserahkan ke CHECK {@code total_amount > 0} di DDL:
+     * pelanggaran CHECK sampai ke klien sebagai 500 tanpa keterangan apa pun. Penjaga ini
+     * sekaligus menangkap luapan Long — dua nilai raksasa yang dijumlahkan berbalik jadi
+     * negatif, dan negatif tetap tertahan di sini.</p>
+     *
+     * <p>{@code transferRef} diwajibkan dengan alasan yang sama: DDL sudah punya CHECK
+     * {@code transfer_amount = 0 OR transfer_ref IS NOT NULL}, tapi galatnya 500. String
+     * kosong ikut ditolak — ia lolos CHECK (bukan NULL) sementara maknanya sama saja: tidak
+     * ada nomor yang bisa dicocokkan ke mutasi rekening.</p>
+     */
+    private static long requireValidAmounts(long cashAmount, long transferAmount,
+                                            String transferRef, List<String> evidenceUrls,
+                                            boolean evidenceRequired) {
+        long total = cashAmount + transferAmount;
+        if (total <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "cashAmount + transferAmount harus lebih besar dari 0");
+        }
+        if (transferAmount > 0 && (transferRef == null || transferRef.isBlank())) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "transferRef wajib diisi bila transferAmount lebih besar dari 0");
+        }
+        if (evidenceRequired && transferAmount > 0
+                && (evidenceUrls == null || evidenceUrls.isEmpty())) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Foto bukti transfer wajib dilampirkan bila ada transfer");
+        }
+        return total;
+    }
+
+    /**
+     * Kelebihan bayar DITOLAK, tidak disimpan sebagai saldo.
+     *
+     * <p>Tempat menampungnya memang tidak ada lagi — {@code customer_credit_balances}
+     * dicabut 14 Agu 2026 — jadi menerima kelebihannya berarti uang yang masuk database
+     * tanpa tagihan yang ditutupnya, dan tanpa layar mana pun yang bisa menunjukkannya
+     * kembali.</p>
+     */
+    private static void requireWithinOutstanding(long total, List<Invoice> invoices) {
+        long outstanding = invoices.stream()
+                .mapToLong(invoice -> invoice.getTotalAmount() - invoice.getPaidAmount())
+                .sum();
+        if (total > outstanding) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Jumlah pembayaran (" + total + ") melebihi sisa tagihan invoice terpilih ("
+                            + outstanding + ")");
+        }
+    }
+
+    /**
+     * Baris bukti transfer, satu per URL.
+     *
+     * <p>Kuitansi TUNAI tidak pernah punya baris di sini, dan itu bukan data yang kurang
+     * lengkap: tidak ada yang bisa difoto. {@code evidenceType} tetap
+     * {@code TRANSFER_PROOF} — nilai kedua belum punya pembacanya.</p>
+     */
+    private void saveEvidences(Receipt receipt, List<String> urls) {
+        if (urls == null || urls.isEmpty()) {
+            return;
+        }
+        List<ReceiptEvidence> rows = urls.stream().map(url -> {
+            ReceiptEvidence evidence = new ReceiptEvidence();
+            evidence.setReceipt(receipt);
+            evidence.setEvidenceUrl(url);
+            return evidence;
+        }).toList();
+        evidenceRepository.saveAll(rows);
+    }
+
+    /**
      * Invoice terpilih, sudah divalidasi: ada, milik outlet yang disebut, dan masih
      * beredar.
      *
@@ -209,9 +367,13 @@ public class ReceiptServiceImpl implements ReceiptService {
      * kali dan {@code UNIQUE (receipt_id, invoice_id)} menggagalkan seluruh permintaan
      * sebagai 500 — sementara maksud pemanggilnya jelas dan tidak berubah oleh
      * pengulangan itu.</p>
+     *
+     * <p>Menerima {@code outletId} + daftar id, bukan salah satu request record: kedua
+     * jalur catat menegakkan aturan yang sama persis, dan aturan kepemilikan invoice yang
+     * disalin akan menyimpang tepat di jalur yang lebih jarang dipakai.</p>
      */
-    private List<Invoice> loadSelectedInvoices(CreateOfficeReceiptRequest request) {
-        Set<UUID> selectedIds = new LinkedHashSet<>(request.selectedInvoiceIds());
+    private List<Invoice> loadSelectedInvoices(UUID outletId, List<UUID> selectedInvoiceIds) {
+        Set<UUID> selectedIds = new LinkedHashSet<>(selectedInvoiceIds);
         List<Invoice> invoices = invoiceRepository.findAllById(selectedIds);
         if (invoices.size() != selectedIds.size()) {
             Set<UUID> found = invoices.stream().map(Invoice::getId).collect(Collectors.toSet());
@@ -232,10 +394,9 @@ public class ReceiptServiceImpl implements ReceiptService {
              * pernah sama dengan outlet mana pun, jadi walk-in memang tertahan di sini.
              * Itu benar — walk-in dibayar tunai di tempat, tak pernah jadi piutang kantor.
              */
-            if (!Objects.equals(request.outletId(), invoice.getOutletId())) {
+            if (!Objects.equals(outletId, invoice.getOutletId())) {
                 throw new BusinessException(ErrorCode.VALIDATION_FAILED,
-                        "Invoice " + invoice.getDocNo() + " bukan milik outlet "
-                                + request.outletId());
+                        "Invoice " + invoice.getDocNo() + " bukan milik outlet " + outletId);
             }
             if (invoice.getStatus() == InvoiceStatus.PAID) {
                 throw new BusinessException(ErrorCode.INVOICE_ALREADY_PAID,

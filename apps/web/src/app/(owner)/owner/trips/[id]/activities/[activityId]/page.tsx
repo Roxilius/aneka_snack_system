@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
 import { PERMISSIONS } from "@anekasnack/constants";
 import {
+  ActivityBalanceCard,
   ActivityDetailView,
   ActivityFocCard,
   ActivityInvoiceCard,
@@ -11,6 +12,7 @@ import {
   ActivityReceiptCard,
   TripCardSkeleton,
   getActivityView,
+  listActivityBalanceView,
   listActivityFocView,
   listActivityInvoicesView,
   listActivityQuotationsView,
@@ -112,6 +114,11 @@ async function ActivityData({
           </Suspense>
         ) : undefined
       }
+      balanceSlot={
+        <Suspense fallback={<TripCardSkeleton lines={3} />}>
+          <ActivityBalanceData activityId={activityId} />
+        </Suspense>
+      }
       invoiceSlot={
         canReadDocuments ? (
           <Suspense fallback={<TripCardSkeleton lines={3} />}>
@@ -133,6 +140,19 @@ async function ActivityData({
       }
     />
   );
+}
+
+/**
+ * Retur barang kunjungan ini. Gagal-muat berhenti di dalam kartunya.
+ *
+ * <b>TIDAK digating `invoice:read`</b>, berbeda dari ketiga kartu uang di bawahnya: retur
+ * adalah pergerakan BARANG, dan endpointnya sendiri dijaga `balance_stock:read`. Menguncinya
+ * di balik izin uang akan menyembunyikan pertanggungjawaban stok dari peran yang justru
+ * bertugas mengawasinya.
+ */
+async function ActivityBalanceData({ activityId }: { activityId: string }) {
+  const balance = await listActivityBalanceView(activityId);
+  return <ActivityBalanceCard documents={balance.ok ? balance.data.content : null} />;
 }
 
 /** Serah-terima barang kunjungan ini. Gagal-muat berhenti di dalam kartunya. */

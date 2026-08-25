@@ -34,6 +34,9 @@ export function enqueueMutation(
     status: "pending",
     attempts: 0,
     lastError: null,
+    // Diisi HANYA oleh pemanggil yang memang membawa foto (§17.3). Tak diisi = tak ada
+    // berkas yang perlu diunggah, dan mesin push melewatinya tanpa bertanya apa pun.
+    photoTripId: input.photoTripId ?? null,
     createdAt: now,
     updatedAt: now,
   };

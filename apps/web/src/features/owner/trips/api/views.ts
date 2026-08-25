@@ -3,6 +3,7 @@ import { cache } from "react";
 import { z } from "zod";
 import type {
   Activity,
+  BalanceStockDocument,
   CargoShipment,
   ExpenseListPage,
   FocListPage,
@@ -21,6 +22,7 @@ import type {
 } from "@anekasnack/types";
 import {
   activitySchema,
+  balanceStockDocumentSchema,
   cargoShipmentSchema,
   expenseListSchema,
   focListSchema,
@@ -234,6 +236,32 @@ export async function listActivityQuotationsView(
   return serverApiGet<PageResponse<Quotation>>(
     `/api/quotations${qs({ activityId, page: 0, size: 50 })}`,
     pageResponseSchema(quotationSchema),
+  );
+}
+
+/**
+ * Dokumen RETUR BARANG (balance stock) sebuah kunjungan
+ * (`GET /balance-stock?activityId=`, `balance_stock:read`).
+ *
+ * <b>Kenapa ia baru ada sekarang</b> (25 Agu 2026). Endpointnya sudah terbuka sejak 23 Agu,
+ * tetapi tak seorang pun memanggilnya dari web — sehingga halaman detail kunjungan memajang
+ * barang yang KELUAR (serah-terima) dan uang yang MASUK (tagihan), tanpa satu pun tanda
+ * tentang barang yang PULANG di antara keduanya. Kunjungan yang seluruh pekerjaannya adalah
+ * menghitung sisa titipan karena itu terbaca seolah tidak melakukan apa-apa.
+ *
+ * Letaknya di antara keduanya bukan kerapian melainkan urutan kejadian: barang diserahkan,
+ * sisanya dihitung dan pulang, lalu yang laku ditagihkan.
+ *
+ * Izinnya `balance_stock:read` — BERBEDA dari `invoice:read` yang menjaga ketiga kartu uang.
+ * Retur adalah pergerakan BARANG, bukan angka rupiah; menguncinya di balik izin uang akan
+ * menyembunyikan pertanggungjawaban stok dari peran yang justru bertugas mengawasinya.
+ */
+export async function listActivityBalanceView(
+  activityId: string,
+): Promise<ApiResult<PageResponse<BalanceStockDocument>>> {
+  return serverApiGet<PageResponse<BalanceStockDocument>>(
+    `/api/balance-stock${qs({ activityId, page: 0, size: 50 })}`,
+    pageResponseSchema(balanceStockDocumentSchema),
   );
 }
 

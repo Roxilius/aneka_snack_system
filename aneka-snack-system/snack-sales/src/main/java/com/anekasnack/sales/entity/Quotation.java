@@ -5,8 +5,6 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
@@ -32,8 +30,16 @@ import java.util.UUID;
 @NoArgsConstructor
 public class Quotation {
 
+    /**
+     * <b>DITETAPKAN, bukan digenerate Hibernate</b> (21 Agu 2026) — pola yang sama dengan
+     * {@code Activity}: dokumen ini boleh lahir OFFLINE, dan yang menunjuknya (kuitansi
+     * menunjuk invoice, balance menunjuk quotation) harus punya sesuatu untuk ditunjuk pada
+     * detik dokumennya dicatat — bukan setelah antreannya terkirim.
+     *
+     * <p>Service yang menetapkannya: id kiriman klien bila ada, {@code UUID.randomUUID()}
+     * bila tidak. Id yang sudah terpakai dibalas 409 {@code DUPLICATE_RESOURCE}.</p>
+     */
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
     @Column(name = "doc_no", nullable = false, length = 20)
@@ -51,7 +57,22 @@ public class Quotation {
     @Column(name = "trip_id", nullable = false)
     private UUID tripId;
 
-    @Column(name = "customer_name", length = 120)
+    /**
+     * POTRET nama pembeli saat dokumen terbit — dua peran tergantung {@link #isWalkIn}.
+     *
+     * <p>Pada walk-in ia SATU-SATUNYA identitas dokumen ({@code outletId} null). Pada slip
+     * outlet ia salinan nama toko pada saat transaksi: sengaja beku, supaya dokumen lama
+     * tetap menyebut toko yang benar-benar bertransaksi walau outletnya kelak berganti
+     * nama atau di-soft-delete.</p>
+     *
+     * <p><b>Bukan sumber nama yang BERLAKU.</b> Layar yang ingin nama terkini membacanya
+     * lewat {@code OutletClient} — dua sumber untuk satu fakta hanya aman selama yang
+     * satu jelas-jelas arsip.</p>
+     *
+     * <p>200 menyamai {@code master.outlets.name}: lebih pendek berarti outlet bernama
+     * panjang menggagalkan penyisipan di database, yakni 500 tanpa keterangan.</p>
+     */
+    @Column(name = "customer_name", length = 200)
     private String customerName;
 
     @Column(name = "customer_phone", length = 20)

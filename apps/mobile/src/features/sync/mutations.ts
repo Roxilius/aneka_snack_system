@@ -1,5 +1,5 @@
 import { outboxEntryDeps } from "@/src/core/container";
-import { cancelMutation } from "@/src/core/usecases/cancel-mutation";
+import { cancelMutation, DependentMutationsError } from "@/src/core/usecases/cancel-mutation";
 import { retryMutation } from "@/src/core/usecases/retry-mutation";
 import { FieldMutationError } from "@/src/core/usecases/record-expense";
 
@@ -14,7 +14,7 @@ import { FieldMutationError } from "@/src/core/usecases/record-expense";
  * mustahil diuji lewat UI dengan biaya wajar.
  */
 
-export { FieldMutationError };
+export { FieldMutationError, DependentMutationsError };
 
 export const batalkanMutasi = (clientId: string) => cancelMutation(outboxEntryDeps, clientId);
 

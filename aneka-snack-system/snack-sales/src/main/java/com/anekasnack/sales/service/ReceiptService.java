@@ -1,6 +1,7 @@
 package com.anekasnack.sales.service;
 
 import com.anekasnack.sales.model.CreateOfficeReceiptRequest;
+import com.anekasnack.sales.model.CreateReceiptRequest;
 import com.anekasnack.sales.model.ReceiptResponse;
 
 import java.util.UUID;
@@ -14,13 +15,45 @@ import java.util.UUID;
  * {@code @Transactional(readOnly = true)} pada jalur baca harus dicabut atau ditulis
  * per-method, dan satu method tulis yang terlewat akan gagal diam-diam di Postgres.</p>
  *
- * <p><b>Yang BELUM ada di sini: {@code POST /receipts}</b> (§8.5, jalur sales lapangan
- * yang menagih di outlet dengan {@code tripId} WAJIB). Ia menunggu alur kunjungan →
- * quotation → invoice yang belum digarap (TECH_DEBT T-2). Jalur kantor di bawah bukan
- * penggantinya dan tidak boleh dipakai sebagai penggantinya — lihat javadoc
- * {@link #createOfficeReceipt}.</p>
+ * <p><b>Dua jalur catat, dan keduanya sengaja terpisah</b> (24 Agu 2026):
+ * {@link #createFieldReceipt} untuk sales yang menagih di lapangan ({@code tripId} WAJIB),
+ * {@link #createOfficeReceipt} untuk owner yang mencatat transfer masuk di kantor (tanpa
+ * trip sama sekali). Yang dipakai bersama adalah ALOKASInya — FIFO tagihan tertua lebih
+ * dulu, dan penurunan status invoice dari {@code paidAmount} — sebab dua salinan aturan
+ * uang akan menyimpang tepat pada kasus yang paling jarang diuji.</p>
  */
 public interface ReceiptService {
+
+    /**
+     * Mencatat pembayaran yang diterima SALES DI LAPANGAN, di dalam sebuah trip
+     * (API_CONTRACT §8.5).
+     *
+     * <p><b>Kenapa {@code tripId} wajib padahal kolomnya nullable.</b> Yang nullable adalah
+     * kuitansi KANTOR, dan ia punya endpointnya sendiri. Melonggarkan jalur ini berarti
+     * permintaan sales yang KEHILANGAN {@code tripId} — bug klien, entri outbox yang rusak —
+     * diam-diam berubah menjadi kuitansi kantor: uangnya hilang dari rekonsiliasi setoran
+     * trip yang seharusnya memuatnya, dan tak ada satu pun layar yang terlihat salah.</p>
+     *
+     * <p><b>{@code activityId} opsional, dan itu bukan kelonggaran yang sama.</b> Sales
+     * menagih dari dua tempat: di dalam kunjungan (langkah 5) dan lewat menu pembayaran
+     * yang menyapu piutang lama tanpa singgah resmi. Keduanya terjadi di dalam trip, jadi
+     * yang absen hanyalah kunjungannya — bukan lingkupnya.</p>
+     *
+     * <p><b>Bukti transfer diperiksa dua kali.</b> Ada minimal satu (D5 — transfer tanpa
+     * foto tak bisa dicocokkan ke mutasi rekening oleh siapa pun), dan setiap URL-nya
+     * benar-benar terbit dari presign milik trip ini ({@code FILE_URL_INVALID}). Tanpa
+     * pemeriksaan kedua, kolom bukti hanyalah teks bebas.</p>
+     *
+     * @param salesUserId pengguna yang LOGIN — bukan field di body, alasan yang sama dengan
+     *                    jalur kantor: siapa yang menerima uang tidak boleh bisa diketik
+     *                    pemanggil
+     * @throws com.anekasnack.common.exception.BusinessException {@code TRIP_NOT_ACTIVE},
+     *         {@code ACTIVITY_ALREADY_COMPLETED}, {@code DUPLICATE_RESOURCE} (id kuitansi
+     *         sudah ada), {@code FILE_URL_INVALID}, {@code INVOICE_ALREADY_PAID},
+     *         {@code VALIDATION_FAILED} (nominal nol/melebihi sisa tagihan, transfer tanpa
+     *         ref atau tanpa bukti, invoice bukan milik outlet itu)
+     */
+    ReceiptResponse createFieldReceipt(CreateReceiptRequest request, UUID salesUserId);
 
     /**
      * Mencatat pembayaran yang masuk REKENING/tangan OWNER di kantor, tanpa trip

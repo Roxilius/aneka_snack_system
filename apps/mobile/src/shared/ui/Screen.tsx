@@ -38,12 +38,40 @@ const TINGGI_BAR_TAB = 56;
 
 export function Screen({
   children,
+  lekat,
+  aksi,
   refreshControl,
   withTabBar = false,
   lebar = "baca",
   className,
 }: {
   children: ReactNode;
+  /**
+   * Isi yang LENGKET tepat di bawah header — di luar daerah gulir.
+   *
+   * Ada untuk bilah langkah kunjungan (23 Agu 2026). Sebelumnya bilah itu ikut tergulung
+   * bersama isi, dan pada layar berkartu panjang ia tersapu hilang begitu sales menggulung
+   * ke bawah — penunjuk "sedang di langkah mana" yang justru dibutuhkan saat isian panjang
+   * membuat orang kehilangan tempat. Lebih buruk lagi di layar yang punya kartu di atasnya:
+   * bilahnya tampak melayang di TENGAH layar, seakan bagian dari isi.
+   *
+   * Ia berdiri di luar `ScrollView`, bukan sekadar di baris pertamanya, sebab "lengket"
+   * dalam ScrollView React Native menuntut `stickyHeaderIndices` yang mengunci urutan anak —
+   * dan urutan itu berbeda di tiap layar.
+   */
+  lekat?: ReactNode;
+  /**
+   * Tombol aksi yang LENGKET di dasar layar — di luar daerah gulir.
+   *
+   * Ada karena layar isian di sini panjang: daftar produk bisa belasan kartu, dan tombol
+   * yang ikut tergulung menuntut sales menggulung sampai dasar hanya untuk melanjutkan.
+   * Lebih buruk lagi, ia tak terlihat selama mengisi — sehingga tak ada satu pun tanda
+   * bahwa langkah ini punya penutup.
+   *
+   * Dipisah dari `lekat` (yang di ATAS) karena keduanya menjawab hal berbeda: yang di atas
+   * memberi tahu SEDANG DI MANA, yang di bawah memberi tahu APA BERIKUTNYA.
+   */
+  aksi?: ReactNode;
   refreshControl?: React.ComponentProps<typeof ScrollView>["refreshControl"];
   /** Layar tab → sisakan ruang setinggi bar tab di bawah isi. */
   withTabBar?: boolean;
@@ -78,6 +106,20 @@ export function Screen({
       className="flex-1"
       behavior={Platform.OS === "ios" ? undefined : "height"}
     >
+      {/*
+        Sisipan kiri/kanan diberikan DI SINI juga, bukan diwarisi dari ScrollView: isi lekat
+        berada di luar daerah gulir, jadi tanpa ini ia menempel ke tepi layar pada ponsel
+        berponi lanskap sementara isi di bawahnya menjorok masuk.
+      */}
+      {lekat ? (
+        <View
+          style={{ paddingLeft: PADDING_TEPI + insets.left, paddingRight: PADDING_TEPI + insets.right }}
+          className="bg-background"
+        >
+          {lekat}
+        </View>
+      ) : null}
+
       <ScrollView
         className="flex-1 bg-background"
         keyboardShouldPersistTaps="handled"
@@ -95,6 +137,28 @@ export function Screen({
           {children}
         </View>
       </ScrollView>
+
+      {/*
+        Bilah aksi. `borderTop` memisahkannya dari isi yang bergulir di belakangnya — tanpa
+        garis itu, kartu terakhir tampak menyatu dengan tombol dan sales membaca keduanya
+        sebagai satu blok.
+
+        Sisipan bawah mengikuti `insets` DAN bar tab bila ada: tombol yang tertutup bar tab
+        adalah tombol yang tak bisa ditekan sama sekali.
+      */}
+      {aksi ? (
+        <View
+          style={{
+            paddingLeft: PADDING_TEPI + insets.left,
+            paddingRight: PADDING_TEPI + insets.right,
+            paddingTop: 12,
+            paddingBottom: 12 + insets.bottom + (withTabBar ? TINGGI_BAR_TAB : 0),
+          }}
+          className="border-border border-t bg-background"
+        >
+          <View className={cn("w-full gap-2 self-center", KELAS_LEBAR_MAKS[lebar])}>{aksi}</View>
+        </View>
+      ) : null}
     </KeyboardAvoidingView>
   );
 }

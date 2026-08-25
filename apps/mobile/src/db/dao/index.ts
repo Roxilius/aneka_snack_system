@@ -11,8 +11,13 @@ export {
   tripExpensesDao,
 } from "./field-docs.dao";
 export { invoicesDao } from "./invoices.dao";
+export { quotationsDao } from "./quotations.dao";
+export { receiptsDao } from "./receipts.dao";
+export { focDao } from "./foc.dao";
 export { receivablesDao } from "./receivables.dao";
 export { stockBalancesDao } from "./stock-balances.dao";
 export { outboxDao } from "./outbox.dao";
 export { syncMetaDao } from "./sync-meta.dao";
 export { dashboardDao } from "./dashboard.dao";
+export { visitDraftsDao, type VisitDraft } from "./visit-drafts.dao";
+export { visitBalancesDao, type VisitBalanceDoc } from "./visit-balances.dao";

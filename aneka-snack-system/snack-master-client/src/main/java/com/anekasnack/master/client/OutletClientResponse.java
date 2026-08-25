@@ -38,6 +38,16 @@ public record OutletClientResponse(
         BigDecimal longitude,
         String status,
         UUID priceCodeId,
-        String contactPhone
+        String contactPhone,
+        /**
+         * Termin pembayaran dalam HARI (D3) — invoice mewarisinya sebagai {@code due_date}
+         * saat terbit. 0 berarti tunai, jatuh tempo pada hari yang sama.
+         *
+         * <p>Ikut di kontrak ini, bukan ditanyakan lewat panggilan kedua: modul penjualan
+         * sudah membaca outlet untuk memeriksa statusnya sebelum menerbitkan dokumen, dan
+         * termin yang diambil terpisah berarti dua perjalanan ke modul master untuk satu
+         * invoice.</p>
+         */
+        Integer paymentTermDays
 ) {
 }

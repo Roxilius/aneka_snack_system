@@ -17,12 +17,26 @@ import java.util.UUID;
  * Bukti terima pembayaran.
  *
  * <p>Sisi TULIS-nya dibuka 15 Agu 2026 lewat {@code ReceiptServiceImpl} — pencatatan
- * pembayaran KANTOR (§8.5a) dan pembatalan (§8.8). Penyimpanannya memakai
- * {@code JpaRepository.save} biasa, jadi tak ada method tulis khusus di sini.
- * {@code POST /receipts} jalur lapangan (§8.5) masih menunggu alur kunjungan →
- * quotation → invoice (TECH_DEBT T-2).</p>
+ * pembayaran KANTOR (§8.5a) dan pembatalan (§8.8) — lalu menyusul pencatatan pembayaran
+ * LAPANGAN (§8.5) pada 24 Agu 2026. Penyimpanannya memakai {@code JpaRepository.save}
+ * biasa, jadi tak ada method tulis khusus di sini.</p>
  */
 public interface ReceiptRepository extends JpaRepository<Receipt, UUID> {
+
+    /**
+     * Kuitansi milik satu trip, urut waktu terima — bahan muatan {@code /sync/pull}
+     * (§15.1, {@code VisitDocumentSlice}).
+     *
+     * <p>Kuitansi {@code VOID} IKUT, dan itu disengaja: perangkat harus bisa BERHENTI
+     * mengaku sebuah tagihan sudah dibayar ketika kantor membatalkan penerimaannya.
+     * Menyaringnya di sini akan meninggalkan perangkat dengan keadaan lama tanpa satu pun
+     * tanda bahwa keadaan itu sudah dicabut.</p>
+     *
+     * <p>Kuitansi KANTOR tak pernah ikut tanpa penjaga tambahan — {@code trip_id}-nya NULL,
+     * dan NULL tak cocok dengan trip mana pun. Itu benar: uang yang disetor langsung ke
+     * owner bukan bagian dari kunjungan siapa pun.</p>
+     */
+    List<Receipt> findByTripIdOrderByReceivedAtAsc(UUID tripId);
 
     /**
      * Daftar kuitansi dalam satu lingkup: {@code invoiceId} ATAU {@code tripId} ATAU
