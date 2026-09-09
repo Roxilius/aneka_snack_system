@@ -22,13 +22,170 @@ aturan yang berlawanan dengan kode yang sudah rilis.
   `api/views.ts` / `api/capabilities.ts` di sana. Layar yang SUDAH digarap (bukan lagi
   placeholder): `owner/categories`, `owner/outlets` (+detail), `owner/pricing` (+detail),
   `owner/routes` (+detail), `owner/users`, `owner/forecast`, `owner/trips` (+detail),
-  `owner/performance` (+rincian), dan
-  dan **SELURUH layar GUDANG (9/9, lengkap 13 Agu 2026)** — `warehouse/dashboard`,
+  `owner/performance` (+rincian), `owner/settings`, `owner/reports`, `owner/audit-logs`,
+  `owner/roles` (+detail), dan
+  **SELURUH layar GUDANG (9/9, lengkap 13 Agu 2026)** — `warehouse/dashboard`,
   `warehouse/trips`, `warehouse/trips/[id]/van-loadings`, `warehouse/cargo`,
   `warehouse/topup-requests`, `warehouse/stock/movements`, `warehouse/stock/opnames`,
   `warehouse/stock/balances`, `warehouse/production-batches`. Gudang adalah peran
-  PERTAMA yang tak punya satu pun placeholder. Sisa placeholder semuanya milik owner
-  dan semuanya menunggu BACKEND, bukan menunggu layar.
+  PERTAMA yang tak punya satu pun placeholder. **Sejak 8 Sep 2026 tinggal SATU
+  placeholder di seluruh web** — `owner/invoices` — dan ia menunggu BACKEND
+  (TECH_DEBT T-4), bukan menunggu layar.
+- **`owner/reports` = acuan layar PEKERJAAN LATAR** (5 Sep 2026, UC-O-26). Ia yang PERTAMA:
+  sebelumnya tak ada satu pun fitur yang mengembalikan JOB alih-alih hasil. Tujuh hal yang
+  layak ditiru pekerjaan-latar berikutnya. (a) **Tombolnya mengembalikan JOB, bukan berkas** —
+  dan itu berlaku untuk SELURUH ekspor, bukan hanya yang panjang: dua jalur (sinkronus untuk
+  yang pendek, latar untuk yang besar) berarti dua bentuk kegagalan yang harus ditangani
+  layar, dan ambang pemisahnya tak pernah bisa ditebak dari periode saja. (b) **Mesinnya
+  `@Scheduled` poller, BUKAN `@Async`** — job yang sedang dirakit saat server dimulai ulang
+  akan menggantung `RUNNING` SELAMANYA pada model itu, dan layar owner memutar "sedang
+  dirakit" tanpa akhir untuk pekerjaan yang tak ada lagi yang mengerjakan. Poller punya
+  langkah pemulihan (`failStale`), dan job yang tertinggal ditandai **FAILED, bukan
+  dikembalikan ke PENDING**: kegagalan yang sebabnya tak diketahui akan mengulang dirinya
+  tanpa henti. (c) **Klaimnya bersyarat STATUS** (`update … where status = 'PENDING'`), bukan
+  `save` — itu satu-satunya yang membuat dua putaran yang bertumpuk tidak merakit job yang
+  sama dua kali. (d) **Kolom BYTEA tidak boleh ikut ter-`SELECT` daftar**: `@Basic(LAZY)` pada
+  properti dasar tidak bekerja tanpa bytecode enhancement dan gagal DIAM-DIAM, jadi daftar
+  memakai projection tanpa kolomnya dan unduhan memakai query yang HANYA memilih kolomnya.
+  (e) **Pemberitahuannya daftar yang MENYEGAR DIRI**, bukan notifikasi — `AutoRefresh`
+  ber-`enabled` yang MATI SENDIRI begitu tak ada job berjalan, dan menyebut sebabnya. (f)
+  **Berkas yang tidak berisi data TETAP dibuat** dan mengatakan periodenya kosong; job-nya
+  `SUCCEEDED` ber-`rowCount` 0, dan layar memajangnya "Siap · tidak ada data" — berkas kosong
+  tanpa keterangan tak bisa dibedakan dari kegagalan. Aturannya hidup di WRITER, satu tempat
+  untuk ketujuh laporan. (g) **Berkas dan riwayatnya punya tenggat BERBEDA** (7 vs 90 hari):
+  riwayat yang lenyap bersama berkasnya membuat owner mengira ekspornya tak pernah terjadi,
+  sementara memegang bytes selamanya membuat tabel job tumbuh sebesar seluruh laporan yang
+  pernah diminta. Tiga hal lagi yang khas. **Builder menghasilkan DATA, writer menghasilkan
+  BYTE** — itulah yang membuat 7 laporan × 2 format bukan 14 kelas, dan yang membuat laporan
+  kedelapan cukup menambah satu builder. **Berkas keuangan TIDAK di MinIO**: bucketnya
+  sengaja public-read dengan URL permanen (benar untuk foto bukti, salah untuk laporan
+  piutang), jadi byte-nya tinggal di baris job dan diunduh lewat endpoint ber-`@PreAuthorize`
+  + cek pemilik — yang membalas **404, bukan 403**, untuk job orang lain. Dan **unduhannya
+  lewat Route Handler proxy** di `app/(owner)/owner/reports/exports/[id]/download/route.ts`,
+  satu-satunya jalur BINER di `apps/web`: ia meneruskan body sebagai STREAM, meneruskan
+  `Content-Disposition` dari backend apa adanya (dua tempat yang menyusun nama berkas pasti
+  menyimpang, dan yang menyimpang adalah nama berkas yang diserahkan ke akuntan), dan
+  mengubah kegagalan jadi redirect ber-pesan — sebab `<a download>` yang menerima envelope
+  JSON akan menyimpannya sebagai `.xlsx` yang rusak, tanpa satu pun pesan. Satu hal yang
+  mudah salah bila ditiru: **laporan berlingkup SALDO diberi POSISI, bukan rentang — dan
+  posisinya wajib dihitung dari kolom yang menyimpan RIWAYAT, bukan dari kolom
+  denormalisasi.** Umur piutang as-of merekonstruksi sisanya dari
+  `receipt_invoice_allocations` (alokasi kuitansi sampai tanggal itu, yang belum dibatalkan
+  pada tanggal itu); memakai `invoices.paid_amount` — kolom yang selalu berisi keadaan hari
+  ini — akan menerbitkan laporan yang BERBOHONG dengan rapi: ember umurnya bergeser
+  mengikuti tanggal, tapi sisa tagihannya tetap angka hari ini, konsisten dan salah.
+  Formnya menampilkan satu tanggal dan berkasnya berbunyi "Posisi per …". **Pembatalan pun berlingkup
+  waktu**: tagihan yang dibatalkan Oktober MEMANG piutang pada Agustus, jadi yang disaring
+  adalah `voided_at`, bukan `status`. Kolom itu (beserta `quotations.voided_at`) lahir
+  justru untuk laporan ini, dan **CHECK constraint membuat `VOID` tanpa `voided_at`
+  mustahil** — kolom jejak waktu yang boleh kosong akan kosong tepat pada baris yang
+  membuatnya dibutuhkan.
+- **`owner/audit-logs` = acuan layar JEJAK LINTAS-MODUL** (8 Sep 2026, UC-O-24; API_CONTRACT
+  §20). Ia yang PERTAMA memajang data yang ditulis EMPAT modul berbeda ke satu tabel, dan
+  enam hal di sana layak ditiru. (a) **Daftar dan detail sengaja DUA endpoint** — `before`/
+  `after` adalah kolom JSONB tanpa batas panjang, dan satu halaman 20 baris akan menyeret
+  40 blok JSON yang hanya dibaca bila ada yang mengklik salah satunya; dialognya memuat
+  lewat Server Action, BUKAN Route Handler (satu-satunya Route Handler di `apps/web` tetap
+  jalur BINER unduhan ekspor, yang ada persis karena `<a download>` tak bisa lewat Server
+  Action). (b) **Kebijakan retensi datang dari SERVER dan ikut di setiap balasan daftar**
+  (`retention: { retentionMonths, oldestRetainedAt }`), dan aturan fallback-nya wajib PERSIS
+  sama dengan `fn_cleanup_audit_logs()` di V016 — layar yang menghitung sendiri jadi sumber
+  kebenaran kedua, dan yang menyimpang adalah batas hilangnya data. Yang dikirim itu **BATAS
+  retensi, bukan baris tertua yang benar-benar ada**: penyapunya bulanan, jadi kalimat layar
+  berbunyi "mungkin sudah dihapus", bukan "tidak ada" — menjanjikan ketiadaan atas data yang
+  ternyata muncul membuat pembacanya berhenti mempercayai keterangan mana pun di sana. (c)
+  **`entityType` TIDAK dikunci enum di skema boundary** meski katalognya ada di
+  `packages/constants`: katalog itu untuk label dan dropdown, dan skema yang mengunci daftar
+  tabelnya akan menjatuhkan SELURUH layar begitu penulis keenam lahir di backend — kegagalan
+  yang muncul di produksi, bukan saat kompilasi. `action` justru boleh dikunci, sebab
+  katalognya ditegakkan CHECK constraint. (d) **Sorotan "berubah" hanya bermakna bila KEDUA
+  sisi ada**: pada CREATE dan DELETE seluruh baris berbeda menurut perbandingan apa pun, dan
+  menyorot semuanya membuat sorotan berhenti menandakan apa-apa — yang membedakan dikatakan
+  kepala kolomnya. (e) **Dialog MENGOSONGKAN datanya saat baris berganti**; tanpa itu membuka
+  baris kedua memajang before/after milik baris pertama selama pemuatan, tanpa satu pun tanda
+  bahwa yang terbaca milik baris lain. (f) **Dua keadaan kosong dipisah** — "belum ada
+  perubahan tercatat" vs "tidak ada yang cocok dengan saringan": menyamakannya membuat
+  saringan yang terlalu sempit terbaca sebagai "tak seorang pun pernah mengubah apa pun",
+  persis kebalikan dari yang dicari orang saat membuka layar ini.
+  **Di backend, tiga hal yang mudah salah bila ditiru.** Penulis di luar modul pemilik tabel
+  memancarkan **event** (`AuditLogEvent` di `snack-common`, pola `NotificationEvent`) yang
+  disimpan `@TransactionalEventListener(AFTER_COMMIT)` — sebab `AuditLogRecorder` terkunci di
+  `snack-reporting` oleh ArchUnit. **Jaminannya lebih lemah** daripada jalur `system_settings`
+  yang sinkron: baris audit bisa hilang bila penyimpanannya gagal sementara perubahannya sudah
+  commit (TECH_DEBT T-22). Itu dipilih sadar — listener biasa merusak arah sebaliknya, yakni
+  mencatat perubahan yang ternyata di-rollback. Kedua: **potret `before` WAJIB dirakit sebelum
+  setter dipanggil** — entity JPA dirty-checked, dan memotretnya sesudah menghasilkan
+  `before == after`, yaitu diff kosong tanpa satu pun gejala. Ketiga: **potret adalah ALLOWLIST
+  field, bukan salinan baris** — menyerahkan entity `User` langsung akan menyalin
+  `passwordHash` ke tabel yang justru DIPAJANG di layar owner oleh fitur ini; field baru tidak
+  ikut dengan sendirinya, dan itu memang arah kegagalan yang diinginkan.
+- **`owner/roles` = acuan layar yang MENGATUR AKSESNYA SENDIRI** (9 Sep 2026, UC-O-14;
+  API_CONTRACT §4.2, melunasi TECH_DEBT T-8). Ia layar DRAF seperti `owner/pricing/[id]` —
+  seluruh katalog ditampilkan, perubahan tertahan, dikirim SEKALI lewat endpoint
+  replace-penuh — tapi lima hal di sini khas. (a) **Katalog kendali datang dari SERVER
+  (`GET /permissions`), bukan dari `ALL_PERMISSIONS` di `packages/constants`**: paket itu
+  cermin seed dan sengaja menyimpan izin yang endpoint-nya sudah DICABUT (lihat komentar
+  `WALK_IN_SALE_CREATE` di sana), jadi merendernya berarti memajang kemampuan yang bisa
+  dicentang untuk sesuatu yang tak ada — kendali yang berbohong, dan kebohongannya baru
+  ketahuan sebagai 404 saat Simpan. Aturannya berlaku untuk layar mana pun yang merender
+  kendali dari sebuah katalog: yang MENENTUKAN harus yang MENJALANKAN. (b) **Izin yang
+  menjaga layar ini sendiri diperlakukan khusus, dan pagarnya digambar pada PEMEGANG
+  TERAKHIR — bukan pada nama peran.** Nama peran adalah data yang bisa berubah dan
+  `user:manage` bisa didelegasikan lewat `role_permissions`, jadi pagar yang menyebut
+  `OWNER` menolak pencabutan yang sah sekaligus meloloskan yang mematikan. Yang benar-benar
+  mengunci sistem adalah tidak tersisanya satu pun pemegang: sesudah itu tak ada layar mana
+  pun yang bisa mengembalikannya, dan pemulihannya menuntut akses langsung ke database.
+  Ditegakkan DUA kali — 422 `ROLE_LOCKOUT_FORBIDDEN` di server, centang TERKUNCI di layar
+  bila itu peran pengguna yang sedang login. (c) **Kendali massal per grup TIDAK menembus
+  baris yang terkunci**: "Kosongkan grup" yang diam-diam mencabut izin yang checkbox-nya
+  sengaja dimatikan adalah pintu belakang untuk pagar yang baru dipasang sebaris di atasnya.
+  (d) **Aksi yang endpointnya tak ada tidak ditawarkan** — tak ada Tambah/Hapus peran, sebab
+  `POST /roles` & `DELETE /roles/{id}` memang tak ada di kontrak; peran lahir dari seed.
+  (e) **Perannya dicari dari daftar, bukan lewat `GET /roles/{id}` yang diadakan**: isinya
+  tiga baris, dan endpoint baru demi menghindari satu `.find()` bukan pertukaran sepadan.
+  Di backend, dua hal yang mudah salah bila ditiru. **Potret `before` dirakit SEBELUM
+  `deleteByRoleId`** — sesudahnya query yang sama mengembalikan daftar KOSONG, dan jejaknya
+  melaporkan peran yang tak pernah punya izin apa pun sedang diberi izin: diff rapi yang
+  sepenuhnya salah, arah kegagalan yang berbeda dari dirty-checking di `UserServiceImpl`
+  tapi berakibat sama. Dan **daftar izin di dalam potret DIURUTKAN**: daftar yang urutannya
+  berpindah membuat dialog UC-O-24 menyorot seluruh isinya sebagai "berubah" pada
+  penyimpanan yang hanya menambah satu izin.
+- **`owner/settings` = acuan layar SETELAN GLOBAL** (3 Sep 2026, UC-O-25). Ia layar DRAF
+  seperti `owner/pricing/[id]`, tapi lima hal di sini khas dan layak ditiru layar setelan
+  berikutnya. (a) **Bentuk isian ditentukan `valueType` dari SERVER, bukan daftar kunci di
+  klien** — kunci baru bisa lahir kapan saja lewat seed, dan layar yang memetakan
+  kunci→bentuk akan merender pengaturan yang belum dikenalnya sebagai kotak teks polos,
+  termasuk yang bertipe pilihan, yang lalu menerima ketikan bebas dan baru ditolak server
+  setelah Simpan. (b) **Nilainya STRING di kedua arah**, apa pun tipenya: itu yang disimpan
+  DB dan yang dikirim/dibaca API, sehingga tak satu pun jalur perlu menebak tipe di wire —
+  skema boundary yang "membetulkan" `"14"` jadi `z.number()` akan menolak separuh seed dan
+  menjatuhkan SELURUH layar. (c) **Bulk-nya ALL-OR-NOTHING dengan satu pesan gabungan**
+  yang menyebut setiap kunci bermasalah sekaligus; satu tombol Simpan yang menembakkan
+  belasan permintaan bisa berhasil separuh, dan form yang dimuat ulang tak menunjukkan
+  mana yang gagal. Payloadnya HANYA yang berubah — mengirim seluruh baris membuat satu
+  isian yang ditolak menggagalkan penyimpanan atas nilai yang bahkan tak dibuka owner.
+  (d) **Nilai yang sama tidak ditulis** (no-op guard di service): tanpa itu satu tekan
+  Simpan atas seluruh form menumpuk 12 baris `audit_logs` yang tak menjelaskan apa pun,
+  dan riwayat perubahan berhenti bisa menjawab apa yang benar-benar pernah berubah.
+  (e) **Isian yang nilainya wajib lahir dari sistem sendiri TIDAK diberi kotak teks** — logo
+  UMKM punya komponennya sendiri (`logo-field.tsx`) berisi pemilih berkas, sebab server
+  menolak alamat selain berkas di bucket kita; kotak teks di sana hanya menawarkan
+  satu-satunya cara yang pasti gagal. Unggahnya memakai presign yang SUDAH ada
+  (`kind: "BRANDING"`, satu-satunya jenis tanpa `tripId`) — berkasnya tak pernah lewat
+  Server Action, sebab itu berarti tiga salinan satu gambar demi jalur yang bisa dihindari
+  seluruhnya. Dan **unggah hanya mengisi DRAF, bukan menyimpan**: satu isian yang menyimpan
+  sendiri saat berkas dipilih akan berperilaku beda dari sebelas tetangganya, dan "Batalkan"
+  lalu tak mengembalikan logo yang lama.
+  (f) **Setelan yang belum dibaca siapa pun MENGAKUINYA di keterangan grup** — FR-SET-04..08
+  belum terpasang, jadi grup "Nilai Bawaan" menyebut bahwa perubahannya belum mengubah
+  perhitungan di layar lain; owner yang mengubah "jatuh tempo 14 hari" lalu melihat invoice
+  berikutnya tetap sama akan menyimpulkan layarnya rusak. Keterangan itu **dihapus begitu
+  konsumennya terpasang**, pola yang sama dengan keterangan T-2 di `owner/trips`.
+  Di backend ia **penulis `audit_logs` PERTAMA** (`AuditLogRecorder`, panggilan eksplisit —
+  bukan Envers/listener: `summary` yang berguna hanya bisa dirakit kode yang tahu arti
+  perubahannya), dan cache-nya **in-memory ber-TTL 60 detik**, sengaja bukan salinan
+  `MasterDataCache` — versioning namespace Redis memecahkan masalah yang tidak dimiliki
+  12 baris tanpa filter dan tanpa halaman.
 - **Tab `Beranda` mobile = acuan layar POTRET-KEADAAN** (15 Agu 2026, UC-S-04; §14.3,
   melunasi TECH_DEBT T-11; **dirombak 19 Agu 2026**). Ia tab PERTAMA (Beranda · Trip ·
   Sinkron · Profil). **`?period=` sempat ada lalu DICABUT**, dan sebabnya yang paling layak
@@ -167,16 +324,31 @@ aturan yang berlawanan dengan kode yang sudah rilis.
   mudah salah dibaca** — "Mutasi Hari Ini" mencacah KEJADIAN dan tidak menghitung
   `TRANSFER`, jadi gudang yang sibuk memuat van tidak membaca "0 · 0 · 0" sebagai kartu
   rusak. Ia juga layar pertama yang dibangun **tanpa route mock**.
-- **`owner/outlets` = acuan layar ber-ALUR** (persetujuan) **dan layar DETAIL ber-agregat**
-  (`/owner/outlets/[id]`, 10 Agu 2026). Yang khas di sana dan layak ditiru: pekerjaan yang
-  menunggu DIDATANGKAN lewat banner di atas daftar, bukan disembunyikan di tab yang harus
-  diingat sendiri; aksi yang pasti ditolak server tidak ditawarkan (Setujui hanya muncul
-  pada baris `PENDING_APPROVAL`); field yang ditentukan server tidak dipajang sebagai
-  isian (status outlet). Di halaman detailnya: enam sumber dirakit dalam Suspense
+- **`owner/outlets` = acuan layar DETAIL ber-agregat** (`/owner/outlets/[id]`, 10 Agu 2026).
+  Ia dulu juga acuan layar ber-ALUR (persetujuan), dan **alurnya DICABUT 2 Sep 2026**
+  bersama UC-O-06/07 — banner antrean, tab "Menunggu", dan dialog Setujui dibongkar
+  seluruhnya. Yang masih berlaku dari sana: field yang ditentukan server tidak dipajang
+  sebagai isian (status outlet). Di halaman detailnya: enam sumber dirakit dalam Suspense
   terpisah, kartu yang **gagal dimuat** tetap dirender dengan "—" sedangkan kartu yang
   **tak boleh dilihat** dihilangkan sama sekali (kartu permanen kosong terbaca rusak
   sekaligus mengiklankan angka yang bukan hak pengguna itu), dan "Ubah data" menuju
   PANEL di halaman daftar — satu form untuk dua tempat.
+- **`mobile: Trip → Outlet baru` = acuan layar yang MENDAFTARKAN entitas induk** (2 Sep
+  2026, UC-S-05). Empat hal yang layak ditiru. (a) **Id-nya datang dari KLIEN** (pola J8),
+  dan itu bukan kerapian melainkan seluruh alasan fiturnya bisa dipakai: tanpa id yang sudah
+  ada di perangkat, sales harus MENUNGGU sinyal sebelum bisa check-in ke kedai yang baru
+  saja didaftarkannya — dokumen kunjungan menunjuk sebuah id, dan id yang lahir di server
+  belum ada di sana. (b) **Entitas barunya menempel ke rencana kerja yang sedang berjalan**:
+  outlet disisipkan ke rute trip `IN_PROGRESS`, di server maupun di baris trip lokal, sebab
+  jawaban server baru sampai pada sinkron berikutnya dan di daerah tanpa sinyal itu berarti
+  berjam-jam. (c) **Keadaan "tak ada trip berjalan" DIKATAKAN, bukan didiamkan** — outletnya
+  tetap tercatat, hanya belum masuk rencana kunjungan mana pun, dan layar yang diam soal itu
+  terbaca sebagai pendaftaran yang gagal. (d) **Isian yang salahnya tak bergejala diberi
+  label yang menyebut akibatnya**: golongan harga berbunyi "berlaku SEGERA", sebab sejak
+  persetujuan dicabut tak ada lagi mata kedua yang melihatnya dan harga yang keliru baru
+  terlihat setelah dibacakan ke pemilik toko. Satu hal yang mudah salah bila ditiru: baris
+  optimistic-nya **tak perlu ditautkan lewat `clientId`** justru karena id-nya dari klien —
+  ia berbagi id dengan versi servernya, jadi `/sync/pull` menimpanya sendiri.
 - **`owner/users` = acuan layar yang menyentuh AKUN ORANG** (11 Agu 2026). Yang khas dan
   layak ditiru: aksi berkonsekuensi-beda tidak digabung ke form (ganti password memutus
   sesi, jadi ia punya dialognya sendiri alih-alih menumpang panel Ubah); baris milik
@@ -194,6 +366,30 @@ aturan yang berlawanan dengan kode yang sudah rilis.
   ringkasannya SAAT dibuka alih-alih N+1 per baris; dan **kartu KPI menjelaskan sebab
   Rp 0** — angkanya nol karena pencatatan penjualan belum ada (T-2), bukan karena tripnya
   tidak menjual, dan keterangan itu hilang SENDIRI begitu salah satu angka terisi.
+- **`owner/trips/[id]/live-monitor` = acuan layar yang MENYEGAR DIRINYA SENDIRI** (2 Sep
+  2026, UC-O-18b; melunasi TECH_DEBT T-12). Ia yang PERTAMA: sebelum
+  `shared/ui/auto-refresh.tsx` tak ada satu pun `setInterval`, SWR, TanStack Query, maupun
+  EventSource di `apps/web` — seluruh layar memuat sekali lalu diam. Karena itu mekanismenya
+  ditulis di `shared/` SEJAK AWAL, bukan di dalam layar ini lalu dipindahkan kelak: menyalin
+  polling adalah cara termudah melahirkan versi yang lupa berhenti saat tab tersembunyi, dan
+  yang lupa itu tidak terlihat di layar mana pun — ia hanya terlihat sebagai beban di backend.
+  Konstantanya berdiri di `shared/lib/auto-refresh.ts` yang MURNI (tanpa `"use client"`),
+  alasan yang sama dengan `COMBOBOX_PAGE_SIZE`. Lima hal yang layak ditiru layar data-hidup
+  berikutnya. (a) **`enabled` dimiliki PEMANGGIL** — penyegaran mati pada trip `CLOSED` dan
+  `PLANNED`, dan MENYEBUT sebabnya: layar yang terus menjanjikan pembaruan pada data yang tak
+  akan berubah lagi membuat pengamat menunggu angka bergerak sampai ia menyimpulkan layarnya
+  rusak. (b) **Umur data dihitung terhadap `serverTime` SERVER**, bukan jam browser — jam
+  klien yang meleset tidak melaporkan "jam saya salah" melainkan "sales baru saja check-in"
+  pada trip yang diam sejak pagi; dan label umurnya tidak dirender di server sama sekali,
+  sebab "12 detik lalu" adalah hydration mismatch yang pasti. (c) **Titik yang bukan posisi
+  terbaru WAJIB berlabel**: `lastCheckIn` hanya menghitung kunjungan BERKOORDINAT sedangkan
+  `summary.lastActivityAt` menghitung semua, dan selisih keduanya adalah satu-satunya cara
+  layar bisa berkata "titik ini mungkin bukan yang terakhir" — peta yang diam tentang itu
+  berbohong dengan rapi. (d) **SATU sumber, SATU Suspense** — kebalikan halaman detail trip
+  yang merakit enam slot: enam sumber yang disegarkan sendiri-sendiri memajang peta, rekap,
+  dan lini masa dari tiga potret waktu berbeda, dan `serverTime` lalu hanya berlaku untuk
+  salah satunya. (e) **Keadaan menyegarkan ditampilkan HALUS** (ikon berputar, teks meredup);
+  layar yang berkedip tiap 30 detik lebih mengganggu daripada data yang terlambat 30 detik.
 - **`warehouse/trips/[id]/van-loadings` = acuan layar DRAF ber-BARIS** (12 Agu 2026):
   baris ditambah/dihapus di klien, dikirim SEKALI, bar aksi lengket menyebut berapa
   kemasan & pcs belum tersimpan. Beda dari `owner/pricing/[id]` yang draf-nya per-produk:
@@ -386,6 +582,99 @@ packages: types/theme leaf ; contracts ← types,constants ; app → semua   (ac
   di sini dibacakan ke pemilik toko. (d) **Foto TANPA barang ditolak**, bukan diabaikan: ia
   bukti atas sesuatu yang tak pernah diberikan, dan menerimanya diam-diam meninggalkan berkas
   yang tak bisa ditelusuri ke dokumen mana pun.
+- **`features/swap` = acuan dokumen yang TUNTAS SEKETIKA** (29 Agu 2026, UC-S-12; langkah ke-3
+  rantai kunjungan sejak 30 Agu 2026 — ia **mendahului Stock in slip**, sebab balance & swap
+  membereskan barang LAMA di rak sementara slip menyerahkan barang BARU, dan pengganti swap
+  keluar dari van sebagai `GOOD` sehingga slip yang lebih dulu bisa menguras saldo yang
+  dibutuhkannya lalu menolaknya `STOCK_INSUFFICIENT`; melunasi sisa terbesar T-2). Ia menukar barang yang **sudah TERTAGIH** —
+  retur direct-sale, dan kelebihan retur konsinyasi yang sengaja ditolak balance stock (J16) —
+  **nol uang, tagihan tak disentuh**. Lima hal yang layak ditiru.
+  (a) **Dokumen yang tuntas seketika TIDAK punya kolom keadaan.** `settled_at` sempat
+  direncanakan (J18: swap menggantung sampai balance berikutnya) lalu **DICABUT**: barangnya
+  sudah dibayar, jadi begitu ditukar penggantinya milik outlet. Kolom yang selalu bernilai sama
+  bukan sekadar mubazir — ia menjanjikan keadaan "belum tuntas" yang tak pernah ada, dan
+  pembaca berikutnya akan menulis penyaring untuknya.
+  (b) **Barang yang sudah tertagih keluar-masuk ledger lewat `IN`/`OUT`, bukan lewat lokasi
+  outlet** (mencabut J19). Saldo akhirnya IDENTIK pada kedua bentuk — toko tetap memegang
+  jumlah yang sama, sebab yang keluar dan yang masuk sama banyak — jadi yang dibeli oleh
+  bentuk yang lewat lokasi outlet hanyalah sebaris jejak, dengan harga sepasang gerakan yang
+  saling meniadakan DAN satu jalur gagal: pada sumber swap yang kedua saldo lokasi outletnya
+  nol, dan `TRANSFER` dari sana ditolak `STOCK_INSUFFICIENT` pada dokumen yang paling berhak
+  dicatat. **Bila dua bentuk menghasilkan saldo yang sama, yang dipilih adalah yang tak punya
+  jalur gagal.**
+  (c) **Pagar server berhenti di tempat yang bisa ia buktikan.** Produk yang ditukar wajib ada
+  di slip yang ditunjuk; QTY-nya **tidak dibatasi** — berapa banyak barang tertagih yang masih
+  berdiri di rak hanya diketahui orang yang berdiri di depannya, dan server tak punya satu pun
+  sumber untuk membandingkannya. Pagar yang menebak akan menolak kiriman yang benar.
+  (d) **Fotonya WAJIB**, satu-satunya di rantai kunjungan selain FOC berisi barang (400
+  `SWAP_PHOTO_REQUIRED`, kode SENDIRI — pesan tentang FOC di layar Tukar barang membuat sales
+  mencari bagian yang tak ada di sana). Sebabnya: swap tak menggerakkan uang sama sekali, jadi
+  tak ada satu pun angka yang bisa membantahnya kelak.
+  (e) **Ia menunjuk SLIP, bukan tagihan** (`quotation_id`, mencabut `invoice_id`): yang ditukar
+  adalah BARANG, dan quotation adalah dokumen barangnya — menunjuk invoice membuat swap atas
+  slip konsinyasi yang belum menagih mustahil dicatat. Slip yang SUDAH ditutup diterima, dan
+  itu bentuk yang paling lazim.
+- **Pembatalan kunjungan = acuan aksi yang MEMBALIK dokumen** (1 Sep 2026, UC-S-08, §7.4;
+  melunasi TECH_DEBT T-2 seluruhnya — sisi tulis `snack-sales` tak punya endpoint tertinggal
+  lagi). Enam hal yang layak ditiru pembalikan berikutnya. (a) **Dibalik dalam urutan MUNDUR
+  menurut waktu kejadian** — FOC, slip, swap, lalu balance. Bukan selera: slip MENGISI rak
+  outlet sedangkan balance MENARIK barang dari rak ke van, jadi membalik slip lebih dulu
+  menagih saldo rak yang justru baru akan dikembalikan pembalikan balance sesudahnya.
+  (b) **Dokumennya DITANDAI batal, tidak dihapus** (`canceled_at` + `cancel_reason` di FOC,
+  swap, dan baris balance; `VOID` di slip & tagihan). Gerakan stok pembaliknya menunjuk
+  kejadian yang harus tetap bisa dibaca, dan riwayat yang barisnya lenyap membuat opname
+  menemukan selisih tanpa dokumen yang menjelaskannya — nomor dokumennya pun tetap terpakai,
+  sebab mendaur ulang nomor yang pernah dibacakan ke pemilik toko lebih buruk daripada satu
+  nomor yang berakhir sebagai dokumen batal. (c) **Gerakan pembalik punya `refType` SENDIRI**
+  (`ACTIVITY_CANCEL`, `refId` = id KUNJUNGAN), bukan meminjam ref dokumen asalnya dengan arah
+  dibalik: sepasang `QUOTATION` yang berlawanan arah terlihat persis seperti dua pengiriman
+  biasa di layar Mutasi, dan gudang harus memeriksa waktunya satu per satu untuk menyadari
+  yang kedua adalah pembatalan. (d) **Yang MENOLAK dipilih atas yang MEMAKSA** — pembalikan
+  yang menabrak saldo yang sudah ditarik gerakan lain dibalas 422 `ACTIVITY_CANCEL_STOCK_MOVED`
+  dan seluruh transaksi batal, sengaja BUKAN diposting `ADJUSTMENT` seperti `CargoServiceImpl.
+  pickup`. Bedanya menentukan: di cargo, menolak berarti sales tak bisa mencatat apa yang
+  benar-benar terjadi; di sini memaksa berarti mencatat barang yang fisiknya TIDAK kembali ke
+  rak outlet — dan yang menghitung rak itu sales pada balance berikutnya, yang lalu
+  menyimpulkan tokonya kehilangan barang. Pesannya menyebut NAMA produk penghalangnya, sebab
+  `STOCK_INSUFFICIENT` apa adanya terbaca terbalik pada aksi yang mengembalikan barang; karena
+  itu pembalikannya memakai `stockClient.move` satu per satu, satu-satunya jalur sales yang
+  menyimpang dari `moveAll` — atomisitasnya sudah dijamin `@Transactional`, dan yang dibutuhkan
+  justru mengetahui perintah MANA yang ditolak. (e) **Fakta yang akan dibutuhkan pembalikan
+  disimpan SEBELUM ia hilang**: `invoices.activity_id` lahir bersama fitur ini karena sesudah
+  balance, slip konsinyasi dan slip direct sale sama-sama `SUCCESS` ber-`is_returned` — "siapa
+  yang menerbitkan tagihan ini" lenyap, dan tanpa kolomnya pembatalan hanya bisa MENEBAK
+  tagihan mana yang di-`VOID`. (f) **Dokumen batal berhenti ikut `/sync/pull`, kunjungannya
+  tidak**: muatan sinkron adalah potret PENUH trip berjalan sehingga dokumennya hilang sendiri
+  dari perangkat, sementara kunjungan tetap dikirim ber-`CANCELED` — sales harus melihat
+  kunjungan yang batal, bukan kunjungan yang dokumennya raib tanpa keterangan.
+  Di mobile ia **ONLINE-ONLY** (boleh-tidaknya bergantung pada keadaan server, jadi pembatalan
+  yang diantrekan bisa ditolak berjam-jam setelah sales menyangka kunjungannya batal),
+  berdiri di **hub outlet** (yang dibatalkan kunjungannya, bukan langkah tempat sales berhenti),
+  dan **DITAHAN selama kunjungan itu masih punya entri antrean** — entri yang menyusul akan
+  menempel pada kunjungan `CANCELED` lalu ditolak, dan berdiri di tab Sinkron sebagai entri
+  macet yang sales tak bisa jelaskan.
+- **Penjualan WALK-IN = rantai yang SAMA, bukan rantai kedua** (26 Agu 2026, UC-S-15). Ia
+  KUNJUNGAN ber-`kind = WALK_IN` yang kebetulan tak beroutlet, dan `POST /walk-in-sales` yang
+  dijanjikan §10.1 **DICABUT** — beserta izin `walk_in_sale:create` dan field `context` pada
+  `POST /checkout`. **Alasannya yang paling layak diwariskan: rantai kedua yang MIRIP akan
+  menyimpang dari yang pertama tepat pada aturan yang paling jarang disentuh** — alokasi FIFO,
+  pewarisan `createdTz`, penolakan harga, id dari klien — dan yang menyimpang di sana adalah
+  UANG. Yang hilang cuma satu ketukan. Lima hal yang layak ditiru bentuk-kedua berikutnya.
+  (a) **Pembedanya field EKSPLISIT (`kind`), disilang-validasi dengan `outletId`** — bukan
+  disimpulkan dari "`outletId` kosong": parameter URL yang tertinggal adalah kegagalan yang
+  memang terjadi, dan yang disimpulkan darinya adalah dokumen SAH untuk kejadian yang salah,
+  lenyap dari `COUNT(DISTINCT outlet_id)` tanpa satu pun layar terlihat rusak. (b) **Yang
+  menentukan bentuk dokumen adalah KUNJUNGANNYA, bukan klaim di body** — server membaca
+  `activity.kind`, sehingga slip/kuitansi/checkout tak bisa mengaku jenis yang berbeda dari
+  induknya. (c) **Langkah yang tak punya pekerjaan HILANG dari rantai, bukan dipajang mati**:
+  Balance stock & Swap absen di walk-in sebab tak ada rak siapa pun untuk dihitung. (d)
+  **Aturan uang ditegakkan DUA kali di titik yang berbeda** — "wajib lunas" dijaga pada
+  KUITANSI (tak boleh mencicil) dan pada PENUTUPAN (tak boleh ditutup selagi bersisa); yang
+  pertama saja meloloskan penjualan yang tak pernah dibayar sama sekali. (e) **Dokumen yang
+  tak beroutlet dicari lewat RANTAI, bukan lewat "yang outletnya kosong"**: tagihan walk-in
+  ditemukan `activity → slip → tagihan` (`quotations.invoice_id`), sebab menyaring "tagihan
+  tanpa outlet" akan menggabungkan dua penjualan van yang terbuka bersamaan — dan uang yang
+  diterima untuk satu penjualan menutup penjualan yang lain.
 - **Foto bukti punya SALINAN LOKAL, dan alamatnya lewat `shared/lib/photo-source.ts`**
   (24 Agu 2026, §17.3). Bukti tersimpan di server sebagai URL, dan tanpa jaringan `<Image>`
   yang menunjuknya gagal DIAM-DIAM — kotak kosong tanpa keterangan, justru pada sales yang

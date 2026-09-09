@@ -130,7 +130,7 @@ alasan untuk lahir; targetnya batas atas yang wajar, bukan kuota.)
 | `snack-trip` | Trips, van loading, cargo (+ selisih terima), expenses, closure | ✅ | ✅ Selesai (12 Agu 2026; `cargo_pickup_items` 21 Agu 2026) |
 | `snack-notification` | Notifikasi (event-driven) | ✅ | ⏳ Entity saja |
 | `snack-sales` | Activity, quotation, invoice, receipt, FOC, swap | ✅ | 🟡 Sisi BACA lengkap + dua jalur TULIS (`POST /receipts/office`, `POST /receipts/{id}/void`, 15 Agu 2026); sisi tulis penjualan menunggu T-2 |
-| `snack-reporting` | Dashboard, performance, forecast, export, bulk import | — | 🟡 Dashboard (owner/gudang/sales), forecast & performance selesai; ekspor + bulk import belum |
+| `snack-reporting` | Dashboard, performance, forecast, **ekspor laporan**, bulk import | Apache POI + OpenPDF | 🟢 Dashboard (owner/gudang/sales), forecast, performance & **ekspor (UC-O-26, 5 Sep 2026)** selesai; bulk import di luar cakupan |
 | `snack-app` | `@SpringBootApplication`, `application.yml`, Swagger, `ArchitectureTest` | — | ✅ Selesai |
 
 Sumber status: [DEV_TASKS.md](DEV_TASKS.md) (tracker hidup — perbarui saat menyelesaikan item).

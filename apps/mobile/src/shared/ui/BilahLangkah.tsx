@@ -39,7 +39,8 @@ export function BilahLangkah({
    * posisi dalam daftar akan salah begitu sales melompat mundur lewat bilah ini.
    */
   selesai: readonly VisitStepId[];
-  outletId: string;
+  /** `null` pada rantai WALK-IN — parameternya ikut hilang dari rute (`paramLangkah`). */
+  outletId: string | null;
   activityId: string;
 }) {
   const router = useRouter();

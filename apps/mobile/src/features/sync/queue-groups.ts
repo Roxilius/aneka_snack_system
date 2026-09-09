@@ -38,14 +38,15 @@ export interface QueueGroupDef {
 }
 
 /**
- * Enam dokumen kunjungan berkumpul di SATU bagian, sebab keenamnya menggambarkan satu
+ * Tujuh dokumen kunjungan berkumpul di SATU bagian, sebab ketujuhnya menggambarkan satu
  * peristiwa: sales berdiri di depan satu toko. Memisahkannya per entity akan memecah satu
- * kunjungan ke enam tempat berbeda — persis kebalikan dari yang dicari pembacanya.
+ * kunjungan ke tujuh tempat berbeda — persis kebalikan dari yang dicari pembacanya.
  */
 const GROUP_OF: Record<OutboxEntity, QueueGroupId> = {
   ACTIVITY: "VISIT",
   ACTIVITY_PHOTO: "VISIT",
   BALANCE_STOCK: "VISIT",
+  SWAP: "VISIT",
   QUOTATION: "VISIT",
   RECEIPT: "VISIT",
   CHECKOUT: "VISIT",

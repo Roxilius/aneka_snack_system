@@ -225,7 +225,7 @@ Forecasting berprioritas lebih rendah karena jarang terpakai. Refund & saldo kre
 
 > User story menyatakan **apa yang diinginkan** pengguna; langkah-langkah rincinya —
 > pre-condition, alur utama, alur alternatif, dan penanganan kegagalan — ada di
-> [USE_CASES.md](USE_CASES.md), yang memetakan tiap use case kembali ke US dan FR di sini.
+> [USE_CASE_MODEL.md](USE_CASE_MODEL.md), yang memetakan tiap use case kembali ke US dan FR di sini.
 
 ### 9.1 Owner
 | ID | User Story |
@@ -301,7 +301,7 @@ Beberapa klarifikasi lain: konsinyasi dihitung pada kunjungan berikutnya (biasan
 | ID | Deskripsi | Acceptance Criteria | MoSCoW |
 |---|---|---|---|
 | FR-RBAC-01 | Tabel `roles` dengan 3 role default (OWNER, WAREHOUSE_STAFF, SALES_STAFF). | Role ter-seed via migration. | M |
-| FR-RBAC-02 | Tabel `permissions` granular per `resource:action` (mis. `outlet:create`, `outlet:approve`, `receipt:void`). | Permissions ter-seed via migration. | M |
+| FR-RBAC-02 | Tabel `permissions` granular per `resource:action` (mis. `outlet:create`, `outlet:delete`, `receipt:void`). | Permissions ter-seed via migration. | M |
 | FR-RBAC-03 | Mapping `role_permissions` (M:N) — owner punya semua, warehouse punya subset stock+production, sales punya subset trip+activity+sales. | Mapping ter-seed via migration. | M |
 | FR-RBAC-04 | Backend enforce permission di endpoint via filter/interceptor. | Request tanpa permission → 403 Forbidden. | M |
 | FR-RBAC-05 | Frontend route guard mengarahkan ke halaman yang sesuai izin. | Pengguna membuka URL yang izinnya tidak ia punya → `/403` (sesi sah, hanya kurang izin), bukan `/login`. Dikoreksi 11 Agu 2026: acceptance lama berbunyi "sales → redirect ke dashboard sales", padahal sales tidak punya layar web sama sekali (lihat FR-RBAC-06). | M |
@@ -318,8 +318,8 @@ Beberapa klarifikasi lain: konsinyasi dihitung pada kunjungan berikutnya (biasan
 | ID | Deskripsi | Acceptance Criteria | MoSCoW |
 |---|---|---|---|
 | FR-MD-01 | CRUD kategori produk. | **Owner** dapat create/update/delete; warehouse & sales hanya read. ~~Owner & warehouse~~ — **amandemen 13 Agu 2026**, satu paket dengan FR-MD-02 di bawah: gudang tak punya layar master data dan izinnya dicabut. | M |
-| FR-MD-02 | CRUD produk (nama, SKU, kategori, base price, satuan, deskripsi). | **Owner** dapat create/update/delete; warehouse & sales hanya read. ~~Owner & warehouse~~ — **amandemen 13 Agu 2026**: hak create/update dicabut dari warehouse. Alasannya bukan kebijakan baru melainkan kenyataan yang tak berubah sejak awal — menu gudang tak pernah memuat Produk/Kategori/Outlet, dan shell `(owner)` menuntut `dashboard:view_owner` yang gudang tak punya, sehingga izin itu **tidak bisa dipakai dari mana pun**. Ikut dicabut: `category:create/update` dan `outlet:create/update` — yang terakhir bahkan tak pernah diminta FR mana pun (FR-MD-03 menyebut Owner & sales saja). UC-W-08 dihapus dari USE_CASES bersama amandemen ini. | M |
-| FR-MD-03 | CRUD outlet (nama, alamat, kota, provinsi, kontak, status approval). | Owner dapat create/update/delete; sales hanya create dengan status `PENDING_APPROVAL`. | M |
+| FR-MD-02 | CRUD produk (nama, SKU, kategori, base price, satuan, deskripsi). | **Owner** dapat create/update/delete; warehouse & sales hanya read. ~~Owner & warehouse~~ — **amandemen 13 Agu 2026**: hak create/update dicabut dari warehouse. Alasannya bukan kebijakan baru melainkan kenyataan yang tak berubah sejak awal — menu gudang tak pernah memuat Produk/Kategori/Outlet, dan shell `(owner)` menuntut `dashboard:view_owner` yang gudang tak punya, sehingga izin itu **tidak bisa dipakai dari mana pun**. Ikut dicabut: `category:create/update` dan `outlet:create/update` — yang terakhir bahkan tak pernah diminta FR mana pun (FR-MD-03 menyebut Owner & sales saja). UC-W-08 dihapus dari katalog use case bersama amandemen ini (USE_CASE_MODEL §2). | M |
+| FR-MD-03 | CRUD outlet (nama, alamat, kota, provinsi, kontak, status). | Owner dapat create/update/delete; sales hanya create — dan sejak 2 Sep 2026 outletnya lahir langsung `ACTIVE` (persetujuan dicabut). | M |
 | FR-MD-04 | Approve outlet (sales-created outlet) | Owner POST `/outlets/{id}/approve` → status `ACTIVE`. | M |
 | FR-MD-05 | CRUD route + assign outlets + assign sales. | Owner only. | M |
 | FR-MD-06 | CRUD users + assign role. | Owner only. | M |
@@ -388,7 +388,7 @@ Cargo dan titip barang kini menjadi fitur wajib MVP karena penting untuk rute pa
 ### 10.9b FR-SWAP — Tukar Barang
 | ID | Deskripsi | Acceptance Criteria | MoSCoW |
 |---|---|---|---|
-| FR-SWAP-01 | Sales rekam swap **1:1** atas retur direct-sale yang sudah dibayar: X unit rusak masuk van + X GOOD keluar van; **foto bukti wajib**. | Movement pasangan `ref_type=SWAP` (nol uang, invoice asal tetap); `swaps`(+items,+photos). | M |
+| FR-SWAP-01 | Sales rekam swap **1:1 produk yang sama** atas barang yang sudah **TERTAGIH** — dua sumbernya: retur penjualan langsung, dan **kelebihan retur konsinyasi** yang ditolak FR-BAL-05. X unit kondisi-retur masuk van + X `GOOD` keluar van; **foto bukti wajib**. | Movement pasangan `ref_type=SWAP` (nol uang, tagihan tetap, lokasi ledger outlet tak tersentuh); `swaps`(+items,+photos) menunjuk **slip** (`quotation_id`), bukan invoice. | M |
 
 ### 10.9c FR-PACK — Packing List Kardus/Plastik
 | ID | Deskripsi | Acceptance Criteria | MoSCoW |
@@ -403,7 +403,7 @@ Cargo dan titip barang kini menjadi fitur wajib MVP karena penting untuk rute pa
 |---|---|---|---|
 | FR-ACT-01a | Sales start activity di outlet: catat outlet, trip, waktu check-in, sales user. | Status activity → `STARTED`. | M |
 | FR-ACT-01b | Capture GPS (lat/long) + foto bukti saat check-in. | Keduanya **opsional** (revisi 12 Agu 2026): bila device gagal *lock* GPS dalam 10 detik, `check_in_lat`/`check_in_lng` tetap `NULL`. **Foto juga tidak lagi wajib** — mewajibkannya menghalangi penjualan di tempat bersinyal buruk, persis tempat yang paling sering dikunjungi, dan `kind = WALK_IN` tak punya outlet untuk difoto. | M |
-| FR-ACT-01c | Activity punya `kind` ∈ (`OUTLET_VISIT`, `WALK_IN`); walk-in ber-`outlet_id` NULL dan dibuat implisit oleh `POST /walk-in-sales`. | Owner bisa melihat SATU lini masa per trip lewat `GET /activities?tripId=`, memuat kunjungan outlet dan walk-in berdampingan. | M |
+| FR-ACT-01c | Activity punya `kind` ∈ (`OUTLET_VISIT`, `WALK_IN`); walk-in ber-`outlet_id` NULL dan dibuat lewat **`POST /activities` ber-`kind`** (26 Agu 2026 — sebelumnya dijanjikan implisit dari `POST /walk-in-sales`, dan endpoint itu dicabut). `kind` disilang-validasi dengan `outletId`, tidak disimpulkan darinya. | Owner bisa melihat SATU lini masa per trip lewat `GET /activities?tripId=`, memuat kunjungan outlet dan walk-in berdampingan. | M |
 | FR-ACT-01d | Sales memilih `service_type` ∈ (`NORMAL`, `CLOSED`) **saat check-in**. | `CLOSED` → activity langsung `COMPLETED` dan **tidak boleh punya transaksi apa pun** (quotation/retur/FOC/receipt ditolak). Wajib `NORMAL` bila `kind = WALK_IN`. | M |
 | FR-ACT-02 | Sales complete activity setelah selesai semua transaksi di outlet. | Status → `COMPLETED`. | M |
 | FR-ACT-03 | Sales cancel activity **karena catatannya keliru** (mis. salah pilih outlet, salah input): rollback total — anggap tidak terjadi. | Status → `CANCELED`. Quotation di-void, invoice direct → `VOID`, stock movement di-revert, FOC yang menempel ikut batal. Receipt ikut di-void **hanya bila** alokasinya tidak menyentuh invoice di luar activity ini; bila menyentuh → **422 `RECEIPT_SPANS_OTHER_INVOICES`**. | M |
@@ -428,7 +428,7 @@ Cargo dan titip barang kini menjadi fitur wajib MVP karena penting untuk rute pa
 | FR-SALES-03 | **Direct sale** (invoice langsung): pilih YA → create Quotation `SUCCESS` + Invoice (items snapshot) + stock movement OUT dari van. | Quotation `doc_no` prefix `SI`; Invoice auto-generate `doc_no` prefix `IN`. | M |
 | FR-SALES-04 | Invoice immutable, punya line items snapshot (product, qty, unit_price, subtotal). | Snapshot saat invoice dibuat. | M |
 | FR-SALES-05 | List invoice outstanding per outlet (untuk payment menu). | Endpoint `GET /invoices?outletId=X&status=UNPAID,PARTIAL`. | M |
-| FR-SALES-06 | Walk-in sale 1-klik: customer_name (opsional), customer_phone (opsional), pilih produk + qty, input cash & transfer amount, upload evidence bila transfer > 0. | Backend auto-create Quotation SUCCESS + Invoice + Receipt dalam 1 transaction. Validasi: cash + transfer = invoice total. | M |
+| FR-SALES-06 | Walk-in sale: `customer_name`/`customer_phone` (keduanya opsional), pilih produk + qty, terima tunai & transfer, upload bukti bila transfer > 0. **Bentuk 1-klik DICABUT 26 Agu 2026** — ia KUNJUNGAN ber-`kind = WALK_IN` yang memakai rantai dokumen yang sama dengan kunjungan outlet (`/activities` → `/quotations` → `/receipts` → `/checkout`). Rantai kedua yang mirip akan menyimpang dari yang pertama tepat pada aturan yang paling jarang disentuh, dan yang menyimpang di sana adalah uang. | Slip walk-in wajib langsung ditagihkan (konsinyasi ditolak), barangnya `OUT` keluar ledger, dan **wajib dibayar lunas** — ditegakkan pada kuitansi (tak boleh dicicil) DAN pada penutupannya (tak boleh ditutup selagi bersisa). Harga dari price code ber-`code` `Walk-In`, fallback `base_price`. | M |
 
 ### 10.12 FR-BAL — Balance Stock
 
@@ -436,10 +436,11 @@ Cargo dan titip barang kini menjadi fitur wajib MVP karena penting untuk rute pa
 
 | ID | Deskripsi | Acceptance Criteria | MoSCoW |
 |---|---|---|---|
-| FR-BAL-01 | Sales akses Balance Stock menu untuk outlet dengan last quotation. | Tampil daftar quotation outlet itu yang belum di-balance. | M |
+| FR-BAL-01 | Sales akses Balance Stock menu untuk outlet yang punya slip terbuka. | Tampil **satu** slip outlet itu yang belum di-balance — invariannya paling banyak SATU slip terbuka per outlet, dan itulah yang membuat menu ini punya jawaban tunggal dan bisa benar-benar hilang. | M |
 | FR-BAL-02 | Bila last quotation status `PENDING`: input return per item per kondisi (good/obbf/spoiled). | Sistem hitung qty laku = qty_quotation − qty_return. | M |
 | FR-BAL-03 | Setelah submit balance stock pada quotation PENDING: auto-create Invoice untuk qty laku. Quotation status → `SUCCESS`, `is_returned=true`. Stock movement IN dari outlet ke van. | Invoice auto-generate `doc_no` prefix `IN`. | M |
 | FR-BAL-04 | Bila last quotation status `SUCCESS`: hanya stock return (movement) IN ke van. **Tidak ada jalur uang** — refund dicabut (§10.15), jadi barang yang sudah dibayar dan diretur diselesaikan lewat **swap**. | Tidak ada perubahan invoice. | M |
+| FR-BAL-05 | **Retur tidak boleh melebihi isi slip** per produk; kelebihannya diarahkan ke menu Swap (FR-SWAP-01). | Server menolak 422 `RETURN_EXCEEDS_QUOTATION`, dan layar mengatakan ke mana kelebihannya dicatat — bukan sekadar menolak angkanya. Sebabnya: barang yang dikembalikan lebih banyak daripada isi slip berasal dari tumpukan LAIN di toko yang sama — barang yang sudah TERTAGIH di kunjungan sebelumnya — dan memperlakukannya sebagai retur akan mengurangi tagihan atas uang yang sudah masuk. | M |
 
 ### 10.13 FR-PAY — Payment & Receipt Allocation
 | ID | Deskripsi | Acceptance Criteria | MoSCoW |
@@ -587,7 +588,7 @@ Detail flow lihat [OWNER_FLOW.md §F-17](OWNER_FLOW.md#f-17-system-settings).
 
 | ID | Deskripsi | Acceptance Criteria | MoSCoW |
 |---|---|---|---|
-| FR-SET-01 | Sistem menyimpan konfigurasi global dalam tabel `system_settings` (key-value + value_type). | Pre-seeded via migration V002. | M |
+| FR-SET-01 | Sistem menyimpan konfigurasi global dalam tabel `system_settings` (key-value + value_type). | Tabelnya di V014, 12 baris seed di **V015** — bukan V002; catatan lama di sini keliru dan sempat tersalin ke placeholder layarnya. | M |
 | FR-SET-02 | Owner dapat read & update setting via halaman Settings (grouped: UMKM_INFO / DEFAULT_VALUES / OPERATIONAL). | UI inline edit per group. | M |
 | FR-SET-03 | Setting `umkm_name`, `umkm_address`, `umkm_phone`, `umkm_logo_url` dipakai header struk thermal & laporan PDF. | Render template baca dari settings cache. | M |
 | FR-SET-04 | Setting `default_low_stock_threshold` dipakai sebagai default saat create produk baru. | Form product → prefill threshold. | S |
@@ -596,7 +597,7 @@ Detail flow lihat [OWNER_FLOW.md §F-17](OWNER_FLOW.md#f-17-system-settings).
 | FR-SET-07 | Setting `notification_polling_interval_sec` dipakai FE untuk polling `/notifications`. | FE baca via `GET /system-settings` saat login. | S |
 | FR-SET-08 | Setting `printer_default_paper_size` dipakai sebagai default paper size struk mobile. | Mobile baca via sync atau settings endpoint. | C |
 | FR-SET-09 | Update setting tercatat di `audit_logs` (FR-AUDIT-01). | Auto-trigger audit log entry. | S |
-| FR-SET-10 | Logo UMKM upload via multipart, max 1MB, format PNG/JPG, recommended 200×200. | Validasi mobile + backend. | C |
+| FR-SET-10 | Logo UMKM upload, max 1MB, format PNG/JPG, recommended 200×200. | **Bukan multipart** (3 Sep 2026): memakai presign yang sudah ada, `kind: "BRANDING"` tanpa `tripId` (§17.1). Tidak ada satu pun jalur multipart di sistem ini. Batas 1 MB ditegakkan klien; server memvalidasi bahwa nilai `umkm_logo_url` memang berkas di bucket kita berawalan `branding/`. | C |
 
 ### 10.23 FR-PERF — Performance per Sales (Owner)
 Detail flow lihat [OWNER_FLOW.md §F-18](OWNER_FLOW.md#f-18-performance-per-sales).
@@ -633,12 +634,12 @@ Detail flow lihat [OWNER_FLOW.md §F-20](OWNER_FLOW.md#f-20-export-laporan).
 | FR-EXPORT-01c | **Laporan Aktivitas Operasional** — riwayat pergerakan stok & transaksi per pengguna. | Filter periode, user, jenis aktivitas. | **M** |
 | FR-EXPORT-01d | **Laporan Debtor Aging** — piutang outlet beserta *aging bucket* (FR-AR-04). | Filter periode, outlet. | **M** |
 | FR-EXPORT-01e | Laporan Trip Closure, FOC, dan Performance Sales. | Bergantung FR-TRIP/FR-FOC/FR-PERF — di luar MVP 1. | S |
-| FR-EXPORT-02 | Format export: PDF (untuk print) & Excel `.xlsx` (untuk analisa). | iText (PDF) + Apache POI (Excel) di backend. | **M** |
+| FR-EXPORT-02 | Format export: PDF (untuk print) & Excel `.xlsx` (untuk analisa). | **OpenPDF** (PDF) + Apache POI (Excel) di backend — **bukan iText 7**, yang berlisensi AGPL dan tidak cocok untuk produksi komersial (catatan yang sudah ditulis OWNER_FLOW §F-24 sendiri). OpenPDF adalah fork iText 4 berlisensi LGPL/MPL. ✅ 5 Sep 2026 | **M** |
 | FR-EXPORT-03 | Modal export menyediakan filter: periode (date range), outlet, sales, kategori. | UI consistent untuk semua laporan. | **M** |
 | FR-EXPORT-04 | Header PDF menampilkan logo + nama + alamat UMKM dari `system_settings`. | Render via template + cache. | **M** |
 | FR-EXPORT-05 | Excel punya 2 sheet: Data (detail row) + Summary (aggregate). | POI workbook 2 sheets. | C |
 | FR-EXPORT-06 | Endpoint return file dengan `Content-Disposition: attachment` untuk auto-download. | Filename format: `<type>-<period>.<ext>`. | S |
-| FR-EXPORT-07 | Export untuk laporan besar (>1000 rows) dilakukan async — server kirim job ID, FE polling status. | Untuk MVP sinkronus dulu; async future. | C |
+| FR-EXPORT-07 | Export untuk laporan besar (>1000 rows) dilakukan async — server kirim job ID, FE polling status. | ✅ 5 Sep 2026, tetapi **SELURUH ekspor** async — bukan hanya yang >1000 baris. Dua jalur (sinkronus untuk yang pendek, latar untuk yang panjang) berarti dua bentuk kegagalan yang harus ditangani layar, dan ambang pemisahnya tak pernah bisa ditebak dari periode saja. Pemberitahuannya lewat daftar riwayat yang menyegar diri, bukan notifikasi. | C |
 
 ### 10.26 FR-IMPORT — Bulk Import Master Data (Owner)
 Detail flow lihat [OWNER_FLOW.md §F-21](OWNER_FLOW.md#f-21-bulk-import-master-data).
@@ -658,13 +659,13 @@ Detail flow lihat [OWNER_FLOW.md §F-22](OWNER_FLOW.md#f-22-trip-monitoring-real
 
 | ID | Deskripsi | Acceptance Criteria | MoSCoW |
 |---|---|---|---|
-| FR-TRIPMON-01 | Owner dapat membuka halaman Live Monitor untuk trip status `IN_PROGRESS`. | Sidebar Trip → Detail → Live Monitor tab. | M |
-| FR-TRIPMON-02 | Tampilan split-pane: kiri map dengan marker outlet route + last GPS check-in sales (animated); kanan activity feed live. | Map: `react-leaflet` (OpenStreetMap). | S |
-| FR-TRIPMON-03 | Endpoint `GET /trips/{id}/live-monitor` return bundle: trip, route, outlets, lastSalesLocation, activitiesToday, expensesToday, documentsToday. | Single endpoint untuk minim round-trip. | M |
-| FR-TRIPMON-04 | FE auto-refresh polling tiap N detik (default 30s dari settings). | Diff & animate update. | M |
-| FR-TRIPMON-05 | Owner dapat click activity di feed → detail panel (foto outlet, quotation/invoice baru, expense). | Drawer slide-in. | S |
-| FR-TRIPMON-06 | Saat trip status berubah ke `CLOSED`, halaman switch ke summary mode (trip closure view). | Auto-detect status change. | S |
-| FR-TRIPMON-07 | Indikator "Online" / "Sync error" / "Last refresh X detik lalu". | UI sync indicator. | C |
+| FR-TRIPMON-01 | Owner dapat membuka halaman Pantau Trip. **Diamandemen 2 Sep 2026:** bukan hanya trip `IN_PROGRESS` — KETIGA status dilayani. Trip `PLANNED` menjawab rutenya dan menjelaskan bahwa trip belum berangkat; `CLOSED` menjawab potret terakhirnya. Tautannya berdiri di daftar trip yang memuat ketiganya, dan penolakan di halaman yang tautannya ditawarkan terbaca sebagai layar rusak. | Tautan di halaman detail trip → `/owner/trips/{id}/live-monitor`. **Bukan entri menu**: pemantauan selalu tentang SATU trip. ✅ | M |
+| FR-TRIPMON-02 | Peta dengan penanda outlet rute (sudah/belum disinggahi) + posisi GPS check-in terakhir sales, berdampingan dengan lini masa kunjungan & dokumen. | `react-leaflet` (OpenStreetMap; TECH_DEBT T-20, T-21). Penanda dibuat `L.divIcon` bermarkup token — bukan PNG bawaan, yang mustahil mengikuti tema gelap. ✅ | S |
+| FR-TRIPMON-03 | Satu endpoint mengembalikan bundel: trip, rute, outlet, posisi terakhir, kunjungan, dokumen, dan rekap. **Path-nya `GET /api/monitoring/trips/{id}`, BUKAN `GET /trips/{id}/live-monitor`** yang dijanjikan baris ini sampai 2 Sep 2026 — path lama tidak pernah dibuat. Sebabnya: ia bacaan lintas modul milik `snack-reporting`, dan prefiks `/monitoring` mengikuti modul pemiliknya seperti `/dashboard/*` & `/performance/*`. Muatannya pun berlingkup TRIP, bukan "hari ini". | Satu amplop dari satu `serverTime`, minim round-trip (API_CONTRACT §14.7). ✅ | M |
+| FR-TRIPMON-04 | FE menyegarkan sendiri tiap 30 detik selama trip `IN_PROGRESS` dan tab terlihat. **Diamandemen 2 Sep 2026:** intervalnya **konstanta** `AUTO_REFRESH_INTERVAL_MS` (`shared/lib/auto-refresh.ts`), **bukan** "N detik dari settings" — modul pengaturan sistem (FR-SET) belum ada, dan janji setelan yang tak bisa diubah di mana pun lebih buruk daripada angka tetap yang tertulis terang. | Penyegaran berhenti saat tab tersembunyi; pada `PLANNED`/`CLOSED` mati sambil menyebut sebabnya. ✅ | M |
+| FR-TRIPMON-05 | Owner dapat membuka rincian satu kunjungan dari lini masa. **TIDAK dibangun sebagai drawer** (2 Sep 2026): tautannya mengarah ke halaman detail kunjungan yang sudah ada (UC-O-18a), sebab drawer kedua atas data yang sama melahirkan dua tempat yang harus diperbaiki bersamaan. Foto bukti **dicacah, tidak dirender** di layar pantau. Bentuk drawer-nya sendiri belum diputuskan dicabut atau ditunda — status ⏳ sampai pemilik proyek memutuskan. | Tautan, bukan panel geser. ⏳ | S |
+| FR-TRIPMON-06 | Saat trip `CLOSED`, halaman menjadi mode ringkasan: penyegaran berhenti dan menyebut sebabnya. | Diturunkan dari `status` di respons yang sama. ✅ | S |
+| FR-TRIPMON-07 | Indikator umur data ("Diperbarui 12 detik lalu"), dan keterangan bila titik di peta bukan posisi terbaru. **Diamandemen 2 Sep 2026:** TANPA lampu "Online" — sistem tidak pernah tahu sales sedang daring; yang bisa dikatakannya hanya kapan terakhir ada kabar, dan lampu hijau pada sales yang ponselnya mati adalah kebohongan yang tampak meyakinkan. | Umur dihitung terhadap `serverTime` SERVER, bukan jam browser. ✅ | C |
 
 ---
 
@@ -735,7 +736,7 @@ Dokumen ini merancang sistem **secara penuh**, mencakup seluruh proses bisnis di
 | **FR-OFFLINE — transaksi luring & sinkronisasi idempoten** | ✓ | **✓** | — |
 | **FR-PRINT — cetak struk thermal 58/80 mm (32/42/48 kolom)** | ✓ | **✓** | — |
 | **FR-CHK, FR-FOC — checkout & barang gratis (+ foto bukti)** | ✓ | **✓** | ringkasan FOC di dashboard |
-| **FR-TRIPMON — monitor trip real-time** | ✓ | **✓** | peta & drill-down lanjutan |
+| **FR-TRIPMON — monitor trip real-time** | ✓ | **✓** (peta ikut MVP 1 sejak 2 Sep 2026) | drill-down lanjutan (FR-TRIPMON-05) |
 | FR-CARGO — cargo ekspedisi & titip barang | ✓ | ✓ | — |
 | FR-EXP — biaya trip | ✓ | ✓ | — |
 | FR-TRIP-03 — tutup trip, opname van & setoran | ✓ | ✓ | — |
@@ -802,7 +803,7 @@ Sejak pendalaman alur bisnis pada Juli 2026, cakupan ini bertambah: cargo dan ti
 
 Van loading (FR-TRIP-02) adalah movement bertipe `TRANSFER` antar `stock_locations`, sehingga tercakup FR-WH-01 dan memenuhi Tujuan Penelitian #4 (*"stock in, stock out, dan stock adjustment secara terstruktur"*). Rute telah tercakup [UP §1.1](../Final%20UP%20-%20Fajri.pdf) yang menyebut *"manajemen outlet dan rute distribusi"*.
 
-**Keterbatasan yang diketahui — retur atas penjualan langsung.** Bila outlet meretur barang dari quotation berstatus `SUCCESS` (invoice sudah terbit), MVP 1 mencatat kembalinya barang ke van (FR-BAL-04, FR-RET) namun **tidak menyesuaikan sisi uang**, karena pengembalian dana memerlukan FR-REFUND yang berada di luar MVP 1. Penyesuaian nilai tagihan untuk kasus tersebut dilakukan di luar sistem hingga FR-REFUND dibangun. Keterbatasan ini dapat diterima karena: (a) pengembalian dana tidak termasuk Tujuan Penelitian manapun; (b) mayoritas transaksi ke outlet berjalan melalui mode konsinyasi, yang penagihannya justru baru terbit **setelah** retur diperhitungkan (FR-BAL-03) sehingga tidak memerlukan pengembalian dana sama sekali.
+**Retur atas penjualan langsung — diselesaikan lewat BARANG, bukan uang.** Bila outlet meretur barang dari quotation berstatus `SUCCESS` (invoice sudah terbit), sistem tidak menyesuaikan sisi uang sama sekali: pengembalian dana (FR-REFUND) **dicabut seluruhnya** 14 Agu 2026, dan yang menggantikannya adalah **FR-SWAP-01** — barangnya ditukar dengan barang baru yang setara, nol uang, tagihan tetap. Sejak 29 Agu 2026 jalur itu benar-benar ada di sistem, sehingga kalimat lama di sini ("penyesuaian dilakukan di luar sistem hingga FR-REFUND dibangun") **tidak lagi berlaku**. Pilihan ini dapat diterima karena: (a) pengembalian dana tidak termasuk Tujuan Penelitian manapun, dan outlet tidak dirugikan sebab nilainya diganti barang; (b) mayoritas transaksi ke outlet berjalan melalui mode konsinyasi, yang penagihannya justru baru terbit **setelah** retur diperhitungkan (FR-BAL-03) sehingga tidak memerlukan penukaran maupun pengembalian dana sama sekali.
 
 #### 12.3.3 Alur Demonstrasi MVP 1
 

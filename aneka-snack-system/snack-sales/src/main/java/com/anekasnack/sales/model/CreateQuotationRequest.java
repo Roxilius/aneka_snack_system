@@ -16,6 +16,22 @@ import java.util.UUID;
  * confirmWithInvoice: false = konsinyasi (PENDING, tanpa invoice);
  * true = direct sale (SUCCESS + invoice auto-create).
  *
+ * <p><b>Melayani penjualan WALK-IN juga</b> (26 Agu 2026), dan yang membedakannya bukan
+ * field di sini melainkan {@code kind} kunjungan yang ditunjuk {@code activityId}. Tiga
+ * akibatnya: {@code outletId} kosong, {@code confirmWithInvoice} wajib {@code true}
+ * (barang tak bisa dititipkan kepada pembeli perorangan — 422
+ * {@code WALK_IN_REQUIRES_INVOICE}), dan harganya datang dari price code walk-in alih-alih
+ * price code outlet.</p>
+ *
+ * @param outletId  WAJIB pada kunjungan outlet, WAJIB kosong pada walk-in — ditegakkan
+ *                  service, bukan {@code @NotNull}, sebab yang menentukannya adalah
+ *                  kunjungan yang ditunjuk. DDL menegakkan hal yang sama lewat CHECK
+ *                  {@code quotations_walk_in_or_outlet}.
+ * @param customerName  nama pembeli — <b>hanya berarti pada walk-in</b>, tempat ia
+ *                  SATU-SATUNYA identitas yang dipunyai dokumen (V011 §3.7). Pada slip
+ *                  outlet nilai ini DIABAIKAN: yang tersimpan adalah potret nama toko dari
+ *                  master, bukan nama yang bisa diketik ulang sales di lapangan.
+ * @param customerPhone nomor pembeli, aturan yang sama dengan {@code customerName}.
  * @param createdTz zona (id IANA) tempat dokumen dibuat, mis. {@code Asia/Makassar}.
  *                  Diisi klien dari perangkatnya, bukan diketik pengguna, dan ikut
  *                  terekam di outbox saat dokumen dibuat — bukan saat di-push, supaya
@@ -39,10 +55,12 @@ public record CreateQuotationRequest(
          */
         UUID invoiceId,
         UUID activityId,
-        @NotNull UUID outletId,
+        UUID outletId,
         @NotNull UUID tripId,
         @NotEmpty @Valid List<Item> items,
         boolean confirmWithInvoice,
+        String customerName,
+        String customerPhone,
         String notes,
         /**
          * Foto barang yang diserahkan — <b>OPSIONAL</b> (keputusan pemilik proyek,

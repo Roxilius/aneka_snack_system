@@ -157,7 +157,7 @@ public class BalanceStockServiceImpl implements BalanceStockService {
         stockClient.moveAll(moves);
 
         Invoice invoice = quotation.getStatus() == QuotationStatus.PENDING
-                ? issueInvoice(quotation, outlet, sold, salesUserId, request.invoiceId())
+                ? issueInvoice(quotation, activity, outlet, sold, salesUserId, request.invoiceId())
                 : null;
 
         quotation.setReturned(true);
@@ -381,7 +381,7 @@ public class BalanceStockServiceImpl implements BalanceStockService {
      *
      * <p>{@code due_date} mewarisi termin outlet (D3), sama seperti invoice direct sale.</p>
      */
-    private Invoice issueInvoice(Quotation quotation, OutletClientResponse outlet,
+    private Invoice issueInvoice(Quotation quotation, Activity activity, OutletClientResponse outlet,
                                  List<SoldLine> sold, UUID salesUserId, UUID requestedId) {
         if (sold.isEmpty()) {
             // Tidak ada yang laku — seluruh titipan pulang. Invoice bernilai nol bukan
@@ -403,6 +403,13 @@ public class BalanceStockServiceImpl implements BalanceStockService {
         invoice.setId(requestedId == null ? UUID.randomUUID() : requestedId);
         invoice.setDocNo(documentNumberClient.next(INVOICE_PREFIX));
         invoice.setQuotation(quotation);
+        /*
+         * Kunjungan yang MENERBITKAN tagihan ini — di jalur balance ia kerap BUKAN kunjungan
+         * pemilik slipnya: slip konsinyasi terbit di kunjungan lalu ditagih saat di-balance
+         * berhari-hari kemudian. Pembatalan (§7.4) memakai kolom ini untuk tahu tagihan mana
+         * yang lahir dari balance-nya sendiri dan karena itu harus ikut di-VOID.
+         */
+        invoice.setActivityId(activity.getId());
         invoice.setOutletId(quotation.getOutletId());
         invoice.setTripId(quotation.getTripId());
         invoice.setTotalAmount(total);

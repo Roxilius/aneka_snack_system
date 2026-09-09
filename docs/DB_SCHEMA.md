@@ -383,8 +383,10 @@ CREATE TABLE outlets (
     contact_phone   VARCHAR(20),
     latitude        DECIMAL(10, 7),
     longitude       DECIMAL(10, 7),
-    status          VARCHAR(30) NOT NULL DEFAULT 'PENDING_APPROVAL'
-                    CHECK (status IN ('PENDING_APPROVAL', 'ACTIVE', 'INACTIVE')),
+    -- PENDING_APPROVAL DICABUT 2 Sep 2026 beserta ketiga kolom `approved_*`; outlet buatan
+    -- sales lahir ACTIVE. Alasannya di API_CONTRACT §4.5.
+    status          VARCHAR(30) NOT NULL DEFAULT 'ACTIVE'
+                    CHECK (status IN ('ACTIVE', 'INACTIVE')),
     created_by_user_id UUID NOT NULL REFERENCES users(id),
     approved_by_user_id UUID REFERENCES users(id),
     approved_at     TIMESTAMP,
@@ -475,7 +477,8 @@ CREATE TABLE stock_movements (
     ref_type        VARCHAR(30) NOT NULL
                     CHECK (ref_type IN ('PRODUCTION', 'VAN_LOADING', 'CARGO_SHIPMENT',
                                         'CARGO_PICKUP', 'CARGO_TITIP', 'QUOTATION',
-                                        'RETURN', 'OPNAME_ADJUSTMENT', 'FOC', 'MANUAL')),
+                                        'RETURN', 'OPNAME_ADJUSTMENT', 'FOC', 'SWAP',
+                                        'ACTIVITY_CANCEL', 'MANUAL')),
     ref_id          UUID,                                         -- FK virtual ke entity ref
     notes           TEXT,
     created_by_user_id UUID NOT NULL REFERENCES users(id),
@@ -1168,6 +1171,53 @@ CREATE INDEX idx_bulk_imports_entity_status ON bulk_imports(target_entity, statu
 CREATE INDEX idx_bulk_imports_user ON bulk_imports(created_by_user_id);
 ```
 
+### 3.11.E report_exports (UC-O-26, 5 Sep 2026)
+
+Job ekspor laporan. **Berkasnya disimpan BYTEA di baris ini, BUKAN di MinIO** — bucket
+berkas bukti sengaja *public-read* dengan URL permanen, dan laporan piutang tidak boleh
+punya alamat yang bisa dibuka tanpa sesi. Unduhnya lewat endpoint ber-`@PreAuthorize` yang
+juga memeriksa pemilik job.
+
+**`file_content` dan `expires_at` punya tenggat yang BERBEDA dari barisnya.** Byte disapu
+setelah 7 hari; barisnya bertahan 90 hari. Menyamakan keduanya merusak salah satu sisi:
+riwayat yang lenyap bersama berkasnya membuat owner mengira ekspornya tak pernah dibuat,
+sementara memegang bytes selamanya membuat tabel ini tumbuh sebesar seluruh laporan yang
+pernah diminta.
+
+```sql
+CREATE TABLE report_exports (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    report_type     VARCHAR(30) NOT NULL
+                    CHECK (report_type IN ('SALES', 'RECEIVABLE_AGING', 'STOCK',
+                                           'OPERATIONAL_ACTIVITY', 'FOC',
+                                           'SALES_PERFORMANCE', 'TRIP_CLOSURE')),
+    format          VARCHAR(10) NOT NULL CHECK (format IN ('XLSX', 'PDF')),
+    status          VARCHAR(20) NOT NULL DEFAULT 'PENDING'
+                    CHECK (status IN ('PENDING', 'RUNNING', 'SUCCEEDED', 'FAILED')),
+    -- Aging piutang = SALDO: untuk jenis itu date_from diisi SAMA dengan date_to.
+    date_from       DATE NOT NULL,
+    date_to         DATE NOT NULL,
+    filters_json    JSONB,          -- saringan di luar periode; beda-beda per jenis laporan
+    row_count       INTEGER,        -- NULL selagi belum selesai; 0 = periode kosong (SAH)
+    file_name       VARCHAR(255),
+    file_size_bytes INTEGER,
+    file_content    BYTEA,          -- NULL setelah disapu cleanup
+    error_code      VARCHAR(60),
+    error_message   VARCHAR(500),
+    started_at      TIMESTAMP,
+    finished_at     TIMESTAMP,
+    expires_at      TIMESTAMP,
+    requested_by_user_id UUID NOT NULL,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_report_exports_status_created ON report_exports(status, created_at);
+CREATE INDEX idx_report_exports_user ON report_exports(requested_by_user_id, created_at DESC);
+-- Partial: hanya baris yang masih memegang bytes yang perlu disapu.
+CREATE INDEX idx_report_exports_expiry ON report_exports(expires_at) WHERE file_content IS NOT NULL;
+```
+
 ---
 
 ## 3.12 Perubahan skema dari pendalaman alur bisnis (Juli 2026)
@@ -1271,26 +1321,41 @@ CREATE TABLE topup_request_items (
 -- cargo_shipments (kesepakatan dgn sales). Tidak menggerakkan stok (cargo shipment yang menggerakkan).
 ```
 
-### 3.12.4 Swap (tukar barang direct-sale) + ref_type SWAP
-Retur **1:1** atas direct-sale yang sudah dibayar: X unit rusak IN van + X GOOD OUT van, **nol uang**, invoice
-asal tak berubah, **foto wajib**.
+### 3.12.4 Swap (tukar barang yang sudah tertagih) + ref_type SWAP
+Penukaran **1:1 produk yang SAMA** atas barang yang sudah TERTAGIH: X unit kondisi-retur IN van + X `GOOD`
+OUT van, **nol uang**, tagihan tak berubah, **foto wajib**.
+
+**Dua sumbernya**: retur penjualan langsung, dan kelebihan retur konsinyasi yang ditolak balance stock
+(`RETURN_EXCEEDS_QUOTATION`, J16) karena akan mengurangi tagihan atas uang yang sudah masuk.
+
+**Amandemen 29 Agu 2026** (mencabut J18/J19): `invoice_id` → **`quotation_id`**, `+ notes`, `+ created_tz`.
+Yang ditukar selalu barang dari sebuah SLIP, dan quotation adalah dokumen barangnya — invoice hanya dokumen
+uangnya, sehingga menunjuknya membuat swap atas slip konsinyasi yang belum menagih mustahil dicatat.
+**Tanpa kolom keadaan** (`settled_at` TIDAK ditambahkan): swap tuntas pada saat ia dibuat, dan kolom yang
+selalu bernilai sama akan membuat pembacanya mengira ada penukaran menggantung yang tak pernah ada.
 ```sql
 -- stock_movements.ref_type CHECK: TAMBAH 'SWAP'
 --   (PRODUCTION, VAN_LOADING, CARGO_SHIPMENT, CARGO_PICKUP, CARGO_TITIP, QUOTATION, RETURN,
 --    OPNAME_ADJUSTMENT, FOC, SWAP, MANUAL)
 CREATE TABLE swaps (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    invoice_id      UUID NOT NULL REFERENCES invoices(id),       -- invoice direct-sale asal
+    quotation_id    UUID NOT NULL REFERENCES quotations(id),     -- slip asal barangnya
     outlet_id       UUID NOT NULL REFERENCES outlets(id),
     trip_id         UUID NOT NULL REFERENCES trips(id),
     activity_id     UUID REFERENCES activities(id),
+    notes           TEXT,
+    created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta', -- diwarisi movement-nya
     created_by_user_id UUID NOT NULL REFERENCES users(id),
     created_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
+CREATE INDEX idx_swaps_quotation ON swaps(quotation_id);
+CREATE INDEX idx_swaps_outlet    ON swaps(outlet_id);
+CREATE INDEX idx_swaps_trip      ON swaps(trip_id);
+CREATE INDEX idx_swaps_activity  ON swaps(activity_id);
 CREATE TABLE swap_items (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     swap_id         UUID NOT NULL REFERENCES swaps(id) ON DELETE CASCADE,
-    product_id      UUID NOT NULL REFERENCES products(id),
+    product_id      UUID NOT NULL REFERENCES products(id),       -- produk yang SAMA di kedua sisi
     qty             INTEGER NOT NULL CHECK (qty > 0),            -- 1:1 (masuk = keluar)
     returned_condition VARCHAR(20) NOT NULL
                     CHECK (returned_condition IN ('GOOD','OBBF','SPOILED'))  -- kondisi barang masuk
@@ -1300,8 +1365,13 @@ CREATE TABLE swap_photos (
     swap_id         UUID NOT NULL REFERENCES swaps(id) ON DELETE CASCADE,
     photo_url       VARCHAR(500) NOT NULL
 );
--- Efek stok: per item → movement IN van (qty, returned_condition, ref_type=SWAP, ref_id=swap.id) +
---            movement OUT van (qty, GOOD, ref_type=SWAP, ref_id=swap.id). Nol uang, invoice asal tetap.
+-- Efek stok: per item → movement IN (— → van, qty, returned_condition, ref_type=SWAP, ref_id=swap.id) +
+--            movement OUT (van → —, qty, GOOD, ref_type=SWAP, ref_id=swap.id). Nol uang, tagihan tetap.
+--
+-- LOKASI `OUTLET` TIDAK TERSENTUH (keputusan pemilik proyek 30 Agu 2026). Toko tetap memegang jumlah yang
+-- sama — yang keluar dan yang masuk sama banyak — jadi saldo lokasi outlet memang tidak boleh bergerak.
+-- Melewatkannya lewat sana menuntut sepasang gerakan yang saling meniadakan, dan pada sumber swap yang
+-- KEDUA (kelebihan retur konsinyasi) saldonya nol sehingga TRANSFER dari sana ditolak STOCK_INSUFFICIENT.
 ```
 
 ### 3.12.5 Ringkas perubahan enum/kolom
@@ -1347,10 +1417,43 @@ Menutup ambiguitas yang muncul saat menelusuri alur produksi→jual→tutup-trip
 6. **Movement dari packing list** diagregasi per `(product, condition)` — bukan satu movement per baris kardus.
 
 ### 3.12.7 Penanganan kasus khusus
-1. **Invoice `VOID` HANYA via cancel activity.** `POST /activities/{id}/cancel` membalik semua yang dibuat
-   activity itu: quotation → void, **invoice direct → `VOID`**, movement penjualan dibalik (stok **IN van**
-   lagi), FOC yang menempel ikut batal. **Tidak ada** endpoint VOID invoice manual.
-   `invoices.status` CHECK tetap memuat `VOID`.
+1. **Invoice `VOID` HANYA via cancel activity — TERPASANG 1 Sep 2026.** `POST /activities/{id}/cancel`
+   membalik semua yang dibuat activity itu: quotation → void, **invoice direct → `VOID`**, movement
+   penjualan dibalik (stok **IN van** lagi), FOC yang menempel ikut batal. **Tidak ada** endpoint VOID
+   invoice manual. `invoices.status` CHECK tetap memuat `VOID`.
+
+   **Empat kolom lahir bersamanya** (disunting langsung di V011/V007, bukan migrasi baru):
+   `activity_stock_returns`, `foc_transactions`, dan `swaps` masing-masing mendapat
+   `canceled_at` + `cancel_reason` (dijaga CHECK "terisi bersama atau tidak sama sekali", pola yang
+   sama dengan `receipts`); `invoices` mendapat `activity_id`; dan `stock_movements.ref_type`
+   mendapat nilai `ACTIVITY_CANCEL`.
+
+   Barisnya **DITANDAI, bukan dihapus.** Gerakan stok pembaliknya menunjuk kejadian yang harus tetap
+   bisa dibaca kembali; riwayat yang barisnya lenyap membuat opname menemukan selisih tanpa dokumen
+   yang menjelaskannya. Nomor dokumennya pun tetap terpakai — `doc_no` deret berurut tanpa lompatan,
+   dan mendaur ulang nomor yang pernah dibacakan ke pemilik toko lebih buruk daripada satu nomor yang
+   berakhir sebagai dokumen batal.
+
+   **`invoices.activity_id` = kunjungan yang MENERBITKAN tagihan, belum tentu pemilik slipnya.**
+   Slip konsinyasi terbit di kunjungan A lalu ditagih saat di-balance di kunjungan B; sesudah itu slip
+   konsinyasi dan slip direct sale sama-sama `SUCCESS` ber-`is_returned`, sehingga fakta "siapa yang
+   menerbitkan" HILANG. Tanpa kolom ini, pembatalan B hanya bisa MENEBAK tagihan mana yang harus
+   di-`VOID` dan mana milik A yang tak boleh disentuh.
+
+   **Swap ikut dibatalkan** (ditambahkan 1 Sep 2026; bagian ini ditulis sebelum §3.13 ada). Sepasang
+   gerakannya dibalik dan barisnya ditandai. Ini tidak membatalkan keputusan 29 Agu bahwa swap tuntas
+   seketika sehingga tak punya kolom keadaan — `settled_at` dicabut karena menjanjikan keadaan "belum
+   tuntas" yang tak pernah ada, sedangkan `canceled_at` mencatat bahwa KUNJUNGAN yang melahirkannya
+   dinyatakan keliru, keadaan yang bisa menimpa dokumen apa pun.
+
+   **Balance yang menutup slip kunjungan LAIN membuka slipnya kembali**: `is_returned = false`, dan
+   `PENDING` lagi hanya bila tagihannya ber-`activity_id` kunjungan yang dibatalkan.
+
+   **Pembalikan stok bisa DITOLAK.** Bila saldo yang dibutuhkan sudah ditarik gerakan lain →
+   **422 `ACTIVITY_CANCEL_STOCK_MOVED`**, seluruh transaksi batal, tak ada baris yang berubah.
+   Sengaja menolak alih-alih memaksa lewat `ADJUSTMENT` seperti pickup cargo (§3.12.6): di sana
+   menolak berarti kejadian nyata tak bisa dicatat; di sini memaksa berarti mencatat barang yang
+   fisiknya tidak kembali ke rak outlet — dan yang menghitung rak itu sales pada balance berikutnya.
 
    **Perlakuan receipt (direvisi 12 Agu 2026).** Aturan lama berbunyi "bila invoice sudah punya receipt →
    activity tak bisa di-cancel, selesaikan lewat swap/refund". Itu **buntu**: swap mengurus barang dan
@@ -1384,7 +1487,7 @@ Menutup ambiguitas yang muncul saat menelusuri alur produksi→jual→tutup-trip
    menggerakkan stok**, jadi penyalahgunaannya tak tertangkap opname van; dan rekonsiliasi setoran pun
    buta terhadapnya, sebab setoran-seharusnya ikut turun sebesar receipt yang di-void. Baris `receipts`
    dan alokasinya **tetap disimpan** — yang berubah hanya `status`.
-2. **Outlet reject** (BELUM ADA): tambah `POST /outlets/{id}/reject` (`outlet:approve`, owner) → `outlets.status=INACTIVE`
+2. ~~**Outlet reject**~~ — **DICABUT 2 Sep 2026** bersama seluruh alur persetujuan outlet
    + alasan di `approval_notes`. Simetris dengan `/approve`.
 3. **Cargo TANPA `ARRIVED`**: `cargo_shipments.status` CHECK → **`('IN_TRANSIT','PICKED_UP','CANCELED')`**
    (buang `ARRIVED`). Sales langsung Pickup saat tiba di loket (IN_TRANSIT → PICKED_UP; sisa → titip via
@@ -1408,8 +1511,10 @@ Menutup ambiguitas yang muncul saat menelusuri alur produksi→jual→tutup-trip
    `outlet_id` jadi nullable dan dipasangkan dengannya lewat CHECK. Owner mendapat satu lini masa per trip
    — sebelumnya `GET /activities` mewajibkan `outletId` sehingga "sales ini hari ini mengerjakan apa"
    mustahil dijawab dalam satu daftar, dan walk-in hanya tersirat dari dokumen ber-`is_walk_in`.
-   Activity walk-in dibuat **implisit** oleh `POST /walk-in-sales` (tak ada ritual check-in), langsung
-   `STARTED` lalu `COMPLETED` saat checkout. **Foto bukti opsional untuk kedua `kind`** — walk-in di depan
+   Activity walk-in dibuat lewat **`POST /activities` ber-`kind = WALK_IN`** (26 Agu 2026; sebelumnya
+   dijanjikan "implisit dari `POST /walk-in-sales`", dan endpoint itu **dicabut** — penjualan di van
+   memakai rantai dokumen yang sama dengan kunjungan outlet). Langsung `STARTED` lalu `COMPLETED` saat
+   checkout. **Foto bukti opsional untuk kedua `kind`** — walk-in di depan
    van tak punya outlet untuk difoto, dan memaksakannya pada kunjungan outlet pun menghalangi penjualan
    di tempat bersinyal buruk (revisi FR-ACT-01b).
 
@@ -1461,7 +1566,7 @@ Kamus data lengkap per tabel sudah tertanam di DDL §3 (komentar inline & constr
 | Enum | Nilai |
 |---|---|
 | `UserRoleName` | OWNER, WAREHOUSE_STAFF, SALES_STAFF |
-| `OutletStatus` | PENDING_APPROVAL, ACTIVE, INACTIVE |
+| `OutletStatus` | ACTIVE, INACTIVE |
 | `TripStatus` | PLANNED, IN_PROGRESS, CLOSED |
 | `ActivityStatus` | STARTED, COMPLETED, CANCELED |
 | `ActivityKind` | OUTLET_VISIT, WALK_IN |
@@ -1471,7 +1576,7 @@ Kamus data lengkap per tabel sudah tertanam di DDL §3 (komentar inline & constr
 | `InvoiceStatus` | UNPAID, PARTIAL, PAID, VOID |
 | `PaymentComponent` | CASH, TRANSFER (kombinasi dalam 1 receipt) |
 | `StockMovementType` | IN, OUT, ADJUSTMENT, TRANSFER |
-| `StockMovementRef` | PRODUCTION, VAN_LOADING, CARGO_SHIPMENT, CARGO_PICKUP, CARGO_TITIP, QUOTATION, RETURN, OPNAME_ADJUSTMENT, FOC, MANUAL |
+| `StockMovementRef` | PRODUCTION, VAN_LOADING, CARGO_SHIPMENT, CARGO_PICKUP, CARGO_TITIP, QUOTATION, RETURN, OPNAME_ADJUSTMENT, FOC, SWAP, ACTIVITY_CANCEL, MANUAL |
 | `FocReason` | SAMPLE, PROMO, BONUS, COMPLAINT_COMPENSATION, OTHER |
 | `AuditAction` | CREATE, UPDATE, DELETE, APPROVE, REJECT |
 | `NotificationType` | OUTLET_PENDING, LOW_STOCK, TRIP_SYNC_ERROR, OVERDUE_RECEIVABLE, TOPUP_PENDING, GENERIC *(REFUND_PENDING dicabut 14 Agu 2026)* |
@@ -1671,7 +1776,10 @@ INSERT INTO permissions (resource, action, description) VALUES
   ('balance_stock', 'read', 'Melihat balance stock yang sudah tercatat'),
   ('receipt', 'create', 'Catat pembayaran'),
   -- ('refund','create') & ('refund','approve') DICABUT 14 Agu 2026 (§3.9).
-  ('walk_in_sale', 'create', 'Walk-in sale'),
+  -- ('walk_in_sale','create') DICABUT 26 Agu 2026, alasan yang sama: endpoint yang
+  -- dijaganya (`POST /walk-in-sales`) tak jadi dibuat. Penjualan walk-in adalah kunjungan
+  -- ber-`kind = WALK_IN` yang memakai `activity:create`, `quotation:create`, dan
+  -- `receipt:create` yang sudah dipegang sales.
   ('expense', 'create', 'Catat expense trip'),
   ('dashboard', 'view_owner', 'Lihat owner dashboard'),
   ('dashboard', 'view_warehouse', 'Lihat warehouse dashboard'),
@@ -1693,13 +1801,13 @@ WHERE r.name = 'WAREHOUSE_STAFF'
 
 -- SALES_STAFF: alur penjualan lapangan (izin refund sudah tidak ada, §3.9);
 -- koreksi API_CONTRACT §4.5 / FR-MD-04 — sales BOLEH outlet:create
--- (outlet buatannya lahir PENDING_APPROVAL menunggu approve Owner).
+-- (outlet buatannya lahir ACTIVE — persetujuan dicabut 2 Sep 2026).
 -- Efek klausa action IN ('read'): warehouse & sales otomatis punya
 -- route:read (mutasi route tetap hanya OWNER).
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM roles r CROSS JOIN permissions p
 WHERE r.name = 'SALES_STAFF'
-  AND (p.resource IN ('activity', 'quotation', 'balance_stock', 'receipt', 'walk_in_sale', 'expense')
+  AND (p.resource IN ('activity', 'quotation', 'balance_stock', 'receipt', 'expense')
        OR p.action IN ('view_sales', 'read')
        OR (p.resource = 'outlet' AND p.action = 'create'))
   AND p.action <> 'approve';

@@ -1,0 +1,1235 @@
+// =====================================================================
+// aneka-snack.dbml — ERD Sistem Inventory & Penjualan Aneka Snack Minang
+//
+// Salin SELURUH isi berkas ini ke https://dbdiagram.io/d
+//
+// 56 tabel dalam satu kanvas, LENGKAP dengan relasi lintas modul — cocok untuk
+// lampiran A3/landscape, dan satu-satunya berkas yang menjawab "modul ini
+// menempel ke mana". Untuk gambar yang disisipkan di badan tulisan, pakai
+// delapan berkas aneka-snack-01-auth.dbml .. aneka-snack-08-reporting.dbml:
+// satu berkas satu schema, murni tabel schema itu. Kedelapannya DI-GENERATE
+// dari berkas ini oleh build-per-schema.py — jalankan ulang setelah menyunting
+// berkas ini. Lihat README.md.
+//
+// Dirakit dari db-migration/V001..V016 (sumber kebenaran), BUKAN dari
+// docs/DB_SCHEMA.md yang sudah tertinggal beberapa amandemen.
+//
+// Dua jenis relasi di diagram ini:
+//   [FK]      punya constraint REFERENCES di DDL PostgreSQL.
+//   [virtual] TIDAK punya constraint — relasi lintas modul sengaja
+//             dilepas (V001) supaya sebuah modul bisa dipindah ke
+//             database sendiri tanpa membongkar tabel modul lain.
+//             Integritasnya dijaga service lewat interface *-client.
+// =====================================================================
+
+Project aneka_snack {
+  database_type: 'PostgreSQL'
+  Note: 'Sistem Inventory & Penjualan Aneka Snack Minang — 56 tabel, 8 schema modular. Uang disimpan sebagai integer Rupiah (bigint); waktu disimpan UTC, kolom created_tz menyimpan zona (id IANA) tempat dokumen dibuat.'
+}
+
+
+// =====================================================================
+// ENUM  (asalnya CHECK constraint di DDL)
+// =====================================================================
+
+Enum outlet_status {
+  PENDING_APPROVAL
+  ACTIVE
+  INACTIVE
+}
+
+Enum product_condition {
+  GOOD
+  OBBF
+  SPOILED
+}
+
+Enum package_type {
+  KARDUS
+  PLASTIK
+  LOOSE
+}
+
+Enum location_type {
+  WAREHOUSE
+  VAN
+  CARGO_IN_TRANSIT
+  CARGO_TITIP
+  OUTLET
+}
+
+Enum movement_type {
+  IN
+  OUT
+  ADJUSTMENT
+  TRANSFER
+}
+
+Enum movement_ref_type {
+  PRODUCTION
+  VAN_LOADING
+  CARGO_SHIPMENT
+  CARGO_PICKUP
+  CARGO_TITIP
+  QUOTATION
+  RETURN
+  OPNAME_ADJUSTMENT
+  FOC
+  SWAP
+  ACTIVITY_CANCEL
+  MANUAL
+}
+
+Enum opname_status {
+  DRAFT
+  COMPLETED
+}
+
+Enum trip_status {
+  PLANNED
+  IN_PROGRESS
+  CLOSED
+}
+
+Enum expense_category {
+  FUEL
+  FOOD
+  TOLL
+  PARKING
+  LODGING
+  CIGARETTE
+  OTHER
+}
+
+Enum shipment_status {
+  IN_TRANSIT
+  PICKED_UP
+  CANCELED
+}
+
+Enum titip_status {
+  OPEN
+  PICKED_UP
+}
+
+Enum topup_status {
+  PENDING
+  FULFILLED
+  PARTIALLY_FULFILLED
+  REJECTED
+}
+
+Enum activity_kind {
+  OUTLET_VISIT
+  WALK_IN
+}
+
+Enum service_type {
+  NORMAL
+  CLOSED
+}
+
+Enum activity_status {
+  STARTED
+  COMPLETED
+  CANCELED
+}
+
+Enum quotation_status {
+  PENDING
+  SUCCESS
+  VOID
+}
+
+Enum invoice_status {
+  UNPAID
+  PARTIAL
+  PAID
+  VOID
+}
+
+Enum receipt_status {
+  ACTIVE
+  VOID
+}
+
+Enum foc_reason {
+  SAMPLE
+  PROMO
+  BONUS
+  COMPLAINT_COMPENSATION
+  OTHER
+}
+
+Enum notification_type {
+  OUTLET_PENDING
+  LOW_STOCK
+  TRIP_SYNC_ERROR
+  OVERDUE_RECEIVABLE
+  TOPUP_PENDING
+  GENERIC
+}
+
+Enum audit_action {
+  CREATE
+  UPDATE
+  DELETE
+  APPROVE
+  REJECT
+}
+
+Enum setting_value_type {
+  STRING
+  INTEGER
+  BOOLEAN
+  ENUM
+  URL
+  JSON
+}
+
+Enum bulk_import_target {
+  outlets
+  products
+  price_code_items
+}
+
+Enum bulk_import_status {
+  DRAFT
+  CONFIRMED
+  FAILED
+  CANCELED
+}
+
+
+// =====================================================================
+// SCHEMA auth — Identitas & RBAC  (modul snack-auth)
+// =====================================================================
+
+Table auth.roles {
+  id           uuid       [pk, default: `gen_random_uuid()`]
+  name         varchar(50) [not null, unique, note: 'OWNER, WAREHOUSE_STAFF, SALES_STAFF']
+  description  varchar(200)
+  created_at   timestamp  [not null, default: `now()`]
+  updated_at   timestamp  [not null, default: `now()`]
+}
+
+Table auth.permissions {
+  id           uuid        [pk, default: `gen_random_uuid()`]
+  resource     varchar(50) [not null, note: 'outlet, refund, trip, dst.']
+  action       varchar(50) [not null, note: 'create, update, approve, dst.']
+  description  varchar(200)
+  created_at   timestamp   [not null, default: `now()`]
+  updated_at   timestamp   [not null, default: `now()`]
+
+  indexes {
+    (resource, action) [unique]
+  }
+}
+
+Table auth.role_permissions {
+  role_id       uuid      [pk, not null]
+  permission_id uuid      [pk, not null]
+  created_at    timestamp [not null, default: `now()`]
+  Note: 'Tabel jembatan RBAC. PK komposit (role_id, permission_id).'
+}
+
+Table auth.users {
+  id            uuid         [pk, default: `gen_random_uuid()`]
+  email         varchar(120) [not null, unique]
+  password_hash varchar(255) [not null, note: 'bcrypt']
+  full_name     varchar(120) [not null]
+  phone         varchar(20)
+  role_id       uuid         [not null]
+  is_active     boolean      [not null, default: true]
+  last_login_at timestamp
+  created_at    timestamp    [not null, default: `now()`]
+  updated_at    timestamp    [not null, default: `now()`]
+  deleted_at    timestamp    [note: 'soft delete']
+}
+
+Table auth.refresh_tokens {
+  id         uuid         [pk, default: `gen_random_uuid()`]
+  user_id    uuid         [not null]
+  token_hash varchar(255) [not null, unique, note: 'SHA-256, jangan simpan plain']
+  expires_at timestamp    [not null]
+  revoked_at timestamp
+  user_agent varchar(255)
+  ip_address varchar(45)
+  created_at timestamp    [not null, default: `now()`]
+}
+
+
+// =====================================================================
+// SCHEMA platform — Infrastruktur lintas domain  (modul snack-platform)
+// =====================================================================
+
+Table platform.idempotency_keys {
+  id              uuid         [pk, default: `gen_random_uuid()`]
+  key             varchar(36)  [not null, unique, note: 'UUID v4 dari header X-Idempotency-Key']
+  user_id         uuid         [note: 'virtual -> auth.users']
+  method          varchar(10)  [not null, note: 'POST/PUT/PATCH/DELETE']
+  path            varchar(200) [not null]
+  request_hash    varchar(64)  [note: 'SHA-256 dari request body']
+  response_status integer      [not null]
+  response_body   text         [not null, note: 'JSON cached — HANYA respons 2xx yang disimpan']
+  created_at      timestamp    [not null, default: `now()`]
+  expires_at      timestamp    [not null, note: 'TTL 24 jam']
+}
+
+Table platform.document_sequences {
+  id         uuid        [pk, default: `gen_random_uuid()`]
+  prefix     varchar(4)  [not null, note: 'SI, IN, OR, EX, OP, TR, CG, PB, FC']
+  year       integer     [not null]
+  last_seq   integer     [not null, default: 0]
+  updated_at timestamp   [not null, default: `now()`]
+
+  indexes {
+    (prefix, year) [unique]
+  }
+  Note: 'Penomoran dokumen berurut tanpa lompatan. Baris auto-create saat dokumen pertama sebuah prefix dibuat.'
+}
+
+
+// =====================================================================
+// SCHEMA master — Master data  (modul snack-master)
+// =====================================================================
+
+Table master.categories {
+  id          uuid        [pk, default: `gen_random_uuid()`]
+  name        varchar(100) [not null]
+  sku_prefix  varchar(5)  [not null, note: 'awalan SKU otomatis, mis. KRP -> KRP-0019']
+  description text
+  created_at  timestamp   [not null, default: `now()`]
+  updated_at  timestamp   [not null, default: `now()`]
+  deleted_at  timestamp   [note: 'soft delete']
+
+  indexes {
+    name       [unique, name: 'uq_categories_name_active', note: 'partial: WHERE deleted_at IS NULL']
+    sku_prefix [unique, name: 'uq_categories_sku_prefix_active', note: 'partial: WHERE deleted_at IS NULL']
+  }
+}
+
+Table master.products {
+  id                  uuid         [pk, default: `gen_random_uuid()`]
+  sku                 varchar(50)  [not null, unique]
+  name                varchar(200) [not null]
+  category_id         uuid         [not null]
+  base_price          bigint       [not null, note: 'integer Rupiah; dipakai bila outlet tak punya price code']
+  unit                varchar(20)  [not null, default: 'pcs', note: 'pcs, kg, dus']
+  description         text
+  low_stock_threshold integer      [not null, default: 0]
+  is_active           boolean      [not null, default: true]
+  created_at          timestamp    [not null, default: `now()`]
+  updated_at          timestamp    [not null, default: `now()`]
+  deleted_at          timestamp    [note: 'soft delete']
+}
+
+Table master.provinces {
+  id         uuid         [pk, default: `gen_random_uuid()`]
+  code       varchar(2)   [not null, unique, note: 'kode wilayah BPS, mis. 11 = Aceh']
+  name       varchar(100) [not null, unique]
+  is_active  boolean      [not null, default: true]
+  created_at timestamp    [not null, default: `now()`]
+  updated_at timestamp    [not null, default: `now()`]
+  Note: 'Data referensi murni — tanpa soft delete; yang berhenti dipakai cukup is_active = false.'
+}
+
+Table master.price_codes {
+  id          uuid         [pk, default: `gen_random_uuid()`]
+  code        varchar(10)  [not null, note: 'mis. A, GROSIR']
+  name        varchar(100) [not null]
+  description text
+  is_active   boolean      [not null, default: true]
+  created_at  timestamp    [not null, default: `now()`]
+  updated_at  timestamp    [not null, default: `now()`]
+  deleted_at  timestamp    [note: 'soft delete']
+
+  indexes {
+    code [unique, name: 'uq_price_codes_code_active', note: 'partial lower(code) WHERE deleted_at IS NULL']
+  }
+  Note: 'Daftar harga BERNAMA per golongan pelanggan, bukan per toko.'
+}
+
+Table master.price_code_items {
+  id            uuid      [pk, default: `gen_random_uuid()`]
+  price_code_id uuid      [not null]
+  product_id    uuid      [not null]
+  price         bigint    [not null, note: 'integer Rupiah']
+  created_at    timestamp [not null, default: `now()`]
+  updated_at    timestamp [not null, default: `now()`]
+
+  indexes {
+    (price_code_id, product_id) [unique]
+  }
+  Note: 'SEBAGIAN produk saja. Produk tanpa baris di sini memakai products.base_price.'
+}
+
+Table master.outlets {
+  id                  uuid          [pk, default: `gen_random_uuid()`]
+  code                varchar(20)   [unique, note: 'nullable — outlet daftaran sales lahir tanpa code']
+  name                varchar(200)  [not null]
+  address             text          [not null]
+  city                varchar(100)  [not null]
+  province_id         uuid          [not null]
+  price_code_id       uuid          [note: 'nullable: kosong = seluruh produk memakai harga dasar']
+  contact_person      varchar(100)
+  contact_phone       varchar(20)
+  payment_term_days   integer       [not null, default: 60, note: 'sumber due_date invoice; 0 = tunai']
+  latitude            "decimal(10,7)"
+  longitude           "decimal(10,7)"
+  status              outlet_status [not null, default: 'PENDING_APPROVAL']
+  created_by_user_id  uuid          [not null, note: 'virtual -> auth.users']
+  approved_by_user_id uuid          [note: 'virtual -> auth.users']
+  approved_at         timestamp
+  approval_notes      text
+  created_at          timestamp     [not null, default: `now()`]
+  updated_at          timestamp     [not null, default: `now()`]
+  deleted_at          timestamp     [note: 'soft delete']
+}
+
+Table master.routes {
+  id          uuid         [pk, default: `gen_random_uuid()`]
+  name        varchar(100) [not null, note: 'mis. Rute Aceh, Rute Sumbar']
+  description text
+  is_active   boolean      [not null, default: true]
+  created_at  timestamp    [not null, default: `now()`]
+  updated_at  timestamp    [not null, default: `now()`]
+  deleted_at  timestamp    [note: 'soft delete']
+
+  indexes {
+    name [unique, name: 'uq_routes_name_active', note: 'partial lower(name) WHERE deleted_at IS NULL']
+  }
+}
+
+Table master.route_outlets {
+  id             uuid      [pk, default: `gen_random_uuid()`]
+  route_id       uuid      [not null]
+  outlet_id      uuid      [not null]
+  sequence_order integer   [not null, default: 0]
+  created_at     timestamp [not null, default: `now()`]
+
+  indexes {
+    (route_id, outlet_id) [unique]
+  }
+}
+
+
+// =====================================================================
+// SCHEMA stock — Stok & produksi  (modul snack-stock)
+// =====================================================================
+
+Table stock.stock_locations {
+  id            uuid          [pk, default: `gen_random_uuid()`]
+  type          location_type [not null]
+  name          varchar(100)  [not null, note: 'mis. Gudang Utama, Van Sales A']
+  owner_user_id uuid          [note: 'diisi bila type = VAN; virtual -> auth.users']
+  outlet_id     uuid          [note: 'diisi HANYA bila type = OUTLET; virtual -> master.outlets']
+  metadata      jsonb         [note: 'mis. kota loket & no resi untuk CARGO_TITIP']
+  is_active     boolean       [not null, default: true]
+  created_at    timestamp     [not null, default: `now()`]
+  updated_at    timestamp     [not null, default: `now()`]
+
+  indexes {
+    outlet_id [unique, name: 'idx_stock_locations_outlet', note: 'partial WHERE outlet_id IS NOT NULL — SATU lokasi per outlet, ditegakkan DB']
+  }
+}
+
+Table stock.production_batches {
+  id                    uuid        [pk, default: `gen_random_uuid()`]
+  doc_no                varchar(20) [not null, unique, note: 'PB-MMyy-NNNNNN']
+  product_id            uuid        [not null, note: 'virtual -> master.products']
+  qty                   integer     [not null, note: 'CHECK qty > 0']
+  batch_code            varchar(50) [not null]
+  production_date       date        [not null]
+  expiry_date           date
+  notes                 text
+  warehouse_location_id uuid        [not null]
+  created_by_user_id    uuid        [not null, note: 'virtual -> auth.users']
+  created_tz            varchar(64) [not null, default: 'Asia/Jakarta', note: 'zona (id IANA) tempat dokumen DIBUAT — dikirim klien; created_at tetap UTC']
+  created_at            timestamp   [not null, default: `now()`]
+  updated_at            timestamp   [not null, default: `now()`]
+}
+
+Table stock.stock_movements {
+  id                 uuid              [pk, default: `gen_random_uuid()`]
+  product_id         uuid              [not null, note: 'virtual -> master.products']
+  from_location_id   uuid              [note: 'null untuk IN dari produksi']
+  to_location_id     uuid              [note: 'null untuk OUT (final loss)']
+  qty                integer           [not null, note: 'CHECK qty > 0']
+  condition          product_condition [not null]
+  movement_type      movement_type     [not null]
+  ref_type           movement_ref_type [not null]
+  ref_id             uuid              [note: 'FK POLIMORFIK — target tergantung ref_type, sengaja tanpa garis relasi']
+  doc_no             varchar(30)       [note: 'didenormalisasi dari dokumen sumber; null untuk MANUAL']
+  notes              text
+  created_by_user_id uuid              [not null, note: 'virtual -> auth.users']
+  created_tz         varchar(64)       [not null, default: 'Asia/Jakarta']
+  created_at         timestamp         [not null, default: `now()`]
+  Note: 'Ledger pergerakan stok. Selisih fisik-vs-surat-jalan diposting sebagai ADJUSTMENT, bukan transfer yang dibesarkan.'
+}
+
+Table stock.stock_balances {
+  id               uuid              [pk, default: `gen_random_uuid()`]
+  product_id       uuid              [not null, note: 'virtual -> master.products']
+  location_id      uuid              [not null]
+  condition        product_condition [not null]
+  qty              integer           [not null, note: 'CHECK qty >= 0']
+  last_movement_at timestamp
+  updated_at       timestamp         [not null, default: `now()`]
+
+  indexes {
+    (product_id, location_id, condition) [unique]
+  }
+}
+
+Table stock.stock_opnames {
+  id                 uuid          [pk, default: `gen_random_uuid()`]
+  doc_no             varchar(20)   [not null, unique, note: 'OP-MMyy-NNNNNN']
+  location_id        uuid          [not null]
+  opname_date        date          [not null, default: `CURRENT_DATE`]
+  trip_id            uuid          [note: 'diisi bila opname akhir trip van; virtual -> trip.trips']
+  notes              text
+  status             opname_status [not null, default: 'DRAFT']
+  created_by_user_id uuid          [not null, note: 'virtual -> auth.users']
+  created_tz         varchar(64)   [not null, default: 'Asia/Jakarta']
+  completed_at       timestamp
+  created_at         timestamp     [not null, default: `now()`]
+  updated_at         timestamp     [not null, default: `now()`]
+}
+
+Table stock.stock_opname_items {
+  id          uuid              [pk, default: `gen_random_uuid()`]
+  opname_id   uuid              [not null]
+  product_id  uuid              [not null, note: 'virtual -> master.products']
+  condition   product_condition [not null]
+  system_qty  integer           [not null, note: 'qty di sistem saat opname']
+  actual_qty  integer           [not null, note: 'qty fisik hasil hitung']
+  discrepancy integer           [note: 'GENERATED ALWAYS AS (actual_qty - system_qty) STORED']
+  notes       text
+
+  indexes {
+    (opname_id, product_id, condition) [unique]
+  }
+}
+
+
+// =====================================================================
+// SCHEMA trip — Perjalanan van, cargo, titip, top-up  (modul snack-trip)
+// =====================================================================
+
+Table trip.trips {
+  id                 uuid        [pk, default: `gen_random_uuid()`]
+  route_id           uuid        [not null, note: 'virtual -> master.routes']
+  sales_user_id      uuid        [not null, note: 'virtual -> auth.users']
+  van_location_id    uuid        [not null, note: 'virtual -> stock.stock_locations (type = VAN)']
+  planned_start_date date        [not null]
+  planned_end_date   date
+  actual_start_at    timestamp
+  actual_end_at      timestamp
+  status             trip_status [not null, default: 'PLANNED', note: 'IN_PROGRESS = AKIBAT muat van, bukan tombol Mulai trip']
+  notes              text
+  created_by_user_id uuid        [not null, note: 'virtual -> auth.users']
+  created_tz         varchar(64) [not null, default: 'Asia/Jakarta']
+  created_at         timestamp   [not null, default: `now()`]
+  updated_at         timestamp   [not null, default: `now()`]
+}
+
+Table trip.trip_van_loadings {
+  id                 uuid        [pk, default: `gen_random_uuid()`]
+  trip_id            uuid        [not null]
+  loaded_at          timestamp   [not null, default: `now()`]
+  notes              text
+  created_by_user_id uuid        [not null, note: 'virtual -> auth.users']
+  created_tz         varchar(64) [not null, default: 'Asia/Jakarta']
+  created_at         timestamp   [not null, default: `now()`]
+}
+
+Table trip.trip_van_loading_items {
+  id            uuid              [pk, default: `gen_random_uuid()`]
+  loading_id    uuid              [not null]
+  package_label varchar(50)       [note: 'opsional, mis. Kardus A']
+  package_type  package_type      [not null, default: 'KARDUS', note: 'PLASTIK = tim']
+  product_id    uuid              [not null, note: 'virtual -> master.products']
+  qty           integer           [not null, note: 'pcs; CHECK qty > 0']
+  condition     product_condition [not null, default: 'GOOD']
+  weight_kg     "numeric(10,3)"
+  Note: 'Packing list per kemasan. BEBERAPA baris untuk produk yang SAMA adalah bentuk yang benar (dua kardus) — sengaja tanpa UNIQUE(loading, product, condition).'
+}
+
+Table trip.trip_expenses {
+  id                 uuid             [pk, default: `gen_random_uuid()`]
+  doc_no             varchar(20)      [not null, unique, note: 'EX-MMyy-NNNNNN']
+  trip_id            uuid             [not null]
+  category           expense_category [not null]
+  amount             bigint           [not null, note: 'integer Rupiah; CHECK amount > 0']
+  notes              text
+  photo_url          varchar(500)     [note: 'bukti foto struk, opsional']
+  spent_at           timestamp        [not null, default: `now()`]
+  created_by_user_id uuid             [not null, note: 'virtual -> auth.users']
+  created_tz         varchar(64)      [not null, default: 'Asia/Jakarta']
+  created_at         timestamp        [not null, default: `now()`]
+}
+
+Table trip.trip_closures {
+  id                           uuid        [pk, default: `gen_random_uuid()`]
+  doc_no                       varchar(20) [not null, unique, note: 'TR-MMyy-NNNNNN']
+  trip_id                      uuid        [not null, unique, note: 'satu trip satu penutupan']
+  total_sales                  bigint      [not null, default: 0]
+  total_cash_collected         bigint      [not null, default: 0]
+  total_transfer_collected     bigint      [not null, default: 0]
+  total_outstanding_receivable bigint      [not null, default: 0]
+  total_expense                bigint      [not null, default: 0]
+  cash_deposited               bigint      [not null, default: 0, note: 'yang sales setor ke owner']
+  notes                        text
+  closed_by_user_id            uuid        [not null, note: 'virtual -> auth.users']
+  created_tz                   varchar(64) [not null, default: 'Asia/Jakarta']
+  closed_at                    timestamp   [not null, default: `now()`]
+  created_at                   timestamp   [not null, default: `now()`]
+}
+
+Table trip.cargo_shipments {
+  id                   uuid            [pk, default: `gen_random_uuid()`]
+  doc_no               varchar(20)     [not null, unique, note: 'CG-MMyy-NNNNNN']
+  trip_id              uuid            [not null]
+  expedition           varchar(100)    [not null, note: 'Indah Cargo, JNT, JNE']
+  tracking_no          varchar(100)
+  destination_city     varchar(100)    [not null]
+  destination_loket    varchar(200)
+  shipped_at           timestamp       [not null, default: `now()`]
+  estimated_arrival_at timestamp
+  total_weight_kg      "numeric(10,3)" [note: 'dasar tarif ekspedisi']
+  status               shipment_status [not null, default: 'IN_TRANSIT']
+  notes                text
+  created_by_user_id   uuid            [not null, note: 'virtual -> auth.users']
+  created_tz           varchar(64)     [not null, default: 'Asia/Jakarta']
+  created_at           timestamp       [not null, default: `now()`]
+  updated_at           timestamp       [not null, default: `now()`]
+}
+
+Table trip.cargo_shipment_items {
+  id            uuid              [pk, default: `gen_random_uuid()`]
+  shipment_id   uuid              [not null]
+  package_label varchar(50)
+  package_type  package_type      [not null, default: 'KARDUS']
+  product_id    uuid              [not null, note: 'virtual -> master.products']
+  qty           integer           [not null, note: 'CHECK qty > 0']
+  condition     product_condition [not null, default: 'GOOD']
+  weight_kg     "numeric(10,3)"
+}
+
+Table trip.cargo_pickups {
+  id                 uuid        [pk, default: `gen_random_uuid()`]
+  shipment_id        uuid        [not null]
+  picked_at          timestamp   [not null, default: `now()`]
+  notes              text        [note: 'catatan SALES saat mengambil — beda label dari catatan gudang di shipment']
+  created_by_user_id uuid        [not null, note: 'virtual -> auth.users']
+  created_tz         varchar(64) [not null, default: 'Asia/Jakarta']
+}
+
+Table trip.cargo_pickup_items {
+  id          uuid              [pk, default: `gen_random_uuid()`]
+  pickup_id   uuid              [not null]
+  product_id  uuid              [not null, note: 'virtual -> master.products']
+  condition   product_condition [not null, default: 'GOOD']
+  qty         integer           [not null, note: 'jumlah DITERIMA; CHECK qty >= 0 (bukan > 0) supaya kiriman yang tak diterima sama sekali tetap punya baris']
+  shipped_qty integer           [not null, default: 0, note: 'salinan jumlah KIRIM per (produk, kondisi)']
+  variance    integer           [note: 'GENERATED ALWAYS AS (qty - shipped_qty) STORED']
+  Note: 'Jumlah yang BENAR-BENAR diterima sales, per (produk, kondisi) — bukan per kemasan: kardus yang sudah dibuka di loket tak lagi punya identitas yang bisa dicocokkan.'
+}
+
+Table trip.stock_titips {
+  id                 uuid         [pk, default: `gen_random_uuid()`]
+  trip_id            uuid         [not null]
+  source_location_id uuid         [not null, note: 'asal: VAN atau CARGO_IN_TRANSIT; virtual -> stock.stock_locations']
+  titip_location_id  uuid         [not null, note: 'CARGO_TITIP ad-hoc; virtual -> stock.stock_locations']
+  created_by_user_id uuid         [not null, note: 'virtual -> auth.users']
+  titiped_at         timestamp    [not null, default: `now()`]
+  notes              text
+  status             titip_status [not null, default: 'OPEN', note: 'PICKED_UP saat semua item terambil']
+  created_tz         varchar(64)  [not null, default: 'Asia/Jakarta']
+  created_at         timestamp    [not null, default: `now()`]
+  updated_at         timestamp    [not null, default: `now()`]
+}
+
+Table trip.stock_titip_items {
+  id            uuid              [pk, default: `gen_random_uuid()`]
+  titip_id      uuid              [not null]
+  package_label varchar(50)
+  package_type  package_type      [not null, default: 'KARDUS']
+  product_id    uuid              [not null, note: 'virtual -> master.products']
+  condition     product_condition [not null, default: 'GOOD']
+  qty           integer           [not null, note: 'pcs dititip; CHECK qty > 0']
+  picked_qty    integer           [not null, default: 0, note: 'ambil sebagian; CHECK 0 <= picked_qty <= qty']
+  weight_kg     "numeric(10,3)"
+}
+
+Table trip.topup_requests {
+  id                   uuid         [pk, default: `gen_random_uuid()`]
+  trip_id              uuid         [not null]
+  requested_by_user_id uuid         [not null, note: 'virtual -> auth.users']
+  destination          varchar(200) [note: 'usulan loket/kota tujuan']
+  notes                text
+  status               topup_status [not null, default: 'PENDING']
+  reject_reason        text
+  cargo_shipment_id    uuid         [note: 'diisi saat gudang memenuhi permintaan']
+  created_tz           varchar(64)  [not null, default: 'Asia/Jakarta']
+  created_at           timestamp    [not null, default: `now()`]
+  updated_at           timestamp    [not null, default: `now()`]
+}
+
+Table trip.topup_request_items {
+  id         uuid    [pk, default: `gen_random_uuid()`]
+  request_id uuid    [not null]
+  product_id uuid    [not null, note: 'virtual -> master.products']
+  qty        integer [not null, note: 'pcs; CHECK qty > 0']
+}
+
+
+// =====================================================================
+// SCHEMA sales — Kunjungan & dokumen penjualan  (modul snack-sales)
+// =====================================================================
+
+Table sales.activities {
+  id            uuid            [pk, note: 'UUID v4 DARI KLIEN (J8) supaya dokumen anak bisa diantrekan offline']
+  trip_id       uuid            [not null, note: 'virtual -> trip.trips']
+  outlet_id     uuid            [note: 'NULL bila kind = WALK_IN; virtual -> master.outlets']
+  kind          activity_kind   [not null, default: 'OUTLET_VISIT', note: 'CHECK: WALK_IN <-> outlet_id NULL']
+  service_type  service_type    [not null, default: 'NORMAL', note: 'CLOSED = outlet tutup, hasil kunjungan yang SAH — beda dari CANCELED']
+  check_in_at   timestamp       [not null, default: `now()`]
+  check_in_lat  "decimal(10,7)"
+  check_in_lng  "decimal(10,7)"
+  completed_at  timestamp
+  canceled_at   timestamp
+  cancel_reason text
+  status        activity_status [not null, default: 'STARTED']
+  notes         text
+  sales_user_id uuid            [not null, note: 'virtual -> auth.users']
+  created_tz    varchar(64)     [not null, default: 'Asia/Jakarta']
+  created_at    timestamp       [not null, default: `now()`]
+  updated_at    timestamp       [not null, default: `now()`]
+  Note: 'Satu outlet BOLEH punya beberapa activity dalam satu trip. Karena itu "berapa outlet dikunjungi" = COUNT(DISTINCT outlet_id) yang punya minimal satu activity NORMAL+COMPLETED, bukan COUNT(*).'
+}
+
+Table sales.activity_photos {
+  id          uuid         [pk, default: `gen_random_uuid()`]
+  activity_id uuid         [not null]
+  photo_url   varchar(500) [not null]
+  caption     varchar(200)
+  captured_at timestamp    [not null, default: `now()`]
+  created_at  timestamp    [not null, default: `now()`]
+}
+
+Table sales.activity_stock_returns {
+  id            uuid      [pk, default: `gen_random_uuid()`]
+  activity_id   uuid      [not null]
+  quotation_id  uuid      [note: 'slip yang di-balance; virtual, tanpa constraint']
+  product_id    uuid      [not null, note: 'virtual -> master.products']
+  qty_good      integer   [not null, default: 0]
+  qty_obbf      integer   [not null, default: 0]
+  qty_spoiled   integer   [not null, default: 0]
+  notes         text
+  canceled_at   timestamp [note: 'dibatalkan bersama kunjungannya; baris TIDAK dihapus']
+  cancel_reason text
+  created_at    timestamp [not null, default: `now()`]
+  Note: 'Balance stock. Baris 0/0/0 SAH dan memang harus ada — ia pernyataan bahwa produk sudah dihitung dan ternyata habis, berbeda dari produk yang tak pernah dihitung.'
+}
+
+Table sales.balance_stock_photos {
+  id           uuid         [pk, default: `gen_random_uuid()`]
+  activity_id  uuid         [not null]
+  quotation_id uuid         [note: 'tanpa FK — foto tak boleh punya syarat lebih ketat daripada dokumen yang difotonya']
+  photo_url    varchar(500) [not null]
+  caption      varchar(200)
+  captured_at  timestamp    [not null, default: `now()`]
+  created_at   timestamp    [not null, default: `now()`]
+  Note: 'Kuncinya BERPASANGAN (activity_id, quotation_id): balance stock tidak punya baris dokumen sendiri.'
+}
+
+Table sales.quotations {
+  id                 uuid             [pk, note: 'UUID v4 dari klien (J8)']
+  doc_no             varchar(20)      [not null, unique, note: 'SI-MMyy-NNNNNN — TETAP milik server']
+  activity_id        uuid             [note: 'nullable']
+  outlet_id          uuid             [note: 'NULL bila walk-in; virtual -> master.outlets']
+  trip_id            uuid             [not null, note: 'virtual -> trip.trips']
+  customer_name      varchar(200)     [note: 'POTRET pembeli saat dokumen terbit — beku, tidak ikut berubah bila outlet berganti nama']
+  customer_phone     varchar(20)
+  is_walk_in         boolean          [not null, default: false]
+  status             quotation_status [not null, default: 'PENDING']
+  is_returned        boolean          [not null, default: false, note: 'true = sudah pernah di-balance']
+  subtotal           bigint           [not null, default: 0]
+  notes              text
+  created_by_user_id uuid             [not null, note: 'virtual -> auth.users']
+  created_tz         varchar(64)      [not null, default: 'Asia/Jakarta']
+  created_at         timestamp        [not null, default: `now()`]
+  updated_at         timestamp        [not null, default: `now()`]
+  Note: 'Slip barang (dokumen BARANG, bukan dokumen uang). CHECK: is_walk_in <-> outlet_id NULL.'
+}
+
+Table sales.quotation_items {
+  id           uuid      [pk, default: `gen_random_uuid()`]
+  quotation_id uuid      [not null]
+  product_id   uuid      [not null, note: 'virtual -> master.products']
+  qty          integer   [not null, note: 'CHECK qty > 0']
+  unit_price   bigint    [not null, note: 'snapshot harga saat transaksi']
+  subtotal     bigint    [note: 'GENERATED ALWAYS AS (qty * unit_price) STORED']
+  created_at   timestamp [not null, default: `now()`]
+}
+
+Table sales.quotation_photos {
+  id           uuid         [pk, default: `gen_random_uuid()`]
+  quotation_id uuid         [not null]
+  photo_url    varchar(500) [not null]
+  caption      varchar(200)
+  captured_at  timestamp    [not null, default: `now()`]
+  created_at   timestamp    [not null, default: `now()`]
+  Note: 'OPSIONAL dengan sengaja — slip SAH tanpa foto.'
+}
+
+Table sales.invoices {
+  id                 uuid           [pk, note: 'UUID v4 dari klien (J8)']
+  doc_no             varchar(20)    [not null, unique, note: 'IN-MMyy-NNNNNN']
+  quotation_id       uuid           [not null, unique, note: 'satu slip satu tagihan']
+  activity_id        uuid           [note: 'kunjungan yang MENERBITKAN tagihan — belum tentu kunjungan pemilik slipnya']
+  outlet_id          uuid           [note: 'NULL bila walk-in; virtual -> master.outlets']
+  trip_id            uuid           [not null, note: 'virtual -> trip.trips']
+  total_amount       bigint         [not null]
+  paid_amount        bigint         [not null, default: 0, note: 'CHECK paid_amount <= total_amount']
+  status             invoice_status [not null, default: 'UNPAID']
+  issued_at          timestamp      [not null, default: `now()`]
+  due_date           date           [note: 'issued_at + outlets.payment_term_days; NULL = tunai/walk-in']
+  notes              text
+  created_by_user_id uuid           [not null, note: 'virtual -> auth.users']
+  created_tz         varchar(64)    [not null, default: 'Asia/Jakarta']
+  created_at         timestamp      [not null, default: `now()`]
+  updated_at         timestamp      [not null, default: `now()`]
+  Note: 'Piutang dihitung LANGSUNG dari tabel ini — tidak ada tabel/view agregat piutang di sistem ini.'
+}
+
+Table sales.invoice_items {
+  id         uuid      [pk, default: `gen_random_uuid()`]
+  invoice_id uuid      [not null]
+  product_id uuid      [not null, note: 'virtual -> master.products']
+  qty        integer   [not null, note: 'CHECK qty > 0']
+  unit_price bigint    [not null, note: 'snapshot']
+  subtotal   bigint    [note: 'GENERATED ALWAYS AS (qty * unit_price) STORED']
+  created_at timestamp [not null, default: `now()`]
+}
+
+Table sales.receipts {
+  id                  uuid           [pk, note: 'UUID v4 dari klien (J8)']
+  doc_no              varchar(20)    [not null, unique, note: 'OR-MMyy-NNNNNN']
+  outlet_id           uuid           [note: 'NULL bila walk-in; virtual -> master.outlets']
+  activity_id         uuid           [note: 'kunjungan yang menaungi penerimaan ini; ketiga keadaan NULL/terisi sah']
+  trip_id             uuid           [note: 'NULL = kuitansi KANTOR, tidak lahir dari trip; virtual -> trip.trips']
+  is_walk_in          boolean        [not null, default: false]
+  total_amount        bigint         [not null, note: 'CHECK cash_amount + transfer_amount = total_amount']
+  cash_amount         bigint         [not null, default: 0]
+  transfer_amount     bigint         [not null, default: 0, note: 'CHECK transfer_amount = 0 OR transfer_ref IS NOT NULL']
+  transfer_ref        varchar(100)   [note: 'nomor ref transfer/QRIS']
+  notes               text
+  received_by_user_id uuid           [not null, note: 'virtual -> auth.users']
+  received_at         timestamp      [not null, default: `now()`]
+  status              receipt_status [not null, default: 'ACTIVE']
+  voided_at           timestamp
+  voided_by_user_id   uuid           [note: 'virtual -> auth.users']
+  void_reason         text
+  created_tz          varchar(64)    [not null, default: 'Asia/Jakarta']
+  created_at          timestamp      [not null, default: `now()`]
+  Note: 'VOID bersifat LUNAK — baris dan alokasinya tidak pernah dihapus. CHECK di DDL menuntut voided_at + voided_by_user_id + void_reason terisi semua bila status VOID.'
+}
+
+Table sales.receipt_invoice_allocations {
+  id               uuid      [pk, default: `gen_random_uuid()`]
+  receipt_id       uuid      [not null]
+  invoice_id       uuid      [not null]
+  allocated_amount bigint    [not null, note: 'CHECK > 0']
+  created_at       timestamp [not null, default: `now()`]
+
+  indexes {
+    (receipt_id, invoice_id) [unique]
+  }
+  Note: 'Satu kuitansi boleh menutup beberapa tagihan (many-to-many).'
+}
+
+Table sales.receipt_evidences {
+  id            uuid         [pk, default: `gen_random_uuid()`]
+  receipt_id    uuid         [not null]
+  evidence_url  varchar(500) [not null, note: 'foto bukti transfer/QRIS']
+  evidence_type varchar(30)  [not null, default: 'TRANSFER_PROOF']
+  uploaded_at   timestamp    [not null, default: `now()`]
+  created_at    timestamp    [not null, default: `now()`]
+}
+
+Table sales.foc_transactions {
+  id               uuid         [pk, note: 'UUID v4 dari klien (J8)']
+  doc_no           varchar(20)  [not null, unique, note: 'FC-MMyy-NNNNNN']
+  activity_id      uuid         [note: 'nullable']
+  outlet_id        uuid         [note: 'NULL bila walk-in; virtual -> master.outlets']
+  trip_id          uuid         [not null, note: 'virtual -> trip.trips']
+  is_walk_in       boolean      [not null, default: false]
+  recipient_name   varchar(120) [note: 'untuk walk-in, opsional']
+  recipient_phone  varchar(20)
+  reason           foc_reason   [not null, default: 'OTHER']
+  total_value      bigint       [not null, default: 0, note: 'nilai INFORMASI (qty x unit_price), bukan pendapatan']
+  notes            text
+  given_by_user_id uuid         [not null, note: 'virtual -> auth.users']
+  given_at         timestamp    [not null, default: `now()`]
+  created_tz       varchar(64)  [not null, default: 'Asia/Jakarta']
+  canceled_at      timestamp    [note: 'dibatalkan bersama kunjungannya; doc_no TETAP terpakai']
+  cancel_reason    text
+  created_at       timestamp    [not null, default: `now()`]
+  updated_at       timestamp    [not null, default: `now()`]
+  Note: 'Barang gratis. Harga diambil server dari products.base_price — klien tidak memajang rupiah apa pun di layar ini.'
+}
+
+Table sales.foc_items {
+  id                 uuid      [pk, default: `gen_random_uuid()`]
+  foc_transaction_id uuid      [not null]
+  product_id         uuid      [not null, note: 'virtual -> master.products']
+  qty                integer   [not null, note: 'CHECK qty > 0']
+  unit_price         bigint    [not null, note: 'snapshot harga, untuk melacak nilai FOC']
+  subtotal           bigint    [note: 'GENERATED ALWAYS AS (qty * unit_price) STORED']
+  created_at         timestamp [not null, default: `now()`]
+}
+
+Table sales.foc_photos {
+  id                 uuid         [pk, default: `gen_random_uuid()`]
+  foc_transaction_id uuid         [not null]
+  photo_url          varchar(500) [not null]
+  caption            varchar(200)
+  captured_at        timestamp    [not null, default: `now()`]
+  created_at         timestamp    [not null, default: `now()`]
+}
+
+Table sales.swaps {
+  id                 uuid        [pk, note: 'UUID v4 dari klien (J8)']
+  quotation_id       uuid        [not null, note: 'slip ASAL barangnya — BUKAN invoice_id: yang ditukar adalah BARANG']
+  outlet_id          uuid        [not null, note: 'virtual -> master.outlets']
+  trip_id            uuid        [not null, note: 'virtual -> trip.trips']
+  activity_id        uuid
+  notes              text
+  created_tz         varchar(64) [not null, default: 'Asia/Jakarta']
+  created_by_user_id uuid        [not null, note: 'virtual -> auth.users']
+  canceled_at        timestamp
+  cancel_reason      text
+  created_at         timestamp   [not null, default: `now()`]
+  Note: 'Tukar barang yang SUDAH TERTAGIH — 1:1, nol uang, tagihan tak disentuh, FOTO WAJIB. Dokumen yang TUNTAS SEKETIKA: sengaja tanpa kolom keadaan (settled_at DICABUT).'
+}
+
+Table sales.swap_items {
+  id                 uuid              [pk, default: `gen_random_uuid()`]
+  swap_id            uuid              [not null]
+  product_id         uuid              [not null, note: 'virtual -> master.products']
+  qty                integer           [not null, note: '1:1 — masuk rusak, keluar GOOD']
+  returned_condition product_condition [not null, note: 'kondisi barang MASUK']
+}
+
+Table sales.swap_photos {
+  id         uuid         [pk, default: `gen_random_uuid()`]
+  swap_id    uuid         [not null]
+  photo_url  varchar(500) [not null]
+  created_at timestamp    [not null, default: `now()`]
+}
+
+
+// =====================================================================
+// SCHEMA notification  (modul snack-notification)
+// =====================================================================
+
+Table notification.notifications {
+  id                uuid              [pk, default: `gen_random_uuid()`]
+  recipient_user_id uuid              [not null, note: 'virtual -> auth.users']
+  type              notification_type [not null]
+  title             varchar(200)      [not null]
+  body              varchar(500)
+  link              varchar(500)      [note: 'target path untuk navigasi klik']
+  metadata          jsonb
+  read_at           timestamp         [note: 'NULL = belum dibaca']
+  created_at        timestamp         [not null, default: `now()`]
+  Note: 'Retensi 30 hari (fn_cleanup_notifications).'
+}
+
+
+// =====================================================================
+// SCHEMA reporting — Owner tools  (modul snack-reporting)
+// =====================================================================
+
+Table reporting.audit_logs {
+  id          uuid         [pk, default: `gen_random_uuid()`]
+  entity_type varchar(50)  [not null, note: 'outlets, price_codes, users, products, system_settings']
+  entity_id   uuid         [not null, note: 'FK POLIMORFIK — target tergantung entity_type, sengaja tanpa garis relasi']
+  action      audit_action [not null]
+  before_json jsonb        [note: 'null untuk action = CREATE']
+  after_json  jsonb        [note: 'null untuk action = DELETE']
+  summary     varchar(255) [note: 'ringkasan 1 baris, mis. price 12000 -> 13000']
+  user_id     uuid         [note: 'NULL untuk aksi sistem; virtual -> auth.users']
+  ip_address  varchar(45)
+  user_agent  varchar(255)
+  created_at  timestamp    [not null, default: `now()`]
+  Note: 'Retensi baku 12 bulan (fn_cleanup_audit_logs, dibaca dari system_settings.audit_log_retention_months).'
+}
+
+Table reporting.system_settings {
+  id                 uuid               [pk, default: `gen_random_uuid()`]
+  key                varchar(100)       [not null, unique]
+  value              text               [not null, note: 'selalu TEXT; di-parse sesuai value_type']
+  value_type         setting_value_type [not null, default: 'STRING']
+  enum_options       text               [note: 'comma-separated, hanya untuk value_type = ENUM']
+  description        varchar(500)
+  category           varchar(50)        [not null, default: 'GENERAL', note: 'UMKM_INFO, DEFAULT_VALUES, OPERATIONAL']
+  is_editable        boolean            [not null, default: true]
+  updated_by_user_id uuid               [note: 'virtual -> auth.users']
+  created_at         timestamp          [not null, default: `now()`]
+  updated_at         timestamp          [not null, default: `now()`]
+}
+
+Table reporting.bulk_imports {
+  id                 uuid               [pk, default: `gen_random_uuid()`]
+  target_entity      bulk_import_target [not null]
+  file_name          varchar(255)       [not null]
+  file_url           varchar(500)       [note: 'URL CSV asli, untuk audit']
+  total_rows         integer            [not null, default: 0]
+  valid_rows         integer            [not null, default: 0]
+  error_rows         integer            [not null, default: 0]
+  errors_json        jsonb              [note: 'array of {line, reason}']
+  status             bulk_import_status [not null, default: 'DRAFT']
+  confirmed_at       timestamp
+  created_by_user_id uuid               [not null, note: 'virtual -> auth.users']
+  created_at         timestamp          [not null, default: `now()`]
+  updated_at         timestamp          [not null, default: `now()`]
+}
+
+
+// =====================================================================
+// RELASI — [FK] punya constraint REFERENCES di DDL
+// =====================================================================
+
+// --- auth ---
+Ref: auth.role_permissions.role_id       > auth.roles.id          [delete: cascade]
+Ref: auth.role_permissions.permission_id > auth.permissions.id    [delete: cascade]
+Ref: auth.users.role_id                  > auth.roles.id
+Ref: auth.refresh_tokens.user_id         > auth.users.id          [delete: cascade]
+
+// --- master ---
+Ref: master.products.category_id           > master.categories.id
+Ref: master.price_code_items.price_code_id > master.price_codes.id [delete: cascade]
+Ref: master.price_code_items.product_id    > master.products.id    [delete: cascade]
+Ref: master.outlets.province_id            > master.provinces.id
+Ref: master.outlets.price_code_id          > master.price_codes.id
+Ref: master.route_outlets.route_id         > master.routes.id      [delete: cascade]
+Ref: master.route_outlets.outlet_id        > master.outlets.id     [delete: cascade]
+
+// --- stock ---
+Ref: stock.production_batches.warehouse_location_id > stock.stock_locations.id
+Ref: stock.stock_movements.from_location_id         > stock.stock_locations.id
+Ref: stock.stock_movements.to_location_id           > stock.stock_locations.id
+Ref: stock.stock_balances.location_id               > stock.stock_locations.id
+Ref: stock.stock_opnames.location_id                > stock.stock_locations.id
+Ref: stock.stock_opname_items.opname_id             > stock.stock_opnames.id   [delete: cascade]
+
+// --- trip ---
+Ref: trip.trip_van_loadings.trip_id           > trip.trips.id            [delete: cascade]
+Ref: trip.trip_van_loading_items.loading_id   > trip.trip_van_loadings.id [delete: cascade]
+Ref: trip.trip_expenses.trip_id               > trip.trips.id            [delete: cascade]
+Ref: trip.trip_closures.trip_id               - trip.trips.id
+Ref: trip.cargo_shipments.trip_id             > trip.trips.id
+Ref: trip.cargo_shipment_items.shipment_id    > trip.cargo_shipments.id  [delete: cascade]
+Ref: trip.cargo_pickups.shipment_id           > trip.cargo_shipments.id
+Ref: trip.cargo_pickup_items.pickup_id        > trip.cargo_pickups.id    [delete: cascade]
+Ref: trip.stock_titips.trip_id                > trip.trips.id
+Ref: trip.stock_titip_items.titip_id          > trip.stock_titips.id     [delete: cascade]
+Ref: trip.topup_requests.trip_id              > trip.trips.id
+Ref: trip.topup_requests.cargo_shipment_id    > trip.cargo_shipments.id
+Ref: trip.topup_request_items.request_id      > trip.topup_requests.id   [delete: cascade]
+
+// --- sales ---
+Ref: sales.activity_photos.activity_id            > sales.activities.id [delete: cascade]
+Ref: sales.activity_stock_returns.activity_id     > sales.activities.id [delete: cascade]
+Ref: sales.balance_stock_photos.activity_id       > sales.activities.id [delete: cascade]
+Ref: sales.quotations.activity_id                 > sales.activities.id
+Ref: sales.quotation_items.quotation_id           > sales.quotations.id [delete: cascade]
+Ref: sales.quotation_photos.quotation_id          > sales.quotations.id [delete: cascade]
+Ref: sales.invoices.quotation_id                  - sales.quotations.id
+Ref: sales.invoices.activity_id                   > sales.activities.id
+Ref: sales.invoice_items.invoice_id               > sales.invoices.id   [delete: cascade]
+Ref: sales.receipts.activity_id                   > sales.activities.id
+Ref: sales.receipt_invoice_allocations.receipt_id > sales.receipts.id   [delete: cascade]
+Ref: sales.receipt_invoice_allocations.invoice_id > sales.invoices.id
+Ref: sales.receipt_evidences.receipt_id           > sales.receipts.id   [delete: cascade]
+Ref: sales.foc_transactions.activity_id           > sales.activities.id
+Ref: sales.foc_items.foc_transaction_id           > sales.foc_transactions.id [delete: cascade]
+Ref: sales.foc_photos.foc_transaction_id          > sales.foc_transactions.id [delete: cascade]
+Ref: sales.swaps.quotation_id                     > sales.quotations.id
+Ref: sales.swaps.activity_id                      > sales.activities.id
+Ref: sales.swap_items.swap_id                     > sales.swaps.id      [delete: cascade]
+Ref: sales.swap_photos.swap_id                    > sales.swaps.id      [delete: cascade]
+
+
+// =====================================================================
+// RELASI — [virtual] TANPA constraint di DDL (lintas modul)
+// Integritasnya dijaga service lewat interface *-client, bukan PostgreSQL.
+// =====================================================================
+
+// --- ke auth.users ---
+Ref: platform.idempotency_keys.user_id          > auth.users.id
+Ref: master.outlets.created_by_user_id          > auth.users.id
+Ref: master.outlets.approved_by_user_id         > auth.users.id
+Ref: stock.stock_locations.owner_user_id        > auth.users.id
+Ref: stock.production_batches.created_by_user_id > auth.users.id
+Ref: stock.stock_movements.created_by_user_id   > auth.users.id
+Ref: stock.stock_opnames.created_by_user_id     > auth.users.id
+Ref: trip.trips.sales_user_id                   > auth.users.id
+Ref: trip.trips.created_by_user_id              > auth.users.id
+Ref: trip.trip_van_loadings.created_by_user_id  > auth.users.id
+Ref: trip.trip_expenses.created_by_user_id      > auth.users.id
+Ref: trip.trip_closures.closed_by_user_id       > auth.users.id
+Ref: trip.cargo_shipments.created_by_user_id    > auth.users.id
+Ref: trip.cargo_pickups.created_by_user_id      > auth.users.id
+Ref: trip.stock_titips.created_by_user_id       > auth.users.id
+Ref: trip.topup_requests.requested_by_user_id   > auth.users.id
+Ref: sales.activities.sales_user_id             > auth.users.id
+Ref: sales.quotations.created_by_user_id        > auth.users.id
+Ref: sales.invoices.created_by_user_id          > auth.users.id
+Ref: sales.receipts.received_by_user_id         > auth.users.id
+Ref: sales.receipts.voided_by_user_id           > auth.users.id
+Ref: sales.foc_transactions.given_by_user_id    > auth.users.id
+Ref: sales.swaps.created_by_user_id             > auth.users.id
+Ref: notification.notifications.recipient_user_id > auth.users.id
+Ref: reporting.audit_logs.user_id               > auth.users.id
+Ref: reporting.system_settings.updated_by_user_id > auth.users.id
+Ref: reporting.bulk_imports.created_by_user_id  > auth.users.id
+
+// --- ke master.products ---
+Ref: stock.production_batches.product_id      > master.products.id
+Ref: stock.stock_movements.product_id         > master.products.id
+Ref: stock.stock_balances.product_id          > master.products.id
+Ref: stock.stock_opname_items.product_id      > master.products.id
+Ref: trip.trip_van_loading_items.product_id   > master.products.id
+Ref: trip.cargo_shipment_items.product_id     > master.products.id
+Ref: trip.cargo_pickup_items.product_id       > master.products.id
+Ref: trip.stock_titip_items.product_id        > master.products.id
+Ref: trip.topup_request_items.product_id      > master.products.id
+Ref: sales.activity_stock_returns.product_id  > master.products.id
+Ref: sales.quotation_items.product_id         > master.products.id
+Ref: sales.invoice_items.product_id           > master.products.id
+Ref: sales.foc_items.product_id               > master.products.id
+Ref: sales.swap_items.product_id              > master.products.id
+
+// --- ke master.outlets ---
+Ref: stock.stock_locations.outlet_id     - master.outlets.id
+Ref: sales.activities.outlet_id          > master.outlets.id
+Ref: sales.quotations.outlet_id          > master.outlets.id
+Ref: sales.invoices.outlet_id            > master.outlets.id
+Ref: sales.receipts.outlet_id            > master.outlets.id
+Ref: sales.foc_transactions.outlet_id    > master.outlets.id
+Ref: sales.swaps.outlet_id               > master.outlets.id
+
+// --- ke master.routes ---
+Ref: trip.trips.route_id > master.routes.id
+
+// --- ke stock.stock_locations ---
+Ref: trip.trips.van_location_id            > stock.stock_locations.id
+Ref: trip.stock_titips.source_location_id  > stock.stock_locations.id
+Ref: trip.stock_titips.titip_location_id   > stock.stock_locations.id
+
+// --- ke trip.trips ---
+Ref: stock.stock_opnames.trip_id     > trip.trips.id
+Ref: sales.activities.trip_id        > trip.trips.id
+Ref: sales.quotations.trip_id        > trip.trips.id
+Ref: sales.invoices.trip_id          > trip.trips.id
+Ref: sales.receipts.trip_id          > trip.trips.id
+Ref: sales.foc_transactions.trip_id  > trip.trips.id
+Ref: sales.swaps.trip_id             > trip.trips.id
+
+// --- ke sales.quotations ---
+Ref: sales.activity_stock_returns.quotation_id > sales.quotations.id
+
+// CATATAN: stock.stock_movements.ref_id dan reporting.audit_logs.entity_id
+// TIDAK dibuatkan relasi — keduanya polimorfik (menunjuk 12 / 6 tabel berbeda
+// tergantung ref_type / entity_type), dan satu garis ke salah satunya akan
+// menyesatkan pembaca diagram.
+
+
+// =====================================================================
+// TABLE GROUP — satu grup per schema/modul
+// =====================================================================
+
+TableGroup auth [note: 'Modul snack-auth — identitas & RBAC'] {
+  auth.roles
+  auth.permissions
+  auth.role_permissions
+  auth.users
+  auth.refresh_tokens
+}
+
+TableGroup platform [note: 'Modul snack-platform — infrastruktur lintas domain'] {
+  platform.idempotency_keys
+  platform.document_sequences
+}
+
+TableGroup master [note: 'Modul snack-master — master data'] {
+  master.categories
+  master.products
+  master.provinces
+  master.price_codes
+  master.price_code_items
+  master.outlets
+  master.routes
+  master.route_outlets
+}
+
+TableGroup stock [note: 'Modul snack-stock — stok & produksi'] {
+  stock.stock_locations
+  stock.production_batches
+  stock.stock_movements
+  stock.stock_balances
+  stock.stock_opnames
+  stock.stock_opname_items
+}
+
+TableGroup trip [note: 'Modul snack-trip — perjalanan van, cargo, titip, top-up'] {
+  trip.trips
+  trip.trip_van_loadings
+  trip.trip_van_loading_items
+  trip.trip_expenses
+  trip.trip_closures
+  trip.cargo_shipments
+  trip.cargo_shipment_items
+  trip.cargo_pickups
+  trip.cargo_pickup_items
+  trip.stock_titips
+  trip.stock_titip_items
+  trip.topup_requests
+  trip.topup_request_items
+}
+
+TableGroup sales [note: 'Modul snack-sales — kunjungan & dokumen penjualan'] {
+  sales.activities
+  sales.activity_photos
+  sales.activity_stock_returns
+  sales.balance_stock_photos
+  sales.quotations
+  sales.quotation_items
+  sales.quotation_photos
+  sales.invoices
+  sales.invoice_items
+  sales.receipts
+  sales.receipt_invoice_allocations
+  sales.receipt_evidences
+  sales.foc_transactions
+  sales.foc_items
+  sales.foc_photos
+  sales.swaps
+  sales.swap_items
+  sales.swap_photos
+}
+
+TableGroup notification [note: 'Modul snack-notification'] {
+  notification.notifications
+}
+
+TableGroup reporting [note: 'Modul snack-reporting — owner tools'] {
+  reporting.audit_logs
+  reporting.system_settings
+  reporting.bulk_imports
+}

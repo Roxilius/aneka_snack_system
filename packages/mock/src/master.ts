@@ -200,8 +200,6 @@ export const mockOutlets: Outlet[] = [
     longitude: 95.3238,
     status: "ACTIVE",
     createdAt: "2026-05-01T08:00:00",
-    approvedAt: "2026-05-01T09:00:00",
-    approvalNotes: "Verifikasi lapangan OK",
   },
   {
     id: IDS.outletMaju,
@@ -215,10 +213,11 @@ export const mockOutlets: Outlet[] = [
     priceCodeName: "Harga Eceran",
     contactPerson: "Pak Ucok",
     contactPhone: "+628111000222",
-    status: "PENDING_APPROVAL",
+    // Outlet yang didaftarkan SALES dari lapangan — sejak 2 Sep 2026 ia lahir ACTIVE,
+    // tanpa melewati persetujuan siapa pun. Yang tersisa dari asal-usulnya cuma satu:
+    // ia belum punya kode dari owner.
+    status: "ACTIVE",
     createdAt: "2026-05-20T08:00:00",
-    approvedAt: null,
-    approvalNotes: null,
   },
   {
     id: IDS.outletGrosir,
@@ -234,8 +233,6 @@ export const mockOutlets: Outlet[] = [
     contactPhone: "+628126677001",
     status: "ACTIVE",
     createdAt: "2026-03-12T08:00:00",
-    approvedAt: "2026-03-12T10:00:00",
-    approvalNotes: null,
   },
   {
     id: IDS.outletAmbun,
@@ -253,8 +250,6 @@ export const mockOutlets: Outlet[] = [
     contactPhone: "+628126677002",
     status: "ACTIVE",
     createdAt: "2026-07-03T08:00:00",
-    approvedAt: "2026-07-03T09:00:00",
-    approvalNotes: null,
   },
 ];
 
@@ -504,9 +499,8 @@ const WAREHOUSE_PERMISSIONS = [
 
 /**
  * V003:85-97 + :142-145 — alur penjualan lapangan. Yang khas dan sengaja:
- * `outlet:create` ADA (outlet buatan sales lahir `PENDING_APPROVAL` menunggu owner —
- * tanpa ini aturan status-menurut-role mustahil diuji di mode mock, sebab tak ada peran
- * non-owner yang bisa membuat outlet); `price_code:*` TIDAK ADA (sync/pull mengirim harga yang sudah diratakan server).
+ * `outlet:create` ADA (outlet buatan sales lahir langsung `ACTIVE` sejak persetujuan
+ * dicabut 2 Sep 2026); `price_code:*` TIDAK ADA (sync/pull mengirim harga yang sudah diratakan server).
  * V003:196-203 + :210-213 menambah sisi LAPANGAN logistik dan `stock:view` untuk
  * membaca sisa muatan van.
  */
@@ -522,8 +516,11 @@ const SALES_PERMISSIONS = [
   "quotation:create",
   "balance_stock:create",
   "balance_stock:read",
+  // §11.5 (29 Agu 2026) — tukar barang yang uangnya sudah masuk. Keluarga sendiri, bukan
+  // menumpang `quotation:create`.
+  "swap:create",
+  "swap:read",
   "receipt:create",
-  "walk_in_sale:create",
   "expense:create",
   "dashboard:view_sales",
   "notification:read",

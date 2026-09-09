@@ -20,6 +20,7 @@ export const outboxEntitySchema = z.enum([
   "CARGO_PICKUP",
   "ACTIVITY",
   "BALANCE_STOCK",
+  "SWAP",
   "QUOTATION",
   "RECEIPT",
   "EXPENSE",
@@ -71,6 +72,13 @@ export type OutboxItem = z.infer<typeof outboxItemSchema>;
  *    di-balance (J10); dikirim terbalik, stock in slip yang SAH di lapangan ditolak 422
  *    hanya karena balance-nya masih mengantre di belakangnya — penolakan yang tak bisa
  *    diperbaiki dari mana pun, sebab urutan di lapangan sudah benar.
+ * 5. **`SWAP` mendahului `QUOTATION`** (29 Agu 2026, keputusan pemilik proyek), dan ini
+ *    kembali ke aturan 1: swap MENGEMBALIKAN barang lama ke van sebelum menyerahkan
+ *    penggantinya, jadi slip yang mengantre di belakangnya punya stok lebih banyak untuk
+ *    dipakai. Dikirim sesudah slip, van bisa kehabisan — dan yang ditolak
+ *    `STOCK_INSUFFICIENT` justru dokumen yang MENAGIH, sementara yang nol uang lolos.
+ *    Di lapangan urutannya memang terbalik (slip dulu, swap kemudian); urutan di sini
+ *    mengikuti aliran STOK, bukan urutan ketukan.
  */
 export const OUTBOX_PUSH_ORDER: OutboxEntity[] = [
   "OUTLET",
@@ -78,6 +86,7 @@ export const OUTBOX_PUSH_ORDER: OutboxEntity[] = [
   "CARGO_PICKUP",
   "ACTIVITY",
   "BALANCE_STOCK",
+  "SWAP",
   "QUOTATION",
   "RECEIPT",
   "EXPENSE",
@@ -132,6 +141,13 @@ export const OUTBOX_PHOTO_FIELDS: Partial<
    */
   QUOTATION: { kind: "QUOTATION", paths: ["photoUrls"] },
   BALANCE_STOCK: { kind: "BALANCE", paths: ["photoUrls"] },
+  /**
+   * Swap, 29 Agu 2026 — fotonya WAJIB, satu-satunya di peta ini selain FOC berisi barang.
+   *
+   * Swap tak menyentuh uang sama sekali, jadi tak ada satu pun angka yang bisa membantahnya
+   * kelak; fotonya adalah satu-satunya bukti bahwa barang yang ditukar memang ada.
+   */
+  SWAP: { kind: "SWAP", paths: ["photoUrls"] },
   /** Struk biaya hanya satu, jadi field-nya string tunggal — bukan larik berisi satu. */
   EXPENSE: { kind: "EXPENSE", paths: ["photoUrl"] },
 };
@@ -313,6 +329,32 @@ export function stockDeltasOf(entity: OutboxEntity, payload: unknown): OutboxSto
           : [{ productId: item.productId, condition, delta: nilai }];
       }),
     );
+  }
+
+  if (entity === "SWAP") {
+    /*
+     * SATU-SATUNYA entity yang menggeser saldo ke DUA arah dari satu baris: barang lama MASUK
+     * van dengan kondisi returnya, barang baru KELUAR sebagai GOOD.
+     *
+     * Melipatnya jadi satu angka bersih menghasilkan nol pada kasus yang paling lazim — tukar
+     * GOOD dengan GOOD — dan van yang menerima 10 pcs rusak lalu menyerahkan 10 pcs bagus akan
+     * tampak tidak bergerak sama sekali.
+     *
+     * Kondisi yang tak dikenali membuang SELURUH barisnya, termasuk sisi keluarnya: keduanya
+     * berasal dari baris yang sama, dan menyimpan separuhnya berarti mengurangi van tanpa
+     * pernah menambahnya kembali. Menjadikannya GOOD lebih buruk lagi — barang rusak masuk ke
+     * stok jualan, dan slip berikutnya akan menawarkannya.
+     */
+    return baris(payload["items"]).flatMap((item) => {
+      const nilai = qty(item, "qty");
+      const condition = item["returnedCondition"];
+      if (nilai === null || nilai === 0) return [];
+      if (condition !== "GOOD" && condition !== "OBBF" && condition !== "SPOILED") return [];
+      return [
+        { productId: item.productId, condition, delta: nilai },
+        { productId: item.productId, condition: "GOOD" as const, delta: -nilai },
+      ];
+    });
   }
 
   if (entity === "CHECKOUT") {

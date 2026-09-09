@@ -31,11 +31,22 @@ export function PaymentForm({
   value,
   onChange,
   disabled = false,
+  walkIn = false,
 }: {
   invoices: Invoice[];
   value: PaymentDraft;
   onChange: (next: PaymentDraft) => void;
   disabled?: boolean;
+  /**
+   * Penjualan di depan van (26 Agu 2026) — pemilih tagihan HILANG di sini.
+   *
+   * Bukan disembunyikan demi kerapian: walk-in hanya punya SATU tagihan, yaitu tagihan
+   * penjualan itu sendiri, dan pemilih yang menawarkan satu kotak centang menuntut ketukan
+   * yang jawabannya sudah pasti — di depan pembeli yang sedang menunggu kembaliannya. Yang
+   * menggantikannya adalah baris keterangan yang MENYEBUT angka yang harus diterima, sebab
+   * itulah satu-satunya hal yang benar-benar dibaca sales di sana.
+   */
+  walkIn?: boolean;
 }) {
   const cash = parseCurrency(value.cashAmount);
   const transfer = parseCurrency(value.transferAmount);
@@ -80,8 +91,12 @@ export function PaymentForm({
     <View className="gap-4">
       <View className="gap-2">
         <SectionTitle
-          judul="Tagihan yang dibayar"
-          keterangan="Boleh lebih dari satu. Uangnya dibagikan ke tagihan tertua lebih dulu."
+          judul={walkIn ? "Yang harus dibayar" : "Tagihan yang dibayar"}
+          keterangan={
+            walkIn
+              ? "Penjualan di van wajib dibayar lunas sekaligus — sisanya tidak bisa ditagih belakangan."
+              : "Boleh lebih dari satu. Uangnya dibagikan ke tagihan tertua lebih dulu."
+          }
         />
         {invoices.length === 0 ? (
           /*
@@ -91,8 +106,31 @@ export function PaymentForm({
           <EmptyState
             icon="check-circle"
             tone="success"
-            pesan="Tidak ada tagihan beredar di outlet ini. Semua sudah lunas."
+            pesan={
+              walkIn
+                ? "Penjualan ini sudah lunas — tidak ada lagi yang perlu diterima."
+                : "Tidak ada tagihan beredar di outlet ini. Semua sudah lunas."
+            }
           />
+        ) : walkIn ? (
+          /*
+           * Satu baris keterangan, bukan pemilih: tagihannya sudah pasti yang ini. `docNo`
+           * dipajang apa adanya — kosong pada tagihan yang lahir tanpa sinyal, dan layar
+           * MENGATAKANNYA alih-alih mengarang nomor yang akan dibacakan ke pembeli lalu tidak
+           * cocok dengan apa pun di kantor.
+           */
+          <Card>
+            {invoices.map((invoice) => (
+              <View key={invoice.id} className="flex-row items-center justify-between gap-3">
+                <Text size="sm" className="text-muted-foreground">
+                  {invoice.docNo || "Tagihan belum bernomor"}
+                </Text>
+                <Text size="lg" className="font-bold text-foreground">
+                  {formatCurrency(invoice.outstandingAmount ?? 0)}
+                </Text>
+              </View>
+            ))}
+          </Card>
         ) : (
           <InvoicePicker
             invoices={invoices}

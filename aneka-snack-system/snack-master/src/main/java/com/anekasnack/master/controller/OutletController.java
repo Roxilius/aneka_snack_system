@@ -1,7 +1,6 @@
 package com.anekasnack.master.controller;
 
 import com.anekasnack.master.entity.OutletStatus;
-import com.anekasnack.master.model.ApproveOutletRequest;
 import com.anekasnack.master.model.OutletRequest;
 import com.anekasnack.master.model.OutletResponse;
 import com.anekasnack.master.service.OutletService;
@@ -31,8 +30,9 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.UUID;
 
 /**
- * Endpoint outlet (API_CONTRACT §4.5). Status outlet baru ditentukan role
- * pembuat: OWNER → ACTIVE, selain itu → PENDING_APPROVAL (FR-MD-04).
+ * Endpoint outlet (API_CONTRACT §4.5). Outlet baru selalu lahir {@code ACTIVE} — siapa pun
+ * pembuatnya — sejak persetujuan owner dicabut 2 Sep 2026
+ * ({@link com.anekasnack.master.entity.OutletStatus}).
  */
 @Slf4j
 @RestController
@@ -40,6 +40,13 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class OutletController {
 
+    /**
+     * Satu-satunya tempat di repo yang bergantung pada NAMA peran, bukan izin.
+     *
+     * <p>Dulu ia memutuskan status outlet baru; sejak persetujuan dicabut ia hanya
+     * memutuskan apakah owner perlu DIKABARI. Mengabari seseorang tentang perbuatannya
+     * sendiri hanya melatihnya mengabaikan notifikasi.</p>
+     */
     private static final String ROLE_OWNER = "ROLE_OWNER";
 
     private final OutletService outletService;
@@ -52,15 +59,6 @@ public class OutletController {
             @RequestParam(required = false) UUID provinceId,
             @ParameterObject @PageableDefault(size = 20) Pageable pageable, HttpServletRequest http) {
         return ApiResponse.ok(outletService.list(status, search, provinceId, pageable),
-                "Operation successful", http.getRequestURI());
-    }
-
-    /** Dideklarasikan sebelum pola /{id} agar tidak tertelan path variable. */
-    @GetMapping("/pending-approval")
-    @PreAuthorize("hasAuthority('outlet:approve')")
-    public ApiResponse<PageResponse<OutletResponse>> pendingApproval(
-            @ParameterObject @PageableDefault(size = 20) Pageable pageable, HttpServletRequest http) {
-        return ApiResponse.ok(outletService.pendingApproval(pageable),
                 "Operation successful", http.getRequestURI());
     }
 
@@ -83,19 +81,6 @@ public class OutletController {
                 .anyMatch(a -> ROLE_OWNER.equals(a.getAuthority()));
         return ApiResponse.created(outletService.create(request, userId, isOwner),
                 "Outlet berhasil dibuat", http.getRequestURI());
-    }
-
-    /** Body opsional; {@code notes} disimpan ke approval_notes (API_CONTRACT §4.5). */
-    @PostMapping("/{id}/approve")
-    @PreAuthorize("hasAuthority('outlet:approve')")
-    public ApiResponse<OutletResponse> approve(@PathVariable UUID id,
-                                               @RequestBody(required = false) ApproveOutletRequest request,
-                                               Authentication authentication,
-                                               HttpServletRequest http) {
-        UUID approverUserId = UUID.fromString(authentication.getName());
-        String notes = request == null ? null : request.notes();
-        return ApiResponse.ok(outletService.approve(id, approverUserId, notes),
-                "Outlet berhasil di-approve", http.getRequestURI());
     }
 
     @PutMapping("/{id}")

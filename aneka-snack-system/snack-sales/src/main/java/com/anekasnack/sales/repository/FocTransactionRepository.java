@@ -27,9 +27,19 @@ public interface FocTransactionRepository extends JpaRepository<FocTransaction, 
      * memang membawa SELURUH dokumen trip berjalan, bukan sehalaman — perangkat yang menerima
      * separuh riwayat tak punya cara mengetahui bahwa separuhnya hilang.</p>
      *
-     * <p>Urut {@code givenAt asc} supaya dokumen tidak bertukar tempat antar-sinkron.</p>
+     * <p><b>Yang DIBATALKAN tidak ikut</b> (§7.4, 1 Sep 2026), dan itu cukup untuk
+     * menghapusnya dari perangkat: muatan sinkron adalah potret PENUH trip berjalan, jadi
+     * dokumen yang absen dari paket akan hilang sendiri dari cache saat paketnya dipasang.
+     * Kunjungannya sendiri TETAP dikirim berstatus {@code CANCELED} (§7.5), sehingga sales
+     * melihat kunjungan yang batal — bukan kunjungan yang dokumennya raib tanpa keterangan.</p>
      */
-    List<FocTransaction> findByTripIdOrderByGivenAtAsc(UUID tripId);
+    @Query("""
+            select f from FocTransaction f
+            where f.tripId = :tripId
+              and f.canceledAt is null
+            order by f.givenAt asc
+            """)
+    List<FocTransaction> findByTripIdOrderByGivenAtAsc(@Param("tripId") UUID tripId);
 
     /**
      * Daftar berfilter — SELURUH filternya opsional, termasuk lingkupnya.
@@ -124,8 +134,11 @@ public interface FocTransactionRepository extends JpaRepository<FocTransaction, 
      * yang muncul di sisi kiri {@code is null} yang butuh cast itu memang tidak ada.
      * Penyaringnya {@code given_at}, stempel waktu dokumen itu sendiri.</p>
      *
-     * <p>FOC tidak punya status batal, jadi tak ada yang perlu dikecualikan seperti
-     * {@code VOID} pada invoice. Trip tanpa FOC cukup ABSEN dari hasil.</p>
+     * <p><b>Yang DIBATALKAN dikecualikan sejak 1 Sep 2026.</b> Catatan lama di sini berbunyi
+     * "FOC tidak punya status batal, jadi tak ada yang perlu dikecualikan"; pembatalan
+     * kunjungan (§7.4) mencabutnya. FOC yang batal barangnya sudah ditarik kembali ke van,
+     * jadi menghitungnya membebani penilaian sales dengan barang gratis yang tak pernah
+     * benar-benar diberikan. Trip tanpa FOC cukup ABSEN dari hasil.</p>
      */
     @Query("""
             select new com.anekasnack.sales.repository.TripFocTotal(
@@ -134,6 +147,7 @@ public interface FocTransactionRepository extends JpaRepository<FocTransaction, 
             where f.tripId in :tripIds
               and f.givenAt >= :from
               and f.givenAt < :to
+              and f.canceledAt is null
             group by f.tripId
             """)
     List<TripFocTotal> sumByTripsBetween(@Param("tripIds") Collection<UUID> tripIds,
@@ -166,4 +180,93 @@ public interface FocTransactionRepository extends JpaRepository<FocTransaction, 
                                            @Param("from") LocalDateTime from,
                                            @Param("to") LocalDateTime to,
                                            Pageable pageable);
+
+    /**
+     * Seluruh FOC sebuah kunjungan — bahan pembatalan (§7.4).
+     *
+     * <p>Sengaja bukan {@link #search}: pembatalan butuh seluruh barisnya sekaligus, dan
+     * halaman kedua yang terlewat berarti barang gratis yang tak ikut ditarik kembali ke van
+     * sementara kunjungannya sudah dinyatakan batal.</p>
+     *
+     * <p>Yang sudah batal IKUT terjaring — penyaringnya di service, yang memang harus bisa
+     * membedakan "tak ada FOC" dari "FOC-nya sudah dibatalkan sebelumnya".</p>
+     */
+    @Query("select f from FocTransaction f where f.activity.id = :activityId")
+    List<FocTransaction> findByActivityId(@Param("activityId") UUID activityId);
+
+    /**
+     * Transaksi FOC pada {@code [from, to)} untuk ekspor Laporan FOC (UC-O-26 §19),
+     * terlama dulu.
+     *
+     * <p><b>FOC yang DIBATALKAN IKUT</b> — menyimpang dari {@link #search} yang melayani
+     * layar owner. Bedanya disengaja: layar menjawab "apa yang berlaku sekarang",
+     * sedangkan berkas ini menjawab "apa yang pernah terjadi", dan nomor dokumen yang
+     * bolong harus bisa dijelaskan ke pemeriksa. Perakit berkas WAJIB memajang kolom
+     * {@code canceledAt}; baris batal yang tak bertanda akan dijumlahkan pembacanya
+     * sebagai barang yang benar-benar diberikan.
+     *
+     * <p>Batas atas EKSKLUSIF dan urutan MENAIK — alasan yang sama seperti
+     * {@code InvoiceRepository.searchForExport}.
+     */
+    @Query("""
+            select f from FocTransaction f
+            where f.givenAt >= :from
+              and f.givenAt < :to
+              and (:outletId is null or f.outletId = :outletId)
+              and (:reason is null or f.reason = :reason)
+            order by f.givenAt asc
+            """)
+    List<FocTransaction> searchForExport(@Param("from") LocalDateTime from,
+                                         @Param("to") LocalDateTime to,
+                                         @Param("outletId") UUID outletId,
+                                         @Param("reason") FocReason reason,
+                                         Pageable pageable);
+
+    /**
+     * Rekap FOC atas SELURUH hasil saringan, dengan pembatalan DIPISAH.
+     *
+     * <p>{@code canceledValue} tidak dikurangkan dari {@code totalValue}: pembaca yang
+     * hanya melihat angka bersih tak bisa membedakan bulan tanpa pembatalan dari bulan
+     * yang pembatalannya persis sebesar tambahannya.
+     *
+     * <p>Penyaringnya WAJIB tetap identik dengan {@link #searchForExport}.
+     */
+    @Query("""
+            select new com.anekasnack.sales.repository.FocExportTotal(
+                       count(f),
+                       coalesce(sum(f.totalValue), 0L),
+                       coalesce(sum(case when f.canceledAt is not null then 1L else 0L end), 0L),
+                       coalesce(sum(case when f.canceledAt is not null then f.totalValue else 0L end), 0L))
+            from FocTransaction f
+            where f.givenAt >= :from
+              and f.givenAt < :to
+              and (:outletId is null or f.outletId = :outletId)
+              and (:reason is null or f.reason = :reason)
+            """)
+    FocExportTotal sumForExport(@Param("from") LocalDateTime from,
+                                @Param("to") LocalDateTime to,
+                                @Param("outletId") UUID outletId,
+                                @Param("reason") FocReason reason);
+
+    /**
+     * Pecahan rekap FOC per alasan, atas saringan yang SAMA dengan {@link #sumForExport}.
+     *
+     * <p>Alasan tanpa satu pun FOC TIDAK muncul sebagai baris ({@code group by}) —
+     * rekapnya memang PARSIAL, aturan yang sama dengan {@link #sumByReason}. Mengisinya
+     * nol memberi kesan pernah ada padahal tidak.
+     */
+    @Query("""
+            select new com.anekasnack.sales.repository.FocReasonTotal(
+                       f.reason, coalesce(sum(f.totalValue), 0L), count(f))
+            from FocTransaction f
+            where f.givenAt >= :from
+              and f.givenAt < :to
+              and (:outletId is null or f.outletId = :outletId)
+              and (:reason is null or f.reason = :reason)
+            group by f.reason
+            """)
+    List<FocReasonTotal> sumByReasonForExport(@Param("from") LocalDateTime from,
+                                              @Param("to") LocalDateTime to,
+                                              @Param("outletId") UUID outletId,
+                                              @Param("reason") FocReason reason);
 }

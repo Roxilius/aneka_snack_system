@@ -43,11 +43,13 @@ import { navigasiKeOutlet, punyaKoordinat, punyaNomor, telponOutlet } from "../o
  * dua chip bersebelahan yang isinya beda jenis membuat keduanya harus dibaca dua kali.
  *
  * Yang `ACTIVE` tidak menyebut apa pun: itu keadaan normal, dan menuliskannya di setiap
- * baris membuat kata yang penting (outlet yang belum disetujui kantor) tenggelam di antara
- * belasan kata yang tidak penting.
+ * baris membuat kata yang penting tenggelam di antara belasan kata yang tidak penting.
+ *
+ * Sejak persetujuan outlet dicabut (2 Sep 2026) hanya tersisa SATU keadaan yang layak
+ * disebut. Petanya tetap berbentuk `Partial<Record<…>>` — bukan diratakan jadi satu
+ * `if` — supaya keadaan berikutnya yang perlu disebut cukup ditambahkan barisnya.
  */
 const CATATAN_STATUS: Partial<Record<Outlet["status"], string>> = {
-  PENDING_APPROVAL: "menunggu persetujuan kantor",
   INACTIVE: "outlet nonaktif",
 };
 

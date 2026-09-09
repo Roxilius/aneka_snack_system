@@ -50,3 +50,13 @@ export function buildTripPanelHref(
 ): string {
   return withPanel(buildTripsHref(current, { page: current.page }, pathname), panel);
 }
+
+/**
+ * Tautan ke layar pemantauan trip (UC-O-18b).
+ *
+ * Di `features/owner/trips/params.ts`, BUKAN di `shared/lib/trip-params.ts`: layar gudang
+ * tidak punya halaman ini, dan menaruh tautannya di lapisan bersama akan menawarkannya ke
+ * area yang rutenya memang tidak ada.
+ */
+export const tripMonitorHref = (tripId: string): string =>
+  `/owner/trips/${tripId}/live-monitor`;

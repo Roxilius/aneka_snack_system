@@ -6,7 +6,7 @@ import java.util.UUID;
 /**
  * Potret outlet untuk modul lain — record standalone, tidak membocorkan
  * entity JPA. {@code status} berupa String nama enum
- * ({@code PENDING_APPROVAL} / {@code ACTIVE} / {@code INACTIVE}) karena
+ * ({@code ACTIVE} / {@code INACTIVE}) karena
  * enum aslinya milik modul impl master.
  *
  * <p><b>Diperlebar 15 Agu 2026 (ADITIF) untuk {@code GET /sync/pull} (§15.1).</b>

@@ -170,6 +170,18 @@ export function TripScreen({
                   Badge-nya mencacah OUTLET, bukan tagihan: yang diputuskan sales saat
                   membuka menu ini adalah "ke siapa saya harus menagih", dan jumlah lembar
                   tagihannya baru berarti sesudah outletnya dipilih. */}
+              {/* Outlet baru TIDAK dimatikan saat trip masih `PLANNED`, aturan yang sama
+                  dengan Rencana kunjungan: `POST /outlets` tak menuntut trip, dan kedai yang
+                  belum terdaftar bisa ditemukan kapan saja. Yang berbeda saat trip belum
+                  berjalan hanya satu — outletnya belum menempel ke rencana kunjungan mana
+                  pun, dan layarnya yang mengatakan itu. */}
+              <Aksi
+                href="/trip/outlet-baru"
+                icon="home"
+                tone="info"
+                label="Outlet baru"
+                keterangan="Daftarkan kedai yang belum ada di sistem"
+              />
               <Aksi
                 href="/trip/payments"
                 icon="credit-card"

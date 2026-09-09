@@ -4,6 +4,7 @@ import {
   ClipboardList,
   FileText,
   Inbox,
+  KeyRound,
   LayoutDashboard,
   Layers,
   Medal,
@@ -38,6 +39,9 @@ export const NAV_ICONS: Record<NavIcon, LucideIcon> = {
   performance: Medal,
   forecast: TrendingUp,
   user: Users,
+  // Kunci, bukan perisai: `ShieldCheck` sudah dipakai Audit Log dua baris di bawahnya,
+  // dan dua entri menu berikon sama terbaca sebagai satu layar yang tertulis dua kali.
+  role: KeyRound,
   audit: ShieldCheck,
   settings: Settings2,
   master: Boxes,

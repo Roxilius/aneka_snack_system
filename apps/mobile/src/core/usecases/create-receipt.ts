@@ -1,6 +1,6 @@
 import { allocateReceiptFifo } from "@anekasnack/calc";
 import { createReceiptPayloadSchema } from "@anekasnack/contracts";
-import type { Receipt, ReceiptAllocation } from "@anekasnack/types";
+import type { Invoice, Receipt, ReceiptAllocation } from "@anekasnack/types";
 import { pesanValidasi, type PetaLabelField } from "../validation";
 import { enqueueMutation } from "./enqueue-mutation";
 import { FieldMutationError } from "./record-expense";
@@ -35,9 +35,15 @@ import type { CreateQuotationDeps } from "./create-quotation";
 export type CreateReceiptDeps = CreateQuotationDeps;
 
 export interface CreateReceiptInput {
-  /** Kosong = ditagih di luar kunjungan (menu pembayaran tingkat trip). */
+  /**
+   * Kosong = ditagih di luar kunjungan (menu pembayaran tingkat trip).
+   *
+   * WAJIB pada penerimaan WALK-IN: tagihannya tak beroutlet, jadi kunjungan inilah
+   * satu-satunya yang bisa menerangkan uang ini milik penjualan yang mana.
+   */
   activityId?: string | null;
-  outletId: string;
+  /** `null` = penerimaan WALK-IN — pembeli perorangan di depan van tak punya outlet. */
+  outletId: string | null;
   selectedInvoiceIds: string[];
   cashAmount: number;
   transferAmount: number;
@@ -78,12 +84,36 @@ export function createReceipt(deps: CreateReceiptDeps, input: CreateReceiptInput
    * di jalur ini. Yang tidak boleh adalah kunjungan yang disebut tapi sudah ditutup: server
    * menolaknya, dan penolakan yang datang belakangan tak bisa diperbaiki dari mana pun.
    */
+  /**
+   * Dari mana daftar tagihan beredar dibaca — dan itu keputusan, bukan detail.
+   *
+   * Dua sumber, dan yang menentukan BUKAN ada-tidaknya outlet melainkan JENIS kunjungannya:
+   * walk-in menelusuri rantai `activity → slip → tagihan` (tagihannya tak beroutlet, jadi tak
+   * ada sisi kedua untuk mencocokkannya), sedangkan penerimaan dari outlet membaca seluruh
+   * tagihan beredar toko itu.
+   *
+   * Berbentuk fungsi supaya narrowing `activityId`/`outletId` yang sudah dipastikan di sini
+   * ikut terbawa — dan tidak perlu ditegaskan ulang dengan `!` di bawah, yang justru
+   * menghilangkan pemeriksaan yang baru saja dilakukan.
+   */
+  let tagihanBeredar: () => Invoice[];
   if (input.activityId) {
-    const visit = cache.findActivity(input.activityId);
+    const activityId = input.activityId;
+    const visit = cache.findActivity(activityId);
     if (!visit) {
       throw new FieldMutationError("Kunjungan tidak ditemukan di perangkat ini.");
     }
-    if (visit.outletId !== input.outletId) {
+    const outletId = input.outletId;
+    tagihanBeredar =
+      visit.kind === "WALK_IN"
+        ? () => cache.listOutstandingWalkInInvoices(activityId)
+        : () => cache.listOutstandingInvoices(outletId ?? "");
+    /*
+     * `?? null` di kedua sisi: kunjungan walk-in ber-`outletId` null, dan pembandingan
+     * `undefined !== null` akan menolak justru bentuk yang benar. Yang dijaga tetap sama —
+     * kuitansi tidak boleh mengaku milik kunjungan yang outletnya berbeda.
+     */
+    if ((visit.outletId ?? null) !== (input.outletId ?? null)) {
       throw new FieldMutationError("Kunjungan ini bukan milik outlet yang membayar.");
     }
     if (visit.status !== "STARTED" || visit.serviceType !== "NORMAL") {
@@ -91,6 +121,16 @@ export function createReceipt(deps: CreateReceiptDeps, input: CreateReceiptInput
         "Kunjungan ini sudah ditutup; pembayarannya dicatat lewat menu Pembayaran.",
       );
     }
+  } else {
+    /*
+     * Tanpa outlet DAN tanpa kunjungan, uang ini tak bisa ditautkan ke apa pun: seluruh
+     * tagihan walk-in ber-`outletId` null, jadi tak ada sisi kedua yang bisa mencocokkannya.
+     */
+    if (!input.outletId) {
+      throw new FieldMutationError("Pembayaran di van wajib menyebut penjualannya.");
+    }
+    const outletId = input.outletId;
+    tagihanBeredar = () => cache.listOutstandingInvoices(outletId);
   }
 
   if (input.selectedInvoiceIds.length === 0) {
@@ -103,7 +143,7 @@ export function createReceipt(deps: CreateReceiptDeps, input: CreateReceiptInput
    * lunas — dan justru itulah yang akan salah bila angkanya datang dari daftar yang
    * kebetulan sudah usang di layar.
    */
-  const outstandingInvoices = cache.listOutstandingInvoices(input.outletId);
+  const outstandingInvoices = tagihanBeredar();
   const selected = input.selectedInvoiceIds.map((invoiceId) => {
     const invoice = outstandingInvoices.find((row) => row.id === invoiceId);
     if (!invoice) {
@@ -127,6 +167,20 @@ export function createReceipt(deps: CreateReceiptDeps, input: CreateReceiptInput
      */
     throw new FieldMutationError(
       "Jumlah pembayaran melebihi sisa tagihan yang dipilih. Pilih tagihan lain atau kurangi nominalnya.",
+    );
+  }
+  /*
+   * Walk-in wajib dibayar LUNAS sekaligus (W8). Piutang melekat pada outlet, dan pembeli
+   * perorangan tidak meninggalkan alamat untuk didatangi lagi — sisa yang tak terbayar di
+   * sini adalah uang yang tak akan pernah tertagih oleh siapa pun. Pagar di atas sudah
+   * menjamin `total ≤ Σ sisa`; yang dituntut di sini adalah SAMA DENGAN.
+   *
+   * Server menolaknya juga (`WALK_IN_PAYMENT_MISMATCH`), tetapi penolakan yang datang lima
+   * percobaan kemudian tiba setelah uangnya diterima dan pembelinya pergi.
+   */
+  if (!input.outletId && total !== remaining) {
+    throw new FieldMutationError(
+      "Penjualan di van wajib dibayar lunas sekaligus — sisanya tidak bisa ditagih belakangan.",
     );
   }
 
@@ -211,7 +265,9 @@ export function createReceipt(deps: CreateReceiptDeps, input: CreateReceiptInput
     activityId: payload.activityId,
     outletId: input.outletId,
     tripId: current.id,
-    isWalkIn: false,
+    // Diturunkan dari ada-tidaknya outlet, bukan diterima dari layar: kuitansi walk-in
+    // adalah kuitansi yang tak menempel pada toko mana pun, dan itu satu-satunya bedanya.
+    isWalkIn: !input.outletId,
     totalAmount: total,
     cashAmount: input.cashAmount,
     transferAmount: input.transferAmount,

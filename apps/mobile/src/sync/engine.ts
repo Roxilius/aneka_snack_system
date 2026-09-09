@@ -2,7 +2,8 @@ import { env } from "@/src/config/env";
 import { pushOutboxDeps } from "@/src/core/container";
 import { pushOutbox as pushOutboxUseCase } from "@/src/core/usecases/push-outbox";
 import type { PushOutboxResult } from "@/src/core/types";
-import { visitDraftsDao } from "@/src/db/dao";
+import { documentIdOf } from "@anekasnack/contracts";
+import { outboxDao, outletsDao, visitDraftsDao } from "@/src/db/dao";
 import { refreshPhotoCache } from "./photo-cache";
 import { pullFromServer } from "./pull";
 
@@ -91,6 +92,40 @@ function sapuDrafLama(): void {
     visitDraftsDao.sweepOlderThan(batas.toISOString());
   } catch (err) {
     console.warn("[sync] sapu draf gagal:", err);
+  }
+  sapuOutletTerlantar();
+}
+
+/**
+ * Buang baris outlet LOKAL yang tak lagi punya entri antrean maupun jawaban server.
+ *
+ * Outlet yang didaftarkan sales (UC-S-05) hidup sebagai baris `synced = false` sampai
+ * `/sync/pull` mengembalikannya — dan itu terjadi karena server menyisipkannya ke rute trip
+ * berjalan. Outlet yang didaftarkan DI LUAR trip tidak menempel rute mana pun, jadi ia tak
+ * pernah kembali dari pull sementara pagar `synced = false` di `outletsDao.replaceAll`
+ * membuatnya kebal sapuan potret. Tanpa penyapu ini ia menetap selamanya sebagai outlet
+ * yang selalu bertanda "belum tersinkron" padahal kantor sudah lama mengenalnya.
+ *
+ * <b>Syaratnya DUA, dan keduanya wajib.</b> Entri antreannya sudah tidak ada — outlet yang
+ * masih menunggu kirim jelas belum boleh dibuang — DAN barisnya sudah berumur, sebab entri
+ * yang baru saja terkirim sukses juga tak punya entri lagi, dan menyapunya seketika berarti
+ * membuang outlet tepat di antara pengiriman dan sinkron berikutnya.
+ *
+ * Ambangnya sama dengan draf: yang berumur seminggu sudah pasti bukan pekerjaan hari ini.
+ */
+function sapuOutletTerlantar(): void {
+  try {
+    const batas = new Date(Date.now() - UMUR_DRAF_HARI * 24 * 60 * 60 * 1000);
+    const mengantre = new Set(
+      outboxDao.listAll().flatMap((entry) => {
+        if (entry.entity !== "OUTLET") return [];
+        const id = documentIdOf(entry.payload);
+        return id ? [id] : [];
+      }),
+    );
+    outletsDao.sweepLocalOlderThan(batas.toISOString(), mengantre);
+  } catch (err) {
+    console.warn("[sync] sapu outlet lokal gagal:", err);
   }
 }
 

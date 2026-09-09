@@ -7,6 +7,7 @@ import {
   ACTIVITY_KINDS,
   ACTIVITY_SERVICE_TYPES,
   ACTIVITY_STATUSES,
+  AUDIT_ACTIONS,
   CARGO_STATUSES,
   EXPENSE_CATEGORIES,
   FOC_REASONS,
@@ -20,6 +21,11 @@ import {
   QUOTATION_STATUSES,
   RECEIPT_STATUSES,
   RECEIVABLE_AGING_STATUSES,
+  REPORT_EXPORT_STATUSES,
+  REPORT_FORMATS,
+  REPORT_TYPES,
+  SETTING_CATEGORIES,
+  SETTING_VALUE_TYPES,
   STOCK_CONDITIONS,
   STOCK_LOCATION_TYPES,
   TITIP_PLACE_TYPES,
@@ -172,31 +178,38 @@ export const officeReceiptCreateSchema = z
   });
 export type OfficeReceiptCreate = z.infer<typeof officeReceiptCreateSchema>;
 
-// ── Walk-in sale (§10.1) ─────────────────────────────────────────────────────
-export const walkInSaleCreateSchema = z
-  .object({
-    tripId: uuidSchema,
-    activityId: uuidSchema.nullish(),
-    customerName: z.string().optional(),
-    customerPhone: z.string().optional(),
-    items: z.array(lineItemInputSchema).min(1),
-    cashAmount: rupiahSchema.default(0),
-    transferAmount: rupiahSchema.default(0),
-    transferRef: z.string().optional(),
-    evidenceUrls: z.array(z.string().url()).optional(),
-  })
-  .refine(
-    (v) => {
-      const total = v.items.reduce((a, it) => a + it.qty * it.unitPrice, 0);
-      return v.cashAmount + v.transferAmount === total;
-    },
-    { message: "Walk-in wajib full payment", path: ["cashAmount"] },
-  );
-export type WalkInSaleCreate = z.infer<typeof walkInSaleCreateSchema>;
+/*
+ * ── Walk-in sale (§10.1) — `walkInSaleCreateSchema` DIHAPUS 26 Agu 2026 ──────
+ *
+ * Endpoint yang dilayaninya dicabut dari kontrak: penjualan walk-in bukan lagi transaksi
+ * satu-tembak melainkan KUNJUNGAN ber-`kind = WALK_IN` yang memakai rantai dokumen yang sama
+ * dengan kunjungan outlet — `checkInPayloadSchema` → `createQuotationPayloadSchema` →
+ * `createReceiptPayloadSchema` → `checkoutPayloadSchema`. Membiarkan skema ini berdiri
+ * berarti kontrak boundary yang menjanjikan jalur yang tidak ada, dan skema semacam itu akan
+ * dipakai suatu hari oleh layar yang mengira endpoint-nya masih hidup.
+ *
+ * Yang hilang bersamanya dan TIDAK hilang dari sistem: aturan "walk-in wajib full payment".
+ * Ia pindah ke tempat yang benar — server (`WALK_IN_PAYMENT_MISMATCH` pada `POST /receipts`,
+ * `WALK_IN_NOT_SETTLED` pada `POST /checkout`) dan layar pembayaran mobile.
+ */
 
 // ── Koleksi read (dipakai validasi /sync/pull, §15.1) ────────────────────────
 /** Data referensi baca-saja — lihat catatan pada `Province` (@anekasnack/types). */
 export const provinceSchema = z.object({
+  id: uuidSchema,
+  code: z.string(),
+  name: z.string(),
+});
+
+/**
+ * Golongan harga sebagai PILIHAN — id, kode, nama, tanpa isinya (2 Sep 2026).
+ *
+ * Sengaja lebih ramping dari `priceCodeSchema` dan karena itu skemanya TERSENDIRI, alasan
+ * yang sama dengan `syncPriceCodeItemSchema`: form outlet baru hanya perlu memilih satu
+ * golongan, dan `itemCount`/`outletCount` di sana adalah angka agregat yang tak pernah
+ * ikut terkirim ke perangkat.
+ */
+export const priceCodeOptionSchema = z.object({
   id: uuidSchema,
   code: z.string(),
   name: z.string(),
@@ -225,9 +238,56 @@ export const outletSchema = z.object({
   longitude: z.number().nullish(),
   status: outletStatusSchema,
   createdAt: z.string().optional(),
-  approvedAt: z.string().nullish(),
-  approvalNotes: z.string().nullish(),
 });
+
+/**
+ * Payload `POST /outlets` dari perangkat sales (UC-S-05, 2 Sep 2026).
+ *
+ * Skema TULIS — cermin `OutletRequest.java`, bukan `outletSchema` di atas yang membaca
+ * respons. Ia satu-satunya pagar yang berdiri sebelum entri masuk outbox: sesudah
+ * tersimpan, satu-satunya yang menemukan cacatnya adalah server, lima percobaan kemudian,
+ * jauh dari layar yang bisa memperbaikinya.
+ *
+ * `.strict()` — bukan kerewelan: `status` yang ikut terkirim akan DIABAIKAN server (ia
+ * selalu menetapkan `ACTIVE` sendiri), dan payload yang diterima diam-diam padahal salah
+ * satu fieldnya tak berarti apa-apa adalah cara paling halus melahirkan keyakinan keliru
+ * di sisi klien.
+ */
+export const createOutletPayloadSchema = z
+  .object({
+    /**
+     * Id dari KLIEN (pola J8) — WAJIB, dan itu inti kenapa pendaftaran offline bisa
+     * langsung dilanjutkan kunjungan. Dokumen kunjungan harus menunjuk sebuah id, dan id
+     * yang baru lahir di server belum ada di perangkat yang sedang tanpa sinyal.
+     */
+    id: uuidSchema,
+    /**
+     * Trip yang sedang berjalan — outlet disisipkan sebagai perhentian terakhir pada
+     * rutenya. Absennya SAH: sales boleh mendaftarkan outlet di luar trip, dan yang
+     * mengatakan konsekuensinya ("belum masuk rencana kunjungan") adalah layar.
+     */
+    tripId: uuidSchema.nullish(),
+    name: z.string().trim().min(1).max(200),
+    address: z.string().trim().min(1),
+    city: z.string().trim().min(1).max(100),
+    provinceId: uuidSchema,
+    /**
+     * Usulan golongan harga — OPSIONAL, dan kosong berarti harga dasar untuk seluruh
+     * produk. Kosong adalah bentuk yang paling lazim.
+     */
+    priceCodeId: uuidSchema.nullish(),
+    contactPerson: z.string().trim().max(100).nullish(),
+    contactPhone: z.string().trim().max(20).nullish(),
+    /**
+     * Koordinat GPS. Boleh kosong: GPS yang gagal mengunci adalah KEADAAN, bukan galat —
+     * menolak pendaftaran karenanya berarti toko yang benar-benar didatangi sales tidak
+     * tercatat sama sekali. Rentangnya tetap dijaga; nilai di luar rentang bukan "GPS
+     * lemah", melainkan angka yang salah tempat.
+     */
+    latitude: z.number().min(-90).max(90).nullish(),
+    longitude: z.number().min(-180).max(180).nullish(),
+  })
+  .strict();
 
 // ── Price code (§4.6) ────────────────────────────────────────────────────────
 /**
@@ -703,6 +763,201 @@ export const salesPerformanceDetailSchema = z.object({
   expenses: z.array(performanceExpenseSchema),
 });
 
+// ── Live monitor trip (UC-O-18b, TECH_DEBT T-12) ─────────────────────────────
+/**
+ * Check-in TERAKHIR yang punya koordinat — titik yang dipajang di peta.
+ *
+ * **`latitude`/`longitude` TIDAK nullable di sini**, sengaja berbeda dari
+ * `monitorActivitySchema`. Entri ini menurut definisinya adalah check-in yang PUNYA
+ * koordinat; kunjungan yang GPS-nya gagal lock tetap terbaca di `activities`, ia hanya
+ * tak bisa menjadi penanda peta. Melonggarkannya "biar aman" memaksa layar menangani
+ * keadaan yang mustahil, lalu merender penanda di (0,0) — Teluk Guinea, bukan Aceh.
+ *
+ * **`outletId`/`outletName` `.nullable()` karena `WALK_IN` tak menunjuk outlet mana pun**,
+ * dan itu keadaan NORMAL — bukan jaring untuk sesuatu yang tak diharapkan. Penjualan
+ * walk-in ikut membawa koordinat seperti kunjungan lain (tak ada satu pun aturan di DDL,
+ * payload, maupun service yang melarangnya), jadi ia BISA menjadi check-in berkoordinat
+ * terakhir pada sebuah trip. Peta wajib bisa memajang titik yang tak punya nama outlet.
+ */
+export const lastCheckInSchema = z.object({
+  activityId: uuidSchema,
+  outletId: uuidSchema.nullable(),
+  outletName: z.string().nullable(),
+  latitude: z.number(),
+  longitude: z.number(),
+  checkInAt: isoDate,
+  createdTz: createdTzSchema,
+});
+
+/**
+ * Satu outlet pada RUTE trip. Daftar RENCANA, bukan daftar kejadian — outlet yang belum
+ * disinggahi tetap jadi baris ber-`visited: false`, dan itulah yang dicari owner.
+ *
+ * `latitude`/`longitude` `.nullable()`: outlet boleh disetujui tanpa pernah dipetakan,
+ * jadi peta harus bisa memajang rute yang sebagian titiknya tak diketahui alih-alih
+ * gagal di boundary.
+ */
+export const monitorOutletSchema = z.object({
+  outletId: uuidSchema,
+  name: z.string(),
+  sequenceOrder: z.number().int(),
+  latitude: z.number().nullable(),
+  longitude: z.number().nullable(),
+  visited: z.boolean(),
+  /** Null selama `visited === false`. */
+  visitedAt: isoDate.nullable(),
+});
+
+/**
+ * Satu kunjungan sepanjang trip — lini masa di bawah peta.
+ *
+ * **`latitude`/`longitude` `.nullable()` karena SATU sebab, dan itu normal:** perangkat
+ * boleh gagal mengunci GPS dalam 10 detik yang disediakan (R-06), sehingga kunjungannya
+ * tetap tercatat tanpa titik. Menolaknya di boundary berarti seluruh trip yang pernah
+ * kehilangan sinyal gagal dimuat. **Bukan** karena `WALK_IN`: penjualan walk-in ikut
+ * membawa koordinat seperti kunjungan lain — yang membedakannya hanya `outletId` yang
+ * kosong.
+ *
+ * `kind`/`serviceType`/`status` memakai `z.enum(...)` dari `@anekasnack/constants`, sama
+ * dengan `activitySchema` di berkas ini — satu kunjungan tidak boleh punya dua kontrak
+ * yang berbeda ketatnya hanya karena dibaca dari dua layar.
+ */
+export const monitorActivitySchema = z.object({
+  id: uuidSchema,
+  outletId: uuidSchema.nullable(),
+  outletName: z.string().nullable(),
+  kind: z.enum(ACTIVITY_KINDS),
+  serviceType: z.enum(ACTIVITY_SERVICE_TYPES),
+  status: z.enum(ACTIVITY_STATUSES),
+  checkInAt: isoDate,
+  /** Null selama kunjungan masih berjalan. */
+  completedAt: isoDate.nullable(),
+  latitude: z.number().nullable(),
+  longitude: z.number().nullable(),
+  /**
+   * Berapa foto bukti yang menempel pada kunjungan ini. **Wajib, tidak nullable** —
+   * kunjungan tanpa foto bernilai 0, dan 0 di sini adalah fakta ("sales tidak memotret"),
+   * bukan ketiadaan data yang harus dibedakan darinya.
+   *
+   * Yang menyeberang batas ini sengaja hanya ANGKANYA, bukan URL-nya: UC-O-18 Exception E2
+   * menetapkan foto bukti dicacah dan tidak pernah dirender di layar owner. Menambahkan
+   * `photoUrls` di sini akan mengundang layar merendernya, dan monitor yang menunggu
+   * berkas selesai diunduh berhenti menjadi layar pemantau.
+   */
+  photoCount: z.number().int().nonnegative(),
+  createdTz: createdTzSchema,
+});
+
+/**
+ * Satu dokumen yang terbit sepanjang trip.
+ *
+ * `amount` lewat `rupiahSchema`: nilai negatif di sini berarti hitungannya rusak. Pada
+ * `SWAP` angkanya 0 dan itu BENAR — tukar barang sengaja tak menggerakkan uang sama
+ * sekali, jadi nolnya bukan angka yang hilang.
+ */
+export const monitorDocumentSchema = z.object({
+  type: z.enum(["QUOTATION", "INVOICE", "RECEIPT", "FOC", "SWAP"]),
+  id: uuidSchema,
+  docNo: z.string(),
+  /** Null pada dokumen yang tak lahir dari satu kunjungan (mis. kuitansi lintas-invoice). */
+  activityId: uuidSchema.nullable(),
+  outletId: uuidSchema.nullable(),
+  outletName: z.string().nullable(),
+  amount: rupiahSchema,
+  issuedAt: isoDate,
+  createdTz: createdTzSchema,
+});
+
+/**
+ * Rekap trip berjalan, dihitung SERVER.
+ *
+ * **`outletsVisited` / `routeOutletCount` adalah satu-satunya PECAHAN di layar ini, dan
+ * kedua sisinya berlingkup sama**: pembilang se-trip, penyebut se-rute, keduanya tanpa
+ * jendela harian. Pecahan yang sisi-sisinya berbeda lingkup tidak bisa diselamatkan oleh
+ * label — aturan yang sudah dibayar mahal di dashboard sales (§14.3).
+ *
+ * **`offRouteVisits` SENGAJA tanpa penyebut.** Kunjungan di luar rute tak punya himpunan
+ * rencana untuk dibandingkan; memakai `routeOutletCount` sebagai penyebutnya melahirkan
+ * "4 dari 30" yang tak pernah dihitung siapa pun.
+ */
+export const tripMonitorSummarySchema = z.object({
+  routeOutletCount: z.number().int().nonnegative(),
+  outletsVisited: z.number().int().nonnegative(),
+  offRouteVisits: z.number().int().nonnegative(),
+  activityCount: z.number().int().nonnegative(),
+  quotationValue: rupiahSchema,
+  invoicedAmount: rupiahSchema,
+  collectedAmount: rupiahSchema,
+  outstandingAmount: rupiahSchema,
+  expenseTotal: rupiahSchema,
+  /** Sisa muatan van (pcs) — saldo stok, tak pernah negatif. */
+  vanRemainingQty: z.number().int().nonnegative(),
+  /** Null bila trip belum punya satu pun kunjungan. */
+  lastActivityAt: isoDate.nullable(),
+  /**
+   * Zona pembuatan `lastActivityAt` — dipakai `formatDateTime(iso, tz)` supaya jam yang
+   * dipajang adalah jam TEMPAT kunjungannya terjadi, berlabel WIB/WITA/WIT.
+   *
+   * **Hidup-mati BERSAMA `lastActivityAt`:** keduanya null bersamaan (trip belum punya
+   * kunjungan), atau keduanya terisi bersamaan. Zona tanpa waktu tidak menerangkan apa
+   * pun, dan waktu tanpa zona akan dipajang WIB tanpa label — salah satu setengah jam bagi
+   * sales yang bekerja di WITA.
+   *
+   * Invarian itu dipegang BACKEND dan sengaja TIDAK ditegakkan `.refine()` di sini, pola
+   * yang sama dengan `salesDashboardSchema`: respons yang melanggarnya adalah bug
+   * pelabelan yang harus terlihat sebagai jam berlabel ganjil, bukan seluruh layar monitor
+   * yang gagal muat — dan yang hilang saat itu justru peta yang sedang dipakai owner
+   * memeriksa sales yang tak bisa dihubungi.
+   */
+  lastActivityTz: createdTzSchema.nullable(),
+});
+
+/**
+ * `GET /trips/{id}/live-monitor` (UC-O-18b) — bundel tunggal, satu round-trip.
+ *
+ * **`serverTime` WAJIB, tidak nullable, dan bukan `.nullish()`.** Umur data lapangan
+ * dihitung terhadap jam SERVER: sales bekerja tanpa sinyal, jadi yang terlihat di peta
+ * SELALU berumur dan layar harus mengatakan berapa umurnya (UC-O-18 Alt-A). Jam browser
+ * bisa meleset berjam-jam, dan yang dilaporkannya bukan "jam saya salah" melainkan "sales
+ * baru saja check-in" pada trip yang diam sejak pagi. Payload tanpa field ini adalah
+ * kerusakan yang harus gagal di boundary, bukan berdegradasi diam-diam.
+ *
+ * **`lastCheckIn` `.nullable()`, BUKAN `.nullish()`** — kuncinya selalu dikirim (record
+ * Java tanpa `@JsonInclude(NON_NULL)`), jadi ketiadaannya menandakan DTO lain. `null`
+ * berarti belum ada satu pun check-in berkoordinat: keadaan SAH (trip `PLANNED`), dan
+ * peta wajib mengatakannya alih-alih tampil kosong tanpa keterangan.
+ */
+export const tripMonitorSchema = z.object({
+  tripId: uuidSchema,
+  status: z.enum(TRIP_STATUSES),
+  salesUserId: uuidSchema,
+  /**
+   * NULLABLE, dan itu bukan kelonggaran melainkan koreksi (2 Sep 2026).
+   *
+   * `TripMonitorServiceImpl.salesName()`/`routeName()` mengembalikan `null` bila akunnya
+   * atau rutenya tak lagi terbaca — user ter-soft-delete tidak dikembalikan
+   * `UserClient.getUsers`, dan rute ter-soft-delete tidak dikembalikan `RouteClient`.
+   * Sempat ditulis `z.string()`, sehingga payload yang SAH ditolak di boundary dan
+   * SELURUH layar monitor jatuh ke `LoadError`: satu nama yang hilang menjatuhkan peta,
+   * lini masa, dokumen, dan seluruh angkanya sekaligus — pada trip yang justru masih
+   * perlu diperiksa. Yang menampilkan penggantinya adalah layar.
+   */
+  salesName: z.string().nullable(),
+  routeId: uuidSchema,
+  /** `null` dengan sebab yang sama dengan `salesName`. */
+  routeName: z.string().nullable(),
+  /** Null selama trip masih `PLANNED` — terisi sebagai AKIBAT muat van (UC-O-16 Alt-A). */
+  actualStartAt: isoDate.nullable(),
+  /** Null selama trip belum ditutup. */
+  actualEndAt: isoDate.nullable(),
+  serverTime: isoDate,
+  lastCheckIn: lastCheckInSchema.nullable(),
+  outlets: z.array(monitorOutletSchema),
+  activities: z.array(monitorActivitySchema),
+  documents: z.array(monitorDocumentSchema),
+  summary: tripMonitorSummarySchema,
+});
+
 /**
  * Quotation / Stock In Slip (§8.1) — sisi BACA dibuka 14 Agu 2026 bersama halaman detail
  * kunjungan.
@@ -758,6 +1013,14 @@ export const quotationSchema = z.object({
    */
   items: z.array(lineItemSchema).optional(),
   invoice: quotationInvoiceSummarySchema.nullish(),
+  /**
+   * Bentuk RAMPING dari `invoice` (26 Agu 2026) — muatan `/sync/pull` membawa id-nya saja.
+   *
+   * Dipertahankan sendiri alih-alih dirakit menjadi ringkasan palsu: nomor, nilai, dan status
+   * tagihan BERUBAH, jadi ringkasan yang disalin ke slip akan basi diam-diam — dan yang basi
+   * di sana adalah status LUNAS.
+   */
+  invoiceId: uuidSchema.nullish(),
   /**
    * Foto bukti barang yang diserahkan (24 Agu 2026) — OPSIONAL, dan `nullish` bukan
    * `.default([])`: dokumen yang terbit SEBELUM tanggal itu memang tak punya foto, dan
@@ -1445,39 +1708,76 @@ export const createExpensePayloadSchema = z.object({
 });
 
 /**
- * `POST /activities` (§7.1) — check-in kunjungan outlet.
+ * `POST /activities` (§7.1) — pembuka sebuah episode kerja lapangan.
  *
  * **`id` dibuat KLIEN** (keputusan 21 Agu 2026), dan itu satu-satunya skema payload di
  * berkas ini yang begitu. Sebabnya: seluruh dokumen yang menempel pada kunjungan —
  * quotation, checkout, swap, foto susulan — menunjuk `activityId`. Selama id-nya baru ada
  * setelah server menjawab, tak satu pun dari mereka bisa diantrekan di lapangan tanpa
  * sinyal, sebab tidak ada apa pun yang bisa ditunjuk.
+ *
+ * **DUA bentuk sejak 26 Agu 2026**: `OUTLET_VISIT` (check-in di sebuah toko) dan `WALK_IN`
+ * (penjualan kepada pembeli perorangan di depan van). Keduanya memakai rantai dokumen yang
+ * SAMA — endpoint `POST /walk-in-sales` yang dulu dijanjikan kontrak dicabut — dan hanya
+ * berbeda dua hal: walk-in tak punya balance stock, dan tagihannya wajib dibayar di tempat.
  */
-export const checkInPayloadSchema = z.object({
-  id: uuidSchema,
-  tripId: uuidSchema,
-  outletId: uuidSchema,
-  /**
-   * `CLOSED` = outlet tertutup saat didatangi. Kunjungan yang SAH, jadi ia langsung
-   * `COMPLETED` di server — bukan `CANCELED`, yang berarti "catatan ini keliru".
-   */
-  serviceType: z.enum(ACTIVITY_SERVICE_TYPES),
+export const checkInPayloadSchema = z
+  .object({
+    id: uuidSchema,
+    tripId: uuidSchema,
+    /**
+     * Jenis episode. Disilang-validasi dengan `outletId` di `superRefine` di bawah, dan itu
+     * bukan formalitas: bila walk-in disimpulkan dari "`outletId` kosong", satu check-in
+     * outlet yang kehilangan parameter URL-nya akan mengantre sebagai penjualan di van —
+     * dokumennya sah, tak ada layar yang terlihat salah, dan kunjungan itu lenyap dari
+     * `COUNT(DISTINCT outlet_id)` yang menghitung "outlet dikunjungi".
+     */
+    kind: z.enum(ACTIVITY_KINDS),
+    /** Wajib pada `OUTLET_VISIT`, wajib KOSONG pada `WALK_IN`. */
+    outletId: uuidSchema.nullish(),
+    /**
+     * `CLOSED` = outlet tertutup saat didatangi. Kunjungan yang SAH, jadi ia langsung
+     * `COMPLETED` di server — bukan `CANCELED`, yang berarti "catatan ini keliru".
+     * Pada `WALK_IN` server memaksanya `NORMAL`: "toko tutup" tak punya arti di depan van.
+     */
+    serviceType: z.enum(ACTIVITY_SERVICE_TYPES),
   /**
    * Null bila perangkat gagal mengunci GPS (R-06). Mewajibkannya menghalangi kunjungan di
    * tempat bersinyal buruk — persis tempat yang paling sering didatangi.
    */
-  checkInLat: z.number().nullish(),
-  checkInLng: z.number().nullish(),
-  /** Opsional — backend memakai waktu terima bila absen. */
-  checkInAt: z.string().nullish(),
-  notes: z.string().nullish(),
-  /**
-   * Foto saat TIBA, opsional (revisi FR-ACT-01b). Berisi URI lokal saat mengantre; mesin
-   * sinkron menukarnya dengan URL hasil presign sebelum dokumennya dikirim (§17.3).
-   */
-  photoUrls: z.array(z.string().min(1)).nullish(),
-  createdTz: createdTzSchema,
-});
+    checkInLat: z.number().nullish(),
+    checkInLng: z.number().nullish(),
+    /** Opsional — backend memakai waktu terima bila absen. */
+    checkInAt: z.string().nullish(),
+    notes: z.string().nullish(),
+    /**
+     * Foto saat TIBA, opsional (revisi FR-ACT-01b). Berisi URI lokal saat mengantre; mesin
+     * sinkron menukarnya dengan URL hasil presign sebelum dokumennya dikirim (§17.3).
+     */
+    photoUrls: z.array(z.string().min(1)).nullish(),
+    createdTz: createdTzSchema,
+  })
+  .superRefine((v, ctx) => {
+    /*
+     * Ditegakkan DI SINI, bukan hanya di server, sebab payload ini divalidasi SEBELUM masuk
+     * antrean: yang lolos ke outbox baru ditemukan cacatnya oleh server, lima percobaan
+     * kemudian, jauh dari layar yang bisa memperbaikinya.
+     */
+    if (v.kind === "WALK_IN" && v.outletId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Penjualan walk-in tidak menempel pada outlet mana pun",
+        path: ["outletId"],
+      });
+    }
+    if (v.kind === "OUTLET_VISIT" && !v.outletId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Kunjungan outlet wajib menyebut outlet",
+        path: ["outletId"],
+      });
+    }
+  });
 
 /**
  * `POST /activities/{id}/photos` (§7.2) — foto yang diambil SESUDAH check-in. Id activity
@@ -1493,6 +1793,39 @@ export const activityPhotosPayloadSchema = z.object({
 });
 
 /**
+ * `POST /activities/{id}/cancel` (§7.4, UC-S-08) — membatalkan kunjungan beserta seluruh
+ * isinya. Id activity ada di URL, bukan di body.
+ *
+ * **Alasan WAJIB, dan tidak boleh berisi spasi belaka.** Backend menjaganya dengan
+ * `@NotBlank`, jadi alasan kosong akan ditolak 400 — tetapi penolakan itu tiba setelah sales
+ * menekan tombol yang menurutnya sudah membatalkan kunjungannya. Menjaganya di sini membuat
+ * penolakan terjadi di layar yang masih bisa memperbaikinya.
+ *
+ * **Tak ada `createdTz`**, satu-satunya mutasi lapangan yang begitu. Zona dokumen menerangkan
+ * jam dinding pembuatannya, sedangkan pembatalan tidak menerbitkan dokumen — gerakan stok
+ * pembaliknya MEWARISI zona kunjungan yang dibatalkan, dan kunjungan itu sudah membawanya
+ * sejak check-in.
+ *
+ * **Bukan entri outbox.** Boleh-tidaknya sebuah pembatalan bergantung pada keadaan server
+ * (kuitansi mana menyentuh tagihan mana, saldo van sudah ditarik siapa), jadi pembatalan yang
+ * diantrekan bisa ditolak berjam-jam setelah sales menyangka kunjungannya batal — dan pada
+ * saat itu ia sudah check-in ulang.
+ */
+export const cancelActivityPayloadSchema = z.object({
+  reason: z.string().trim().min(1).max(500),
+});
+
+/**
+ * Jawaban `POST /activities/{id}/cancel`. Hanya ketiga field yang berubah; baris kunjungan
+ * yang utuh ditarik lewat `GET /activities` seperti biasa.
+ */
+export const cancelActivityResponseSchema = z.object({
+  id: uuidSchema,
+  status: z.literal("CANCELED"),
+  canceledAt: z.string().min(1),
+});
+
+/**
  * `POST /quotations` (§8.1) — stock in slip: konsinyasi atau direct sale.
  *
  * `confirmWithInvoice` menentukan keduanya; barangnya bergerak dengan cara yang sama, yang
@@ -1501,31 +1834,46 @@ export const activityPhotosPayloadSchema = z.object({
  * **`unitPrice` tetap dikirim walau server menghitung ulang** (D4). Ia yang tercetak di slip
  * yang dipegang pemilik toko, jadi slip dan tagihan yang berselisih harus ketahuan saat sales
  * masih berdiri di sana — bukan berminggu-minggu kemudian di layar owner.
+ *
+ * **Melayani penjualan WALK-IN juga** (26 Agu 2026). Yang membedakannya bukan field di sini
+ * melainkan `kind` kunjungan yang ditunjuk `activityId` — server membacanya dari sana, bukan
+ * dari klaim klien. Dua akibat yang ditegakkan skema ini: `outletId` kosong, dan
+ * `confirmWithInvoice` wajib `true` (barang tak bisa dititipkan kepada pembeli perorangan
+ * yang tak akan dikunjungi lagi).
  */
-export const createQuotationPayloadSchema = z.object({
-  id: uuidSchema,
-  /**
-   * Id invoice yang akan terbit bila `confirmWithInvoice` true — juga dari klien (§3.1a).
-   * Tanpa itu, kuitansi atas penjualan yang sama tidak bisa diantrekan offline: ia menunjuk
-   * `selectedInvoiceIds`, dan id invoice baru ada setelah server menjawab.
-   */
-  invoiceId: uuidSchema.nullish(),
-  /** WAJIB: slip tanpa kunjungan tak bisa ditelusuri ke kedatangan siapa pun. */
-  activityId: uuidSchema,
-  outletId: uuidSchema,
-  tripId: uuidSchema,
-  items: z
-    .array(
-      z.object({
-        productId: uuidSchema,
-        qty: positiveIntSchema,
-        /** Nol SAH (barang promo); yang tak pernah sah adalah minus. */
-        unitPrice: rupiahSchema,
-      }),
-    )
-    .min(1),
-  confirmWithInvoice: z.boolean(),
-  notes: z.string().nullish(),
+export const createQuotationPayloadSchema = z
+  .object({
+    id: uuidSchema,
+    /**
+     * Id invoice yang akan terbit bila `confirmWithInvoice` true — juga dari klien (§3.1a).
+     * Tanpa itu, kuitansi atas penjualan yang sama tidak bisa diantrekan offline: ia menunjuk
+     * `selectedInvoiceIds`, dan id invoice baru ada setelah server menjawab.
+     */
+    invoiceId: uuidSchema.nullish(),
+    /** WAJIB: slip tanpa kunjungan tak bisa ditelusuri ke kedatangan siapa pun. */
+    activityId: uuidSchema,
+    /** Kosong pada walk-in — lihat `superRefine` di bawah. */
+    outletId: uuidSchema.nullish(),
+    tripId: uuidSchema,
+    items: z
+      .array(
+        z.object({
+          productId: uuidSchema,
+          qty: positiveIntSchema,
+          /** Nol SAH (barang promo); yang tak pernah sah adalah minus. */
+          unitPrice: rupiahSchema,
+        }),
+      )
+      .min(1),
+    confirmWithInvoice: z.boolean(),
+    /**
+     * Identitas pembeli — **hanya berarti pada walk-in**, tempat ia SATU-SATUNYA identitas
+     * yang dipunyai dokumen (V011 §3.7). Pada slip outlet server MENGABAIKANNYA: yang
+     * tersimpan adalah potret nama toko dari master, bukan nama yang bisa diketik ulang.
+     */
+    customerName: z.string().nullish(),
+    customerPhone: z.string().nullish(),
+    notes: z.string().nullish(),
   /**
    * Foto barang yang diserahkan — OPSIONAL (keputusan pemilik proyek, 24 Agu 2026).
    *
@@ -1534,12 +1882,29 @@ export const createQuotationPayloadSchema = z.object({
    * sama sekali hanya karena kamera perangkat bermasalah — di tempat yang justru paling
    * sering bersinyal buruk.
    *
-   * Isinya URI LOKAL saat mengantre; mesin sinkron menukarnya dengan URL hasil presign
-   * (`OUTBOX_PHOTO_FIELDS.QUOTATION`) sebelum dokumennya dikirim.
-   */
-  photoUrls: z.array(z.string()).nullish(),
-  createdTz: createdTzSchema,
-});
+     * Isinya URI LOKAL saat mengantre; mesin sinkron menukarnya dengan URL hasil presign
+     * (`OUTBOX_PHOTO_FIELDS.QUOTATION`) sebelum dokumennya dikirim.
+     */
+    photoUrls: z.array(z.string()).nullish(),
+    createdTz: createdTzSchema,
+  })
+  .superRefine((v, ctx) => {
+    /*
+     * Slip TANPA outlet = walk-in, dan walk-in wajib langsung ditagihkan.
+     *
+     * Ditegakkan di sini walau server menolaknya juga (`WALK_IN_REQUIRES_INVOICE`), sebab
+     * payload ini divalidasi SEBELUM masuk antrean: konsinyasi walk-in yang lolos ke outbox
+     * baru ditolak lima percobaan kemudian, sesudah barangnya diserahkan dan pembelinya
+     * pergi — dan tak ada layar yang bisa memperbaikinya lagi.
+     */
+    if (!v.outletId && !v.confirmWithInvoice) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Penjualan walk-in wajib langsung ditagihkan",
+        path: ["confirmWithInvoice"],
+      });
+    }
+  });
 
 /**
  * `POST /balance-stock` (§9.1) — menutup satu slip: menghitung sisa di rak, mengembalikannya
@@ -1612,9 +1977,15 @@ export const balanceStockPayloadSchema = z.object({
 export const createReceiptPayloadSchema = z
   .object({
     id: uuidSchema,
-    /** Kosong = ditagih di luar kunjungan; terisi = ditagih di dalamnya (J12). */
+    /**
+     * Kosong = ditagih di luar kunjungan; terisi = ditagih di dalamnya (J12).
+     *
+     * WAJIB pada penerimaan WALK-IN (26 Agu 2026): tagihan walk-in tak beroutlet, jadi
+     * kunjungannya satu-satunya yang bisa menerangkan uang ini milik penjualan yang mana.
+     */
     activityId: uuidSchema.nullish(),
-    outletId: uuidSchema,
+    /** Kosong pada walk-in — lihat `superRefine` di bawah. */
+    outletId: uuidSchema.nullish(),
     tripId: uuidSchema,
     /** Server mengalokasikannya FIFO tertua lebih dulu; urutan di sini tidak berarti. */
     selectedInvoiceIds: z.array(uuidSchema).min(1),
@@ -1655,6 +2026,18 @@ export const createReceiptPayloadSchema = z
         path: ["evidenceUrls"],
       });
     }
+    /*
+     * Kuitansi tanpa outlet = walk-in, dan walk-in wajib menyebut kunjungannya. Tanpa itu
+     * uangnya tak bisa ditautkan ke penjualan mana pun: seluruh tagihan walk-in ber-`outletId`
+     * null, jadi tak ada sisi kedua yang bisa mencocokkannya.
+     */
+    if (!v.outletId && !v.activityId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Penerimaan tanpa outlet wajib menyebut kunjungan walk-in-nya",
+        path: ["activityId"],
+      });
+    }
   });
 
 /**
@@ -1672,18 +2055,17 @@ export const createReceiptPayloadSchema = z
  * menyimpang sama sekali. Menolak checkout demi angka yang tidak menagih apa-apa berarti
  * menahan kunjungan di lapangan tanpa sebab yang berarti.
  *
- * <b>Dua penolakan yang ditegakkan di sini, bukan hanya di server.</b> Begitu entri masuk
- * antrean, satu-satunya yang menemukan cacatnya adalah server — lima percobaan kemudian,
- * saat sales sudah jauh dari toko yang menerima barangnya.
+ * <b>Field `context` DICABUT 26 Agu 2026</b>, bersama `walkInTripId` dan `walkInReceiptId`.
+ * Sejak penjualan walk-in menjadi kunjungan biasa yang dibedakan `activity.kind`, tidak ada
+ * lagi konteks yang bisa disebut klien — dan konteks yang tidak menentukan apa pun adalah
+ * field yang akan diisi salah suatu hari, lalu membuat checkout kunjungan outlet terbaca
+ * sebagai checkout walk-in: barang gratisnya tercatat tanpa outlet, dan kunjungannya tak
+ * pernah tertutup. `activityId` karena itu WAJIB.
  */
 export const checkoutPayloadSchema = z
   .object({
-    context: z.enum(["ACTIVITY", "WALK_IN"]),
-    /** Wajib pada konteks `ACTIVITY` — ditegakkan `superRefine` di bawah. */
-    activityId: uuidSchema.nullish(),
-    /** Wajib pada konteks `WALK_IN`; kunjungan walk-in implisit belum ada (Tahap 5). */
-    walkInTripId: uuidSchema.nullish(),
-    walkInReceiptId: uuidSchema.nullish(),
+    /** WAJIB: yang ditutup endpoint ini selalu sebuah kunjungan, walk-in maupun outlet. */
+    activityId: uuidSchema,
     recipientName: z.string().nullish(),
     recipientPhone: z.string().nullish(),
     foc: z
@@ -1703,29 +2085,60 @@ export const checkoutPayloadSchema = z
         createdTz: createdTzSchema,
       })
       .nullish(),
-  })
-  .superRefine((v, ctx) => {
-    /*
-     * Konteks menentukan pengenal mana yang wajib, dan keduanya TIDAK saling menggantikan:
-     * checkout kunjungan yang kehilangan `activityId` akan diam-diam terbaca sebagai checkout
-     * walk-in — barang gratisnya lalu tercatat tanpa outlet, dan kunjungannya tak pernah
-     * tertutup.
-     */
-    if (v.context === "ACTIVITY" && !v.activityId) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "Kunjungan wajib disebut",
-        path: ["activityId"],
-      });
-    }
-    if (v.context === "WALK_IN" && !v.walkInTripId) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "Trip wajib disebut",
-        path: ["walkInTripId"],
-      });
-    }
   });
+
+/**
+ * `POST /swaps` (§11.5) — tukar barang yang SUDAH TERTAGIH, 29 Agu 2026.
+ *
+ * <b>Dua sumbernya</b>, dan keduanya bertemu di satu titik: barang yang uangnya sudah masuk.
+ * Yang pertama retur penjualan langsung; yang kedua KELEBIHAN retur konsinyasi — barang yang
+ * di kunjungan lalu tak terlihat di rak lalu terlanjur dihitung laku, dan karena itu ditolak
+ * `RETURN_EXCEEDS_QUOTATION` oleh balance stock (J16).
+ *
+ * <b>Tak ada satu pun angka rupiah di sini</b>, dan itu pernyataan, bukan kekurangan: swap
+ * tidak mengubah tagihan apa pun. Menyatukannya dengan jalur uang akan membuat penggantian
+ * barang rusak tampak sebagai pengurangan penjualan.
+ *
+ * <b>Menunjuk slip, bukan tagihan</b> (J20). Yang ditukar selalu barang dari sebuah slip, dan
+ * quotation adalah dokumen BARANGNYA; invoice hanya dokumen uangnya. Slipnya BOLEH yang sudah
+ * ditutup — justru itu yang paling lazim, sebab barang yang tertagih adalah barang yang
+ * perhitungannya sudah selesai.
+ */
+export const swapPayloadSchema = z.object({
+  /** Id dokumen dari KLIEN (J8) — tanpa itu swap yang lahir offline tak bisa ditunjuk. */
+  id: uuidSchema,
+  activityId: uuidSchema,
+  quotationId: uuidSchema,
+  notes: z.string().nullish(),
+  items: z
+    .array(
+      z.object({
+        productId: uuidSchema,
+        qty: positiveIntSchema,
+        /**
+         * Kondisi barang yang MASUK van; yang keluar selalu `GOOD` (J14) dan karena itu tak
+         * punya field sendiri. Yang ditukar adalah produk yang SAMA — 1:1.
+         */
+        returnedCondition: conditionSchema,
+      }),
+    )
+    .min(1),
+  /**
+   * <b>WAJIB minimal 1</b> — satu-satunya payload lapangan yang begitu selain FOC berisi
+   * barang. Swap tak menyentuh uang sama sekali, jadi tak ada satu pun angka yang bisa
+   * membantahnya kelak; fotonya adalah satu-satunya bukti bahwa barangnya memang ada.
+   *
+   * Isinya URI LOKAL saat mengantre; mesin sinkron menukarnya dengan URL hasil presign
+   * (`OUTBOX_PHOTO_FIELDS.SWAP`, jenis `SWAP`).
+   */
+  photoUrls: z.array(z.string()).min(1),
+  /**
+   * MEMBAWA zona sendiri, berbeda dari balance stock. Swap tidak menutup dokumen mana pun: ia
+   * peristiwa HARI INI, dan movement yang lahir darinya mewarisi zona ini — bukan zona slip
+   * yang barangnya bisa saja berasal dari bulan lalu.
+   */
+  createdTz: createdTzSchema,
+});
 
 /** `POST /topup-requests` (§6.3) — permintaan, TIDAK menggerakkan stok apa pun. */
 export const createTopupPayloadSchema = z.object({
@@ -1888,13 +2301,18 @@ export const focListSchema = z.object({
  *
  * <b>Yang dijawab adalah KEADAAN kunjungan, bukan dokumen.</b> `foc` null pada checkout yang
  * tidak memberikan apa pun — bentuk yang paling lazim — dan itu bukan kegagalan: kunjungan
- * tetap tertutup. `activityId`/`activityStatus` null pada konteks walk-in, yang memang tak
- * menutup kunjungan mana pun.
+ * tetap tertutup.
+ *
+ * <b>`context` DIGANTI `activityKind` (26 Agu 2026).</b> Bedanya bukan penamaan: yang dulu
+ * dikirim balik adalah apa yang DIKATAKAN pemanggil, yang sekarang adalah apa yang
+ * benar-benar tercatat di kunjungannya — dan hanya yang kedua yang bisa dipercaya layar untuk
+ * memutuskan kalimat apa yang dipajangnya. Ketiganya kini SELALU terisi: sejak walk-in punya
+ * kunjungannya sendiri, tidak ada lagi checkout yang tak menutup apa pun.
  */
 export const checkoutResultSchema = z.object({
-  context: z.enum(["ACTIVITY", "WALK_IN"]),
-  activityId: uuidSchema.nullish(),
-  activityStatus: z.enum(ACTIVITY_STATUSES).nullish(),
+  activityId: uuidSchema,
+  activityKind: z.enum(ACTIVITY_KINDS),
+  activityStatus: z.enum(ACTIVITY_STATUSES),
   foc: focTransactionSchema.nullish(),
 });
 
@@ -1963,4 +2381,146 @@ export const receiptSchema = z.object({
   allocations: z.array(receiptAllocationSchema),
   evidenceUrls: z.array(z.string()).optional(),
   createdTz: createdTzSchema,
+});
+
+/**
+ * `GET /system-settings` (UC-O-25). Skema per BARIS; daftarnya
+ * {@link systemSettingsSchema}.
+ *
+ * Tiga hal yang membentuknya:
+ *
+ * 1. **`value` selalu string**, apa pun `valueType`-nya. Backend menyimpannya TEXT dan
+ *    mengirimkannya TEXT, dua arah — skema yang mencoba menyempitkannya jadi
+ *    `number | boolean | string` akan menolak `"30"` yang justru bentuk yang benar.
+ * 2. **`enumOptions` wajib ada**, larik kosong untuk tipe non-ENUM. `optional()` akan
+ *    membuat layar menulis `?? []` di setiap pemakaian, dan yang lupa menuliskannya
+ *    jatuh pada satu-satunya baris yang benar-benar punya pilihan.
+ * 3. **`editable` wajib**: ia yang menentukan sebuah isian dirender mati. Field gating
+ *    yang boleh hilang akan terbaca sebagai `undefined` → falsy → seluruh form mati,
+ *    dan penyebabnya tak terlihat di layar mana pun.
+ */
+export const systemSettingSchema = z.object({
+  key: z.string().min(1),
+  value: z.string(),
+  valueType: z.enum(SETTING_VALUE_TYPES),
+  enumOptions: z.array(z.string()),
+  // `nullable()`, bukan `nullish()`: field-nya selalu ADA di respons (record Java
+  // mengirimkannya walau null), dan membolehkannya hilang berarti skema ini berhenti
+  // menangkap perubahan bentuk yang justru ingin ditangkapnya.
+  description: z.string().nullable(),
+  category: z.enum(SETTING_CATEGORIES),
+  editable: z.boolean(),
+  updatedAt: isoDate,
+});
+
+export const systemSettingsSchema = z.array(systemSettingSchema);
+
+// ── Report export (UC-O-26, §19) ─────────────────────────────────────────────
+/**
+ * Saringan sebuah job ekspor, di luar periodenya.
+ *
+ * **Sengaja TIDAK passthrough.** Saringan yang lahir kelak wajib mendaftarkan dirinya
+ * di sini, sebab skema inilah satu-satunya tempat yang memberitahu layar bahwa ada
+ * saringan baru untuk ditawarkan; kunci asing yang lolos diam-diam menjadi saringan
+ * yang aktif di server tapi tak pernah bisa dilihat maupun diubah owner.
+ *
+ * Seluruh kuncinya `.nullish()`: tiap jenis laporan hanya memakai sebagian, dan yang
+ * tak dipakai dikirim `null`.
+ */
+export const reportExportFiltersSchema = z
+  .object({
+    outletId: uuidSchema.nullish(),
+    salesUserId: uuidSchema.nullish(),
+    productId: uuidSchema.nullish(),
+    categoryId: uuidSchema.nullish(),
+    locationId: uuidSchema.nullish(),
+    movementType: z.enum(MOVEMENT_TYPES).nullish(),
+    focReason: z.enum(FOC_REASONS).nullish(),
+    invoiceStatuses: z.array(invoiceStatusSchema).nullish(),
+  })
+  .strict();
+
+/**
+ * Satu job ekspor (`POST`/`GET /report-exports`). Yang dikembalikan endpoint pembuat
+ * adalah JOB ini, bukan berkasnya — perakitannya berjalan di latar.
+ *
+ * Tiga hal yang membuat skema ini sengaja LONGGAR di tempat yang tak biasa:
+ *
+ * 1. **Seluruh field berkas `.nullable()`** — job yang baru lahir belum punya satu pun
+ *    di antaranya. Skema yang menuntutnya non-null menolak baris tepat setelah owner
+ *    menekan Export, dan yang jatuh bukan satu baris melainkan seluruh layar riwayat.
+ * 2. **`rowCount` `nonnegative()`, BUKAN `positiveIntSchema`** — nol adalah hasil yang
+ *    SAH (periode kosong, E1): berkasnya tetap dibuat dan berisi keterangan bahwa
+ *    periodenya kosong, sebab berkas kosong tanpa keterangan tak bisa dibedakan dari
+ *    kegagalan.
+ * 3. **`downloadable` WAJIB HADIR** dan dihitung server. Berkas yang sudah disapu
+ *    cleanup tetap berstatus `SUCCEEDED`, jadi layar yang menyimpulkannya sendiri dari
+ *    `status` akan menawarkan tombol unduh untuk berkas yang tidak ada lagi.
+ */
+export const reportExportSchema = z.object({
+  id: uuidSchema,
+  reportType: z.enum(REPORT_TYPES),
+  format: z.enum(REPORT_FORMATS),
+  status: z.enum(REPORT_EXPORT_STATUSES),
+  dateFrom: isoDate,
+  dateTo: isoDate,
+  filters: reportExportFiltersSchema,
+  rowCount: z.number().int().nonnegative().nullable(),
+  fileName: z.string().nullable(),
+  fileSizeBytes: z.number().int().nonnegative().nullable(),
+  errorCode: z.string().nullable(),
+  errorMessage: z.string().nullable(),
+  downloadable: z.boolean(),
+  startedAt: isoDate.nullable(),
+  finishedAt: isoDate.nullable(),
+  expiresAt: isoDate.nullable(),
+  createdAt: isoDate,
+});
+
+export const reportExportPageSchema = pageResponseSchema(reportExportSchema);
+
+// ── Audit log (§20, UC-O-24) ─────────────────────────────────────────────────
+
+/**
+ * `entityType` sengaja `z.string()`, BUKAN enum atas `AUDIT_ENTITY_TYPES`.
+ *
+ * Katalog itu ada untuk melabeli dan mengisi dropdown, bukan untuk memvalidasi: penulis
+ * baris audit bisa lahir di backend kapan saja, dan skema boundary yang mengunci daftar
+ * tabelnya akan menjatuhkan SELURUH layar pada entitas berikutnya — kegagalan yang muncul
+ * di produksi, bukan saat kompilasi. `action` justru boleh dikunci: katalognya ditegakkan
+ * CHECK constraint V014, jadi nilai lain memang mustahil sampai ke sini.
+ */
+export const auditLogSchema = z.object({
+  id: uuidSchema,
+  createdAt: isoDate,
+  userId: uuidSchema.nullable(),
+  userName: z.string().nullable(),
+  action: z.enum(AUDIT_ACTIONS),
+  entityType: z.string(),
+  entityId: uuidSchema,
+  summary: z.string().nullable(),
+});
+
+/**
+ * `before`/`after` divalidasi sebagai objek bebas, bukan bentuk tertentu: satu tabel
+ * menampung potret dari lima entitas yang bentuknya memang berbeda-beda, dan baris yang
+ * ditulis dialek lama harus tetap bisa dibuka setahun kemudian.
+ */
+const auditSnapshotSchema = z.record(z.string(), z.unknown()).nullable();
+
+export const auditLogDetailSchema = auditLogSchema.extend({
+  ipAddress: z.string().nullable(),
+  userAgent: z.string().nullable(),
+  before: auditSnapshotSchema,
+  after: auditSnapshotSchema,
+});
+
+export const auditRetentionSchema = z.object({
+  retentionMonths: positiveIntSchema,
+  oldestRetainedAt: isoDate,
+});
+
+/** Amplop `{ content, metadata, retention }` — retensi ikut di setiap balasan (E1). */
+export const auditLogPageSchema = pageResponseSchema(auditLogSchema).extend({
+  retention: auditRetentionSchema,
 });

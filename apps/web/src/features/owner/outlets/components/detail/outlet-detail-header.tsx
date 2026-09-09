@@ -52,13 +52,11 @@ export function OutletDetailHeader({
 }
 
 const STATUS_LABEL: Record<OutletStatus, string> = {
-  PENDING_APPROVAL: "Menunggu",
   ACTIVE: "Aktif",
   INACTIVE: "Nonaktif",
 };
 
 const STATUS_VARIANT = {
-  PENDING_APPROVAL: "warning",
   ACTIVE: "success",
   INACTIVE: "muted",
 } as const;

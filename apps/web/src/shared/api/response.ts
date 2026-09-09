@@ -82,9 +82,10 @@ export const apiValidationFailed = (
   build(false, message, null, { code: "VALIDATION_FAILED", fields: fieldErrors }, 400, req);
 
 /**
- * 422 — permintaan sah tapi keadaan sumber daya menolaknya (mis. `OUTLET_NOT_PENDING`).
- * Backend memakai status ini; tanpa penolong sendiri route mock akan memakai 400 dan
- * layar tidak bisa lagi membedakan "input salah" dari "outlet sudah pernah disetujui".
+ * 422 — permintaan sah tapi keadaan sumber daya menolaknya (mis.
+ * `OUTLET_HAS_OUTSTANDING_RECEIVABLE`). Backend memakai status ini; tanpa penolong sendiri
+ * route mock akan memakai 400 dan layar tidak bisa lagi membedakan "input salah" dari
+ * "outlet masih punya tagihan berjalan".
  */
 export const apiUnprocessable = (message: string, code: string, req?: Request): Response =>
   build(false, message, null, { code }, 422, req);

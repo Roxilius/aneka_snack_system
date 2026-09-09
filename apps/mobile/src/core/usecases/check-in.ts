@@ -1,11 +1,17 @@
 import { checkInPayloadSchema } from "@anekasnack/contracts";
-import type { Activity, ActivityServiceType } from "@anekasnack/types";
+import type { Activity, ActivityKind, ActivityServiceType } from "@anekasnack/types";
 import { pesanValidasi, type PetaLabelField } from "../validation";
 import { enqueueMutation } from "./enqueue-mutation";
 import { FieldMutationError, type RecordExpenseDeps } from "./record-expense";
 
 /**
- * Check-in kunjungan outlet (§7.1) — pembuka seluruh alur lapangan.
+ * Pembuka sebuah episode kerja lapangan (§7.1) — check-in outlet MAUPUN penjualan di van.
+ *
+ * <b>Dua bentuk, satu jalur</b> (26 Agu 2026). `WALK_IN` adalah penjualan kepada pembeli
+ * perorangan di depan van: tanpa outlet, tanpa GPS yang perlu diisikan ke master, tanpa
+ * "toko tutup". Sisanya — slip, kuitansi, checkout — memakai rantai yang sama persis, dan
+ * itulah sebabnya walk-in tidak punya usecase tersendiri: rantai kedua yang mirip akan
+ * menyimpang dari yang pertama tepat pada aturan yang paling jarang disentuh.
  *
  * <b>Diangkat ke usecase</b> meski tak menyentuh uang maupun stok, dan itu memang
  * pengecualian terhadap kriteria conventions §4.6 yang perlu dijelaskan: kunjungan adalah
@@ -26,7 +32,12 @@ import { FieldMutationError, type RecordExpenseDeps } from "./record-expense";
 export type CheckInDeps = RecordExpenseDeps;
 
 export interface CheckInInput {
-  outletId: string;
+  /**
+   * `null` = penjualan WALK-IN, di depan van. Bukan "outlet yang belum dipilih": layar
+   * walk-in memang tak pernah punya satu, dan usecase ini menerjemahkannya jadi
+   * `kind = WALK_IN` — bukan menebaknya dari nilai yang kebetulan kosong.
+   */
+  outletId: string | null;
   serviceType: ActivityServiceType;
   /** Null bila perangkat gagal mengunci GPS — kunjungan tetap sah dicatat (R-06). */
   lat?: number | null;
@@ -39,6 +50,7 @@ export interface CheckInInput {
 /** Nama Indonesia tiap field payload — lihat `core/validation.ts`. */
 const LABEL_FIELD: PetaLabelField = {
   id: "Kunjungan",
+  kind: "Jenis kunjungan",
   outletId: "Outlet yang dikunjungi",
   serviceType: "Hasil kunjungan",
   tripId: "Trip berjalan",
@@ -64,11 +76,19 @@ export function checkIn(deps: CheckInDeps, input: CheckInInput): Activity {
 
   const now = clock.now();
   const activityId = id.uuid();
+  const kind: ActivityKind = input.outletId ? "OUTLET_VISIT" : "WALK_IN";
+  /*
+   * Walk-in SELALU `NORMAL`, mencerminkan aturan server. "Toko tutup" tak punya arti di depan
+   * van, dan episode yang lahir `COMPLETED` tak akan pernah bisa menjual apa pun — sales cuma
+   * bisa membukanya lagi sambil meninggalkan catatan kosong.
+   */
+  const serviceType: ActivityServiceType = kind === "WALK_IN" ? "NORMAL" : input.serviceType;
   const payload = {
     id: activityId,
     tripId: current.id,
+    kind,
     outletId: input.outletId,
-    serviceType: input.serviceType,
+    serviceType,
     checkInLat: input.lat ?? null,
     checkInLng: input.lng ?? null,
     checkInAt: now.toISOString(),
@@ -106,8 +126,8 @@ export function checkIn(deps: CheckInDeps, input: CheckInInput): Activity {
   const activity: Activity = {
     id: activityId,
     tripId: current.id,
-    kind: "OUTLET_VISIT",
-    serviceType: input.serviceType,
+    kind,
+    serviceType,
     outletId: input.outletId,
     outletName: null,
     salesUserId: "",
@@ -117,11 +137,11 @@ export function checkIn(deps: CheckInDeps, input: CheckInInput): Activity {
      * sebagai kunjungan yang masih terbuka, sales akan mencari tombol Checkout yang tidak
      * akan pernah ada untuk outlet yang tertutup.
      */
-    status: input.serviceType === "CLOSED" ? "COMPLETED" : "STARTED",
+    status: serviceType === "CLOSED" ? "COMPLETED" : "STARTED",
     checkInAt: payload.checkInAt,
     checkInLat: payload.checkInLat,
     checkInLng: payload.checkInLng,
-    completedAt: input.serviceType === "CLOSED" ? payload.checkInAt : null,
+    completedAt: serviceType === "CLOSED" ? payload.checkInAt : null,
     canceledAt: null,
     cancelReason: null,
     notes: payload.notes,

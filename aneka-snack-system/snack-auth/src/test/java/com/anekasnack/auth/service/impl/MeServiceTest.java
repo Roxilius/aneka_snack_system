@@ -52,7 +52,7 @@ class MeServiceTest {
     @Test
     void meMengembalikanProfilLengkap() {
         UserResponse expected = new UserResponse(user.getId(), user.getEmail(), user.getFullName(),
-                null, new UserResponse.RoleSummary(UUID.randomUUID(), "OWNER", List.of("outlet:approve")),
+                null, new UserResponse.RoleSummary(UUID.randomUUID(), "OWNER", List.of("outlet:delete")),
                 true, LocalDateTime.now(), LocalDateTime.now());
         when(userRepository.findByIdWithRole(user.getId())).thenReturn(Optional.of(user));
         when(userResponseAssembler.toResponse(user)).thenReturn(expected);

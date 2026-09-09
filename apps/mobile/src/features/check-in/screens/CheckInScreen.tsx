@@ -9,6 +9,7 @@ import {
   langkahBerikutnya,
   langkahKunjungan,
   paramLangkah,
+  ruteHub,
   type VisitState,
   type VisitStepId,
 } from "@/src/shared/lib/visit-flow";
@@ -30,6 +31,7 @@ import { Text } from "@/src/shared/ui/Text";
 import { BilahLangkah } from "@/src/shared/ui/BilahLangkah";
 import {
   useActivity,
+  useAdaSlipUntukSwap,
   useOpenQuotation,
   useOutlet,
   useOutletVisitHistory,
@@ -63,13 +65,28 @@ import { FieldMutationError, startVisit } from "../mutations";
  * 3. **Kunjungan tersimpan di perangkat lebih dulu**, lengkap dengan penanda "menunggu
  *    terkirim". Tanpa itu sales yang bekerja tanpa sinyal akan mengetuk check-in berkali-kali
  *    sebab tak ada satu pun tanda bahwa yang pertama tersimpan.
+ *
+ * <b>Ia juga pembuka penjualan WALK-IN</b> (26 Agu 2026), yang ditandai `outletId` KOSONG.
+ * DUA bagian hilang di sana, dan keduanya karena sebab yang sama — tak ada toko yang
+ * didatangi: pemilih "Toko buka / Toko tutup" (DDL sendiri menolak walk-in yang tutup) dan
+ * kartu outlet. Yang tersisa justru bagian yang tetap berguna: foto, catatan, dan kartu GPS.
+ *
+ * Kartu GPS sempat ikut hilang sampai 1 Sep 2026, dengan alasan yang saat itu masuk akal:
+ * koordinat check-in gunanya mengisi `master.outlets`, dan walk-in tak punya baris untuk
+ * diisi. Alasan itu GUGUR begitu koordinat yang sama juga menjadi titik posisi sales di peta
+ * monitor trip (UC-O-18b) — dan pada walk-in ia satu-satunya sumber: kunjungan outlet masih
+ * bisa jatuh ke lat/lng outletnya, penjualan di van tidak menempel pada apa pun. Karena
+ * kartunya tak pernah dirender, `minta()` tak pernah dipanggil, izin lokasi tak pernah
+ * diminta, dan `checkInLat/lng` walk-in SELALU kosong — meski tak satu pun dari DDL, skema
+ * kontrak, service, atau usecase yang melarangnya.
  */
 
 export function CheckInScreen({
   outletId,
   activityId,
 }: {
-  outletId: string;
+  /** `null` = membuka penjualan WALK-IN di depan van. */
+  outletId: string | null;
   /**
    * Kunjungan yang RINCIANNYA diminta. Kosong = form untuk kunjungan baru.
    *
@@ -82,6 +99,7 @@ export function CheckInScreen({
   const { data: kunjungan } = useActivity(activityId ?? null);
   const { history, pendingIds, tripId } = useOutletVisitHistory(outletId);
   const { data: openQuotation } = useOpenQuotation(outletId);
+  const adaSlipUntukSwap = useAdaSlipUntukSwap(outletId);
 
   if (!tripId) {
     return (
@@ -95,7 +113,13 @@ export function CheckInScreen({
     );
   }
 
-  if (!outlet) {
+  /*
+   * Penjagaan ini hanya berlaku bila memang ADA outlet yang diminta. Walk-in tak pernah punya
+   * satu, dan menuntutnya di sini akan membuat penjualan di van dilaporkan sebagai outlet yang
+   * belum tersinkron — kekeliruan yang menyuruh sales mencari jaringan untuk sesuatu yang
+   * tidak akan pernah datang.
+   */
+  if (outletId && !outlet) {
     return (
       <Screen>
         <EmptyState
@@ -129,9 +153,35 @@ export function CheckInScreen({
       outlet={outlet}
       revisit={history.length > 0}
       adaSlipTerbuka={openQuotation != null}
+      adaSlipUntukSwap={adaSlipUntukSwap}
     />
   );
 }
+
+/** Kalimat layar, dua bentuk. Dipisah supaya bedanya terbaca sekaligus, bukan tersebar. */
+const KALIMAT = {
+  outlet: {
+    judulBaru: "Mulai kunjungan",
+    judulUlang: "Kunjungi lagi",
+    keteranganBaru: "Tersimpan di perangkat lebih dulu, lalu terkirim sendiri begitu ada jaringan.",
+    keteranganUlang:
+      "Outlet ini sudah pernah didatangi pada trip ini. Kunjungan baru berdiri sendiri — yang lama tetap tercatat.",
+    tombol: "Mulai kunjungan",
+    fotoJudul: "Foto bukti (opsional)",
+    catatanContoh: "mis. pemilik minta dikirim lagi minggu depan",
+  },
+  walkIn: {
+    judulBaru: "Mulai penjualan di van",
+    judulUlang: "Mulai penjualan di van",
+    keteranganBaru:
+      "Pembeli perorangan di depan van. Barangnya dibawa pulang saat itu juga, jadi pembayarannya wajib lunas sebelum penjualan ini ditutup.",
+    keteranganUlang:
+      "Pembeli perorangan di depan van. Barangnya dibawa pulang saat itu juga, jadi pembayarannya wajib lunas sebelum penjualan ini ditutup.",
+    tombol: "Mulai penjualan",
+    fotoJudul: "Foto (opsional)",
+    catatanContoh: "mis. pembeli minta dikabari kalau ada rasa baru",
+  },
+} as const;
 
 /* ──────────────────────────────────────────────────────────── form check-in ── */
 
@@ -167,11 +217,25 @@ const SERVICE_TYPES: {
  * pencatatan kedua untuk kedatangan yang sama. Yang tersisa di bawahnya adalah hub, dan ke
  * sanalah "kembali" seharusnya mengantar.
  */
-function lanjutKe(activityId: string, outletId: string, hasOtherOpenQuotation: boolean) {
+function lanjutKe(
+  activityId: string,
+  outletId: string | null,
+  hasOtherOpenQuotation: boolean,
+  /**
+   * Outlet punya slip yang barangnya bisa ditukar — WAJIB disebut sejak Swap mendahului Stock
+   * in slip (30 Agu 2026). Tanpa ini nilainya jatuh ke `false`, Swap dilewati
+   * `langkahBerikutnya`, dan rantai mengantar sales langsung ke penyerahan barang baru — tepat
+   * melewati langkah yang seharusnya membereskan barang lama.
+   */
+  hasSwappableQuotation: boolean,
+) {
   const keadaan: VisitState = {
+    // Walk-in kehilangan Balance stock & Swap dari rantainya — lihat `shared/lib/visit-flow`.
+    isWalkIn: !outletId,
     hasOtherOpenQuotation,
     hasBalanceContent: false,
     hasQuotationContent: false,
+    hasSwappableQuotation,
   };
   const berikutnya = langkahBerikutnya("check-in", keadaan);
   /*
@@ -195,14 +259,20 @@ function CheckInForm({
   outlet,
   revisit,
   adaSlipTerbuka,
+  adaSlipUntukSwap,
 }: {
-  outletId: string;
-  outlet: Outlet;
+  /** `null` = penjualan WALK-IN; kartu outlet & pemilih hasil ikut hilang, kartu GPS TIDAK. */
+  outletId: string | null;
+  outlet: Outlet | null;
   /** Outlet ini sudah pernah didatangi pada trip yang sama. */
   revisit: boolean;
   /** Menentukan langkah sesudah check-in: Balance stock hanya berlaku bila ada slipnya. */
   adaSlipTerbuka: boolean;
+  /** Menentukan langkah Swap sesudah check-in — slip mana pun, termasuk yang sudah ditutup. */
+  adaSlipUntukSwap: boolean;
 }) {
+  const walkIn = !outletId;
+  const kalimat = walkIn ? KALIMAT.walkIn : KALIMAT.outlet;
   const [serviceType, setServiceType] = useState<ActivityServiceType>("NORMAL");
   const [notes, setNotes] = useState("");
   const [photos, setPhotos] = useState<string[]>([]);
@@ -210,7 +280,7 @@ function CheckInForm({
   const [saving, setSaving] = useState(false);
   const { koordinat, izin, memuat, minta, segarkan } = useCurrentPosition();
 
-  const outletHasPoint = outlet.latitude != null && outlet.longitude != null;
+  const outletHasPoint = outlet != null && outlet.latitude != null && outlet.longitude != null;
 
   function submit() {
     setError(null);
@@ -234,7 +304,8 @@ function CheckInForm({
        * menawarkan pekerjaan yang pasti ditolak server. Ia kembali ke hub, tempat kunjungan
        * yang barusan dicatat sudah muncul di riwayat — bukti bahwa ketukannya tersimpan.
        */
-      if (serviceType === "NORMAL") lanjutKe(activity.id, outletId, adaSlipTerbuka);
+      if (serviceType === "NORMAL")
+        lanjutKe(activity.id, outletId, adaSlipTerbuka, adaSlipUntukSwap);
       else router.back();
     } catch (err) {
       // `FieldMutationError` sudah berpesan dalam bahasa yang bisa ditindaklanjuti sales;
@@ -260,7 +331,7 @@ function CheckInForm({
         <>
           {error ? <Banner tone="danger" message={error} /> : null}
           <Button
-            label={serviceType === "CLOSED" ? "Catat toko tutup" : "Mulai kunjungan"}
+            label={serviceType === "CLOSED" ? "Catat toko tutup" : kalimat.tombol}
             iconLeft={serviceType === "CLOSED" ? "x-circle" : "log-in"}
             loading={saving}
             onPress={submit}
@@ -269,36 +340,48 @@ function CheckInForm({
       }
     >
       <SectionTitle
-        judul={revisit ? "Kunjungi lagi" : "Mulai kunjungan"}
-        keterangan={
-          revisit
-            ? "Outlet ini sudah pernah didatangi pada trip ini. Kunjungan baru berdiri sendiri — yang lama tetap tercatat."
-            : "Tersimpan di perangkat lebih dulu, lalu terkirim sendiri begitu ada jaringan."
-        }
+        judul={revisit ? kalimat.judulUlang : kalimat.judulBaru}
+        keterangan={revisit ? kalimat.keteranganUlang : kalimat.keteranganBaru}
       />
 
       <Card>
-        <View className="gap-2">
-          <Text size="sm" className="font-semibold text-foreground">
-            Hasil kunjungan
-          </Text>
-          {SERVICE_TYPES.map((option) => (
-            <ServiceTypeOption
-              key={option.value}
-              label={option.label}
-              icon={option.icon}
-              hint={option.hint}
-              selected={serviceType === option.value}
-              onSelect={() => setServiceType(option.value)}
-            />
-          ))}
-        </View>
+        {/*
+          Pemilih hasil HILANG pada walk-in, bukan dimatikan: "Toko tutup" ditolak DDL di sana
+          (CHECK `kind = 'OUTLET_VISIT' OR service_type = 'NORMAL'`), dan pilihan mati yang tak
+          pernah bisa dipilih hanya membuat sales mencari sebabnya.
+
+          Kartu GPS di bawahnya SENGAJA berdiri di luar blok ini (1 Sep 2026). Ia dulu ikut
+          hilang dengan alasan "koordinatnya diisikan ke `master.outlets`, dan walk-in tak
+          punya baris untuk diisi" — alasan yang gugur begitu koordinat check-in juga menjadi
+          titik posisi sales di peta monitor trip (UC-O-18b). Justru pada walk-in ia paling
+          dibutuhkan: kunjungan outlet masih punya lat/lng outletnya sebagai cadangan,
+          sedangkan penjualan di van tak menempel pada apa pun — check-in-nya SATU-SATUNYA
+          jejak di mana penjualan itu terjadi. Yang menyembunyikannya cuma kondisi render ini;
+          DDL, skema kontrak, service, maupun usecase tak satu pun mencabangkan `kind`.
+        */}
+        {walkIn ? null : (
+          <View className="gap-2">
+            <Text size="sm" className="font-semibold text-foreground">
+              Hasil kunjungan
+            </Text>
+            {SERVICE_TYPES.map((option) => (
+              <ServiceTypeOption
+                key={option.value}
+                label={option.label}
+                icon={option.icon}
+                hint={option.hint}
+                selected={serviceType === option.value}
+                onSelect={() => setServiceType(option.value)}
+              />
+            ))}
+          </View>
+        )}
 
         <LocationNote
           izin={izin}
           loading={memuat}
           hasPoint={koordinat != null}
-          outletHasPoint={outletHasPoint}
+          sasaran={walkIn ? { walkIn: true } : { walkIn: false, outletHasPoint }}
           onAsk={() => void minta()}
           onRetry={() => void segarkan()}
         />
@@ -306,14 +389,14 @@ function CheckInForm({
         <PhotoEvidence
           value={photos}
           onChange={setPhotos}
-          title="Foto bukti (opsional)"
+          title={kalimat.fotoJudul}
           hint="Foto tersimpan di ponsel dan terunggah sendiri begitu ada jaringan — memotret di daerah tanpa sinyal aman."
         />
 
         <Input
           label="Catatan (opsional)"
           icon="edit-3"
-          placeholder="mis. pemilik minta dikirim lagi minggu depan"
+          placeholder={kalimat.catatanContoh}
           value={notes}
           onChangeText={setNotes}
         />
@@ -359,35 +442,58 @@ function ServiceTypeOption({
 }
 
 /**
- * Keadaan GPS — dikatakan, bukan didiamkan, dan TIDAK pernah menghalangi.
+ * Apa yang direkam koordinat di layar ini — dan jawabannya BEDA pada dua bentuk kunjungan.
  *
- * Yang sudah punya titik tetap disebut sebaris: ia keterangan bahwa bukti kedatangan ikut
+ * Dibuat berbentuk union, bukan sepasang boolean bersebelahan, karena `outletHasPoint` memang
+ * TIDAK PUNYA arti pada walk-in: di sana tak ada baris outlet yang titiknya bisa kosong atau
+ * terisi. Dua boolean akan membiarkan kombinasi yang tak pernah ada (`walkIn` + outlet belum
+ * bertitik) tetap bisa diketik, dan yang tampil dari sana adalah kalimat tentang outlet pada
+ * layar yang tak punya outlet.
+ */
+type SasaranKoordinat = { walkIn: true } | { walkIn: false; outletHasPoint: boolean };
+
+/**
+ * Keadaan GPS — dikatakan, bukan didiamkan, dan TIDAK pernah menghalangi. Berlaku sama pada
+ * kunjungan outlet maupun penjualan walk-in: yang berbeda hanya kalimatnya, tak satu pun
+ * cabangnya menahan pengiriman (FR-ACT-01b/R-06).
+ *
+ * Yang sudah punya titik tetap disebut sebaris: ia keterangan bahwa bukti posisi ikut
  * tercatat, dan itu satu-satunya cara sales tahu bahwa diamnya layar berarti "sudah",
- * bukan "gagal". Outlet yang koordinatnya masih kosong mendapat kalimat tambahan — check-in
- * inilah yang akan mengisinya (D13–D16), dan itu pekerjaan yang pantas diketahui pelakunya.
+ * bukan "gagal". Kalimat penutupnya menyebut GUNA koordinat itu, dan gunanya memang dua:
+ * pada outlet yang titiknya masih kosong, check-in inilah yang mengisinya (D13–D16); pada
+ * walk-in tak ada yang diisi — koordinatnya merekam di mana van berhenti saat penjualan itu
+ * terjadi, satu-satunya keterangan letak yang akan dipunyai dokumen yang tak menempel pada
+ * toko mana pun (UC-O-18b).
  */
 function LocationNote({
   izin,
   loading,
   hasPoint,
-  outletHasPoint,
+  sasaran,
   onAsk,
   onRetry,
 }: {
   izin: "diizinkan" | "belum-ditanya" | "ditolak" | "mati" | null;
   loading: boolean;
   hasPoint: boolean;
-  outletHasPoint: boolean;
+  sasaran: SasaranKoordinat;
   onAsk: () => void;
   onRetry: () => void;
 }) {
+  // Kata benda yang dipakai seluruh kalimat di bawah — sekali di sini supaya tak ada cabang
+  // yang tertinggal menyebut "kunjungan" pada layar penjualan di van.
+  const ini = sasaran.walkIn ? "penjualan ini" : "kunjungan ini";
+  const tetapTercatat = sasaran.walkIn
+    ? "Tanpa itu penjualan tetap bisa dicatat."
+    : "Tanpa itu kunjungan tetap bisa dicatat.";
+
   if (izin === "belum-ditanya") {
     return (
       <View className="gap-2">
         <Banner
           tone="info"
           icon="map-pin"
-          message="Izinkan lokasi supaya kunjungan ini membawa bukti koordinat. Tanpa itu kunjungan tetap bisa dicatat."
+          message={`Izinkan lokasi supaya ${ini} membawa bukti koordinat. ${tetapTercatat}`}
         />
         <Button
           label="Izinkan lokasi"
@@ -408,8 +514,8 @@ function LocationNote({
         icon="map-pin"
         message={
           izin === "ditolak"
-            ? "Izin lokasi belum diberikan, jadi kunjungan ini tercatat tanpa koordinat. Anda bisa mengubahnya di setelan aplikasi pada ponsel."
-            : "Layanan lokasi ponsel sedang mati, jadi kunjungan ini tercatat tanpa koordinat. Nyalakan GPS lalu coba kunci lagi."
+            ? `Izin lokasi belum diberikan, jadi ${ini} tercatat tanpa koordinat. Anda bisa mengubahnya di setelan aplikasi pada ponsel.`
+            : `Layanan lokasi ponsel sedang mati, jadi ${ini} tercatat tanpa koordinat. Nyalakan GPS lalu coba kunci lagi.`
         }
       />
     );
@@ -421,7 +527,11 @@ function LocationNote({
         <Banner
           tone="info"
           icon="map-pin"
-          message="Koordinat belum terkunci. Kunjungan tetap bisa dicatat — hanya tanpa bukti posisi."
+          message={
+            sasaran.walkIn
+              ? "Koordinat belum terkunci. Penjualan tetap bisa dicatat — hanya tanpa bukti posisi."
+              : "Koordinat belum terkunci. Kunjungan tetap bisa dicatat — hanya tanpa bukti posisi."
+          }
         />
         <Button
           label="Coba kunci lokasi"
@@ -440,9 +550,11 @@ function LocationNote({
       tone="success"
       icon="map-pin"
       message={
-        outletHasPoint
-          ? "Koordinat terkunci dan akan ikut tersimpan sebagai bukti kedatangan."
-          : "Koordinat terkunci. Outlet ini belum punya titik di kantor, jadi check-in Anda sekaligus mengisinya."
+        sasaran.walkIn
+          ? "Koordinat terkunci. Penjualan ini tidak menempel pada toko mana pun, jadi titik ini yang merekam di mana van berhenti saat barangnya diserahkan."
+          : sasaran.outletHasPoint
+            ? "Koordinat terkunci dan akan ikut tersimpan sebagai bukti kedatangan."
+            : "Koordinat terkunci. Outlet ini belum punya titik di kantor, jadi check-in Anda sekaligus mengisinya."
       }
     />
   );
@@ -470,7 +582,8 @@ function VisitDetail({
   openQuotation,
 }: {
   activity: Activity;
-  outletId: string;
+  /** `null` pada penjualan WALK-IN — tak ada outlet yang dikunjungi. */
+  outletId: string | null;
   pending: boolean;
   /**
    * Slip terbuka outlet ini, dilanggan SEKALI di layar lalu dioperkan sebagai prop.
@@ -512,14 +625,18 @@ function VisitDetail({
    * ditutup umumnya sudah ditandai diretur — pilnya akan hilang justru pada kunjungan yang
    * benar-benar menyerahkan barang.
    */
-  const dokumen = useVisitDocs(activity.id);
+  const dokumen = useVisitDocs(activity.id, activity.outletId ?? null);
 
+  const walkIn = activity.kind === "WALK_IN";
   const keadaan: VisitState = terkunci
     ? {
+        isWalkIn: walkIn,
         hasOtherOpenQuotation: false,
         hasBalanceContent: dokumen.balance != null,
         hasQuotationContent: dokumen.slipDibuat != null,
         hasReceiptContent: dokumen.payments.length > 0,
+        hasSwappableQuotation: dokumen.adaSlipUntukSwap,
+        hasSwapContent: dokumen.swaps.length > 0,
         /*
          * Kunjungan yang sudah DITUTUP meninggalkan jejak checkout — itulah yang memunculkan
          * pilnya di mode riwayat (25 Agu 2026). Sebelumnya tak ada satu pun layar yang
@@ -535,6 +652,7 @@ function VisitDetail({
         isHistory: true,
       }
     : {
+        isWalkIn: walkIn,
         /*
          * Slip milik kunjungan INI tidak dihitung sebagai "ada yang perlu di-balance":
          * barangnya baru saja diserahkan, dan sisanya dihitung pada kunjungan berikutnya.
@@ -551,6 +669,8 @@ function VisitDetail({
         hasBalanceContent: dokumen.balance != null,
         hasQuotationContent: slipKunjunganIni,
         hasReceiptContent: dokumen.payments.length > 0,
+        hasSwappableQuotation: dokumen.adaSlipUntukSwap,
+        hasSwapContent: dokumen.swaps.length > 0,
       };
 
   const startedAt = useMemo(
@@ -627,10 +747,7 @@ function VisitDetail({
              * sana membuang seluruh langkah yang telanjur menumpuk di atasnya — sekaligus
              * bergerak kiri→kanan, arah yang benar untuk "kembali".
              */
-            router.dismissTo({
-              pathname: "/trip/activity/[outletId]",
-              params: { outletId },
-            });
+            router.dismissTo(ruteHub(outletId));
           }}
         />
       }

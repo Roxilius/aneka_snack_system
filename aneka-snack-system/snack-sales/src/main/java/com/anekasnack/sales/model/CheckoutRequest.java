@@ -11,30 +11,31 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Request {@code POST /checkout} — langkah TERAKHIR kunjungan (API_CONTRACT §10.A.1),
+ * Request {@code POST /checkout} — langkah TERAKHIR sebuah kunjungan (API_CONTRACT §10.A.1),
  * idempotent.
  *
- * <p>{@code context = ACTIVITY} → {@code activityId} wajib, dan kunjungannya ditutup
- * ({@code COMPLETED}). {@code context = WALK_IN} → {@code walkInTripId} wajib, dan tidak ada
- * kunjungan yang ditutup.</p>
+ * <p><b>Field {@code context} DICABUT 26 Agu 2026</b>, bersama {@code walkInTripId} dan
+ * {@code walkInReceiptId}. Sejak penjualan walk-in menjadi kunjungan biasa yang dibedakan
+ * {@code activity.kind}, tidak ada lagi konteks yang bisa disebut klien — dan konteks yang
+ * tidak menentukan apa pun adalah field yang akan diisi salah suatu hari, lalu membuat
+ * checkout kunjungan outlet terbaca sebagai checkout walk-in: barang gratisnya tercatat tanpa
+ * outlet, dan kunjungannya tak pernah tertutup. Yang menentukan bentuk dokumen sekarang adalah
+ * kunjungan yang ditunjuk {@code activityId}, satu-satunya sumber yang tak bisa diketik ulang
+ * pemanggil.</p>
+ *
+ * <p>{@code activityId} karena itu WAJIB, dan kunjungannya SELALU ditutup ({@code COMPLETED}) —
+ * termasuk penjualan walk-in, yang memang punya kunjungannya sendiri sejak
+ * {@code POST /activities} ber-{@code kind = WALK_IN}.</p>
  *
  * <p>FOC opsional; bila {@code foc.items} berisi barang, minimal 1 foto wajib
  * ({@code FOC_PHOTO_REQUIRED}) dan stok van harus cukup ({@code STOCK_INSUFFICIENT}).</p>
- *
- * @param walkInReceiptId kuitansi walk-in yang menaungi pemberian ini — dibawa demi
- *                        penelusuran, tidak menentukan apa pun di sisi tulis.
  */
 public record CheckoutRequest(
-        @NotNull Context context,
-        UUID activityId,
-        UUID walkInTripId,
-        UUID walkInReceiptId,
+        @NotNull UUID activityId,
         String recipientName,
         String recipientPhone,
         @Valid FocPayload foc
 ) {
-
-    public enum Context { ACTIVITY, WALK_IN }
 
     /**
      * Barang gratis yang diserahkan saat berpamitan.

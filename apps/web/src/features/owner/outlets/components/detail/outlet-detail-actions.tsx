@@ -3,23 +3,20 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, MoreVertical, Pencil, Trash2 } from "lucide-react";
+import { MoreVertical, Pencil, Trash2 } from "lucide-react";
 import type { Outlet } from "@anekasnack/types";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { OutletApproveDialog } from "../outlet-approve-dialog";
 import { OutletDeleteDialog } from "../outlet-delete-dialog";
 
 export interface OutletDetailPermissions {
   canUpdate: boolean;
   canDelete: boolean;
-  canApprove: boolean;
 }
 
 /**
@@ -28,10 +25,6 @@ export interface OutletDetailPermissions {
  * "Ubah data" mengarah ke PANEL di halaman daftar (`?edit={id}`), bukan form kedua di
  * sini — satu form untuk dua tempat. Kalau halaman detail punya formnya sendiri,
  * validasinya pasti menyimpang tanpa ada yang gagal (pola `product-detail-actions.tsx`).
- *
- * "Setujui" hanya muncul pada outlet yang MEMANG menunggu: backend menolak sisanya
- * dengan 422, dan menawarkan aksi yang pasti gagal lebih buruk daripada tidak
- * menawarkannya.
  */
 export function OutletDetailActions({
   outlet,
@@ -41,11 +34,7 @@ export function OutletDetailActions({
   permissions: OutletDetailPermissions;
 }) {
   const router = useRouter();
-  const [approveOpen, setApproveOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-
-  const canApproveThis = permissions.canApprove && outlet.status === "PENDING_APPROVAL";
-  const showMenu = canApproveThis || permissions.canDelete;
 
   return (
     <div className="flex items-center gap-2">
@@ -58,7 +47,7 @@ export function OutletDetailActions({
         </Button>
       ) : null}
 
-      {showMenu ? (
+      {permissions.canDelete ? (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="outline" size="icon" aria-label="Aksi lain untuk outlet ini">
@@ -66,34 +55,13 @@ export function OutletDetailActions({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-48">
-            {canApproveThis ? (
-              <DropdownMenuItem onSelect={() => setApproveOpen(true)}>
-                <CheckCircle2 className="size-4" />
-                Setujui
-              </DropdownMenuItem>
-            ) : null}
-            {permissions.canDelete ? (
-              <>
-                {canApproveThis ? <DropdownMenuSeparator /> : null}
-                <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
-                  <Trash2 className="size-4" />
-                  Hapus outlet
-                </DropdownMenuItem>
-              </>
-            ) : null}
+            <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
+              <Trash2 className="size-4" />
+              Hapus outlet
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       ) : null}
-
-      <OutletApproveDialog
-        outlet={approveOpen ? outlet : null}
-        onClose={() => setApproveOpen(false)}
-        onDone={() => {
-          setApproveOpen(false);
-          // Status berubah → muat ulang RSC supaya badge & banner ikut segar.
-          router.refresh();
-        }}
-      />
 
       <OutletDeleteDialog
         outlet={deleteOpen ? outlet : null}

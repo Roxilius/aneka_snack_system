@@ -17,16 +17,25 @@ Tanda `[x]` berarti sudah selesai, `[ ]` belum, `[~]` baru sebagian.
 
 Ringkasan status per 19 Juli 2026 (backend): seluruh entity/tabel untuk semua modul sudah dibuat dan lolos validasi skema. Modul platform, auth, master, dan stock sudah jadi lengkap. Modul trip, sales, notification, dan reporting baru sampai tahap entity — logika bisnisnya belum ada.
 
-**Ringkasan status per 24 Agu 2026 (backend):** platform (termasuk perakit `GET /sync/pull`
+**Ringkasan status per 26 Agu 2026 (backend):** platform (termasuk perakit `GET /sync/pull`
 dan penyimpanan berkas `POST /files/presign`), auth, master, stock, dan **trip** sudah lengkap.
-`snack-reporting` lengkap untuk dashboard ketiga peran + forecast + performance; ekspor & bulk
-import belum. **`snack-sales` kini punya rantai lapangan yang utuh sampai UANG**: check-in
+`snack-reporting` lengkap untuk dashboard ketiga peran + forecast + performance + **ekspor
+laporan** (5 Sep 2026); bulk import di luar cakupan. **`snack-sales` kini punya rantai lapangan yang utuh sampai UANG**: check-in
 (§7.1–7.3), stock in slip (§8.1), balance stock (§9.1), dan pembayaran lapangan (§8.5, 24 Agu
 2026) — di samping sisi BACA yang memang sudah lengkap dan dua jalur bayar kantor
 (`POST /receipts/office`, `POST /receipts/{id}/void`) — dan sejak 24 Agu 2026 **kunjungannya
 bisa DITUTUP dari lapangan** lewat `POST /checkout` (§10.A.1), yang sekaligus satu-satunya
-penerbit FOC. Slip & balance ikut membawa foto bukti opsional pada tanggal yang sama. Yang
-tersisa dari T-2: walk-in dan swap. `snack-notification` masih entity saja (T-14).
+penerbit FOC. Slip & balance ikut membawa foto bukti opsional pada tanggal yang sama.
+**Penjualan WALK-IN selesai 26 Agu 2026** — tanpa endpoint baru: ia kunjungan
+ber-`kind = WALK_IN` yang memakai rantai yang sama, dan `POST /walk-in-sales` (§10.1) DICABUT
+dari kontrak bersama izin `walk_in_sale:create`. **TUKAR BARANG selesai 29 Agu 2026**
+(`POST /swaps` + `GET /swaps`, §11.5, izin `swap:create`/`swap:read`) — dan dengan itu rantai
+kunjungan lengkap ENAM langkah. **PEMBATALAN KUNJUNGAN selesai 1 Sep 2026**
+(`POST /activities/{id}/cancel`, §7.4, UC-S-08) — dan dengan itu **T-2 LUNAS seluruhnya**:
+sisi tulis `snack-sales` tak punya endpoint yang tertinggal lagi. T-13 (penyimpanan berkas)
+lunas 21 Agu; **T-17 belum** — `CreateExpenseRequest`
+masih tanpa `photoUrl`, jadi foto struk biaya tetap tak bisa disimpan.
+`snack-notification` masih entity saja (T-14).
 
 Ringkasan status per 25 Juli 2026 (frontend): **fondasi monorepo web + mobile selesai** (Fase 0–4 + pengerasan bagian B) dengan satu slice referensi per app. Aturan arsitektur, konvensi, dan checklist hapus-mock kini ada di `CLAUDE.md` (root) + `docs/FE-DOMAIN-LAYERING.md`, `docs/FE-MOCK-CHECKLIST.md`, `docs/BUILD-MOBILE.md`, dan `README.md` — sehingga `docs/FRONTEND_ARCHITECTURE_PROMPT.md` sudah terserap dan boleh dihapus. Fitur domain web/mobile menyusul mengikuti pola slice referensi (lihat dua section aplikasi di bawah).
 
@@ -38,7 +47,7 @@ Dokumen ini mengikuti PRD, PDD, DB_SCHEMA, API_CONTRACT, dan OWNER_FLOW yang sud
 - [x] DB_SCHEMA (rancangan tabel + kamus data)
 - [x] API_CONTRACT (kontrak endpoint)
 - [x] OWNER_FLOW (alur kerja owner)
-- [x] USE_CASES (spesifikasi use case ketiga role — owner, gudang, sales)
+- [x] USE_CASE_MODEL (spesifikasi use case ketiga role — owner, gudang, sales; sejak 2 Sep 2026 satu-satunya dokumen use case, `USE_CASES.md` dilebur ke sana dan dihapus)
 
 ## Fondasi & Infrastruktur
 - [x] Pustaka bersama `snack-common` (format response, exception, kode error, paging, pelindung Redis, idempotency)
@@ -225,14 +234,19 @@ Selesai 12 Agustus 2026 (sisi backend penuh; layar web & mobile menyusul).
   `CARGO_TITIP` dibuat-atau-ditemukan server dari `titipPlace`, dibandingkan tanpa peduli
   besar-kecil huruf supaya menitip dua kali di tempat sama tidak membelah saldonya.
 - [x] Biaya trip: catat pengeluaran + rekap per kategori **dihitung di database** (`group by`).
-  JSON saja — varian multipart foto struk menunggu TECH_DEBT T-13.
+  JSON saja — foto struk menunggu TECH_DEBT T-17 (`CreateExpenseRequest` belum punya
+  `photoUrl`; jalur berkasnya sendiri sudah ada sejak `POST /files/presign`).
 - [x] Tutup trip: owner memverifikasi setoran lalu menutup. Guard van harus nol menghitung
   **SEMUA kondisi** (GOOD+OBBF+SPOILED), bukan hanya yang layak jual — van bersisa barang
   rusak tidak boleh lolos. Titip terbuka & piutang BUKAN penghalang.
 - [x] `TripClient` diperluas: `isInProgress`, `getTrip`, `getTrips` (batch) — dipakai modul
   sales kelak; TIDAK membuat jalur baca kedua.
-- [ ] Pantau trip real-time (posisi terakhir, aktivitas, dokumen baru) — sengaja ditunda,
-  lihat TECH_DEBT T-12
+- [x] Pantau trip real-time (posisi terakhir, aktivitas, dokumen baru) — **2 Sep 2026**,
+  melunasi TECH_DEBT T-12. Dikerjakan di **`snack-reporting`, bukan di sini**:
+  `GET /api/monitoring/trips/{id}` (§14.7) merakit kunjungan (`snack-sales`), koordinat
+  outlet (`snack-master`), sisa van (`snack-stock`), dan biaya (modul ini) lewat interface
+  `*-client`. Yang ditambahkan DARI SISI TRIP hanya `TripClientResponse.actualEndAt` —
+  monitor perlu membedakan trip yang sudah ditutup dari yang masih berjalan.
 
 Tiga hal yang ditemukan meleset dari dokumen saat digarap, dan sudah diperbaiki:
 
@@ -250,13 +264,16 @@ Tiga hal yang ditemukan meleset dari dokumen saat digarap, dan sudah diperbaiki:
   menolak setiap kiriman. Ditambahkan ke V008. Lokasi `CARGO_TITIP` sengaja TIDAK di-seed:
   tempat titip arbitrer dan lahir bersama dokumennya.
 
-## Modul sales — kunjungan, penjualan, pembayaran, FOC, swap (rantai check-in → slip → balance → bayar → CHECKOUT selesai; walk-in & swap menunggu)
+## Modul sales — kunjungan, penjualan, pembayaran, FOC, swap (rantai ENAM langkah selesai: check-in → balance → slip → swap → bayar → checkout; walk-in ikut memakainya)
 
 Client yang dipakai: `StockClient`, `ProductClient`, `OutletClient`, `PriceClient`, `TripClient`, `UserClient`, `DocumentNumberClient`.
 
 - [x] Entity semua tabel sales beserta enum-nya
-- [~] Kunjungan (activity): check-in dengan GPS dan foto **selesai 22 Agu 2026** (§7.1–7.3);
-  pembatalan menyeluruh (§7.4) belum
+- [x] Kunjungan (activity): check-in dengan GPS dan foto **selesai 22 Agu 2026** (§7.1–7.3);
+  **pembatalan menyeluruh selesai 1 Sep 2026** (§7.4) — `ActivityCancelService` membalik slip,
+  tagihan, kuitansi, FOC, swap, dan baris balance dalam satu transaksi; gerakan pembaliknya
+  ber-`refType = ACTIVITY_CANCEL`, dan yang menabrak saldo yang sudah ditarik gerakan lain
+  ditolak `ACTIVITY_CANCEL_STOCK_MOVED` alih-alih dipaksa lewat `ADJUSTMENT`
 - [x] **Stock In Slip (22 Agu 2026)**: penjualan langsung (invoice) atau konsinyasi; stok
   keluar van ke lokasi `OUTLET` (D2/J11), harga dihitung ulang server (D4), satu slip terbuka
   per outlet (J10)
@@ -268,18 +285,28 @@ Client yang dipakai: `StockClient`, `ProductClient`, `OutletClient`, `PriceClien
   di dalam kunjungan (`activityId` terisi) dan di luarnya (`activityId` null, J12); multi-invoice
   FIFO tertua lebih dulu, boleh dicicil, transfer wajib ber-`transferRef` + foto bukti hasil
   presign. Sisi BACA selesai 14 Agu 2026 (`GET /receipts`, §8.6)
-- [ ] Walk-in: penjualan sekali klik ke pembeli langsung, wajib lunas
+- [x] **Walk-in (26 Agu 2026) — TANPA endpoint baru.** `POST /walk-in-sales` (§10.1) DICABUT;
+  penjualan di depan van adalah KUNJUNGAN ber-`kind = WALK_IN` yang memakai rantai yang sama
+  (`/activities` → `/quotations` → `/receipts` → `/checkout`). Yang membedakannya cuma dua:
+  tidak ada balance stock (slipnya lahir `is_returned = true`, barangnya `OUT` dari ledger),
+  dan **wajib dibayar lunas** — ditegakkan di `/receipts` (400 `WALK_IN_PAYMENT_MISMATCH`)
+  DAN di `/checkout` (422 `WALK_IN_NOT_SETTLED`). Harga dari price code ber-`code` `Walk-In`
+  (fallback `base_price` + log WARN bila owner mencabutnya); id-nya ikut `/sync/pull` sebagai
+  `walkInPriceCodeId`. Konsinyasi walk-in ditolak 422 `WALK_IN_REQUIRES_INVOICE`. Izin
+  `walk_in_sale:create` **dihapus** dari V003 — tak ada lagi endpoint yang menjaganya
 - [x] **Checkout + FOC (24 Agu 2026)**: `POST /checkout` (§10.A.1) — satu-satunya penutup
   kunjungan sejak §7.3 dicabut, dan satu-satunya penerbit FOC. Foto wajib begitu ada barang
   (400 `FOC_PHOTO_REQUIRED`), foto TANPA barang ditolak, checkout ulang ditolak 400
   `ACTIVITY_ALREADY_COMPLETED`. **Harga FOC ditetapkan server dari `products.base_price`** —
-  klien tidak mengirimnya sama sekali. Stok keluar van (`OUT`, `ref_type = FOC`). Konteks
-  `WALK_IN` ikut dibangun tetapi **belum bisa diverifikasi** sampai `POST /walk-in-sales` ada.
+  klien tidak mengirimnya sama sekali. Stok keluar van (`OUT`, `ref_type = FOC`).
+  **Field `context` DICABUT 26 Agu 2026** bersama `walkInTripId`/`walkInReceiptId`: walk-in
+  kini kunjungan biasa, jadi `activityId` cukup — dan response menyebut `activityKind`, yaitu
+  apa yang benar-benar tercatat alih-alih apa yang dikatakan pemanggil.
   Sisi BACA sudah dibuka 14 Agu 2026 (`GET /foc-transactions`, §10.A.2)
 - [x] **Foto bukti slip & balance (24 Agu 2026)**: `photoUrls` OPSIONAL di `POST /quotations`
   dan `POST /balance-stock`, tersimpan di `quotation_photos` / `balance_stock_photos`, jenis
   berkas `QUOTATION` / `BALANCE` (§17). Ikut muatan `/sync/pull`
-- [ ] Swap (tukar barang) atas retur penjualan langsung yang sudah dibayar; foto wajib, tidak menyentuh uang
+- [x] Swap (tukar barang) atas barang yang sudah tertagih — dua sumbernya retur penjualan langsung & kelebihan retur konsinyasi; foto WAJIB, tidak menyentuh uang, menunjuk SLIP bukan invoice (29 Agu 2026)
 - [ ] Piutang beserta aging (saldo kredit outlet **dicabut** 14 Agu 2026 — lihat di bawah)
 - [x] ~~Refund & saldo kredit outlet~~ — **DIHAPUS SELURUHNYA (14 Agu 2026).** Dua langkah,
   dan langkah keduanya yang penting. **12 Agu 2026:** refund dikeluarkan dari cakupan — retur
@@ -329,8 +356,43 @@ keputusan 9 Agu — tidak ada lagi view agregat di sistem ini.)
   karena ia SALDO. Kunjungan dicacah `COUNT(DISTINCT outlet_id)` atas activity `NORMAL` +
   `COMPLETED`, dan sisa outlet = **selisih himpunan** rute vs yang sudah dikunjungi — bukan
   pengurangan dua angka. Periode WIB lewat `DashboardPeriodRange` yang sama dengan §14.1.
-- [ ] Ekspor PDF dan Excel: inventory, penjualan, aktivitas, aging piutang
-- [ ] Pengaturan sistem; audit log
+- [x] **Ekspor laporan Excel + PDF** (5 Sep 2026, UC-O-26 §19) — tujuh jenis: penjualan,
+  umur piutang, stok, aktivitas operasional, FOC, performa sales, penutupan trip.
+  `POST /report-exports` membalas **JOB**, bukan berkas; perakitannya dikerjakan
+  `ReportExportPollerJob` (`@Scheduled` poller, **bukan `@Async`** — job yang sedang
+  dirakit saat restart akan menggantung `RUNNING` selamanya pada model itu).
+  - **Berkas disimpan BYTEA di `reporting.report_exports`, bukan MinIO** — bucket berkas
+    bukti public-read dengan URL permanen tidak boleh memegang laporan keuangan.
+    Konsekuensinya `snack-common` tak tersentuh: backend tak perlu bisa menulis objek S3.
+  - **Builder (data) dipisah dari writer (byte)** di `service/export/` — itulah yang
+    membuat 7 laporan × 2 format bukan 14 kelas. `ReportBuilderRegistry` MENOLAK BOOT bila
+    ada jenis/format tanpa perakitnya.
+  - **Tiga `*ExportClient` BARU** (`snack-sales`, `snack-stock`, `snack-trip`), berdiri
+    terpisah dari `*DashboardClient`/`*PerformanceClient` yang Javadoc-nya melarang method
+    per-baris. Menumpangkannya ke sana akan menghapus larangan itu untuk seluruh
+    pemakainya — lihat catatan di kepala tiap interface baru.
+  - **Umur piutang berlingkup POSISI** (boleh tanggal lampau) — `searchAgingAsOf`
+    merekonstruksi sisanya dari `receipt_invoice_allocations`, BUKAN dari
+    `invoices.paid_amount` yang selalu berisi keadaan hari ini. Query-nya berdiri
+    TERPISAH dari `searchAging` yang melayani `/owner/receivables`; batas ember & aturan
+    status diulang di sana dan **wajib dijaga tetap sama**. Pembatalan invoice ikut
+    berlingkup waktu lewat `invoices.voided_at` — kolom baru (5 Sep 2026, bersama
+    `quotations.voided_at`) yang CHECK constraint-nya membuat `VOID` tanpa jejak waktu
+    mustahil.
+  - Batas: 50.000 baris & 366 hari; retensi berkas 7 hari, riwayat 90 hari.
+- [x] Pengaturan sistem — `GET /system-settings`, `PUT /system-settings/{key}`, bulk
+  `PUT /system-settings` (3 Sep 2026, UC-O-25). Validasi per `value_type` di
+  `SettingValidator` (rentang INTEGER **hardcode**, bukan kolom DB: rentang adalah aturan
+  program, dan kolomnya menuntut menyunting V014 yang sudah ter-apply). Bulk
+  **all-or-nothing** dengan satu pesan gabungan. Cache in-memory ber-TTL 60 detik,
+  di-invalidasi **setelah commit**.
+- [x] Audit log — `GET /audit-logs` + `GET /audit-logs/{id}` (8 Sep 2026, UC-O-24,
+  API_CONTRACT §20). Lima penulis BARU dipasang bersamaan (outlet, golongan harga,
+  `products.base_price`, pengguna, kuitansi) lewat `AuditLogEvent` di `snack-common` —
+  `AuditLogRecorder` terkunci di `snack-reporting` oleh ArchUnit. Listener
+  `AFTER_COMMIT`, jadi jaminannya lebih lemah daripada jalur `system_settings` yang
+  sinkron; sengaja, supaya jejak audit tak pernah membatalkan perubahan yang sah.
+  Retensi dipicu `AuditLogCleanupJob` (`fn_cleanup_audit_logs()`, V016).
 - [x] Forecasting (moving average) — `GET /forecast/products` (8 Agu 2026). Dihitung dari
   `ProductClient` + `StockForecastClient`, **tanpa view lintas modul**, supaya tetap benar
   bila modul dipindah ke schema/service tersendiri.
@@ -404,23 +466,26 @@ Owner (belum — rutenya sudah ada sebagai halaman "sedang dibangun"):
   bawahnya), cari nama ber-debounce, filter provinsi, tab status, panel geser
   tambah/ubah, dialog Setujui + Hapus. **Banner antrean** di atas daftar (bukan halaman
   terpisah) memakai `GET /outlets/pending-approval?size=1` — dijaga `outlet:approve`,
-  jadi staf gudang tidak melihat pekerjaan yang bukan miliknya.
+  jadi staf gudang tidak melihat pekerjaan yang bukan miliknya. **Seluruh kalimat tentang
+  banner & dialog Setujui di baris ini DICABUT 2 Sep 2026** — lihat butir di bawahnya.
   - Halaman detail `/owner/outlets/[id]` SENGAJA belum dibuat: isinya (harga khusus
     outlet, riwayat kunjungan, piutang) milik modul yang belum digarap, jadi sekarang ia
     hanya akan jadi "panel yang sama tapi lebih besar".
-  - **Tolak DITUNDA** — `POST /outlets/{id}/reject` belum ada di `OutletController`, dan
-    layar sengaja tidak menampilkan tombolnya selama endpointnya belum ada. Bila dibuat:
-    status → `INACTIVE`, alasan WAJIB diisi (menolak tanpa alasan tak berguna bagi sales
-    yang mendaftarkan).
+  - **Setujui & Tolak DICABUT 2 Sep 2026** — bersama seluruh alur persetujuan outlet
+    (UC-O-06 & UC-O-07). Banner antrean, tab "Menunggu", dan dialog Setujui dibongkar;
+    `POST /outlets/{id}/reject` tidak pernah dibuat dan tidak akan dibuat. Outlet buatan
+    sales lahir `ACTIVE` — koordinasinya sudah terjadi lewat telepon sebelum formnya
+    dibuka.
 - [x] **Provinsi jadi master data** (9 Agu 2026) — `master.provinces` (38 baris, kode
   BPS) + `outlets.province_id` FK menggantikan teks bebas; `GET /outlets` menerima
   `?provinceId=` (bukan `?province=`). Alasannya: filter provinsi membandingkan PERSIS,
   sehingga teks bebas dari lapangan membuat filter itu mustahil ditepati.
   Ikut berubah: `OutletRequest/Response`, `packages/types` + `contracts`, skema SQLite
   mobile (`province_id` + `province_name` didenormalisasi), `SyncPullResponse.OutletItem`.
-- [ ] Tolak outlet — `POST /outlets/{id}/reject` (`outlet:approve`): status → `INACTIVE`,
-  `notes` WAJIB, non-`PENDING_APPROVAL` → 422 `OUTLET_NOT_PENDING`. Satu-satunya endpoint
-  master yang masih kurang.
+- [x] ~~Tolak outlet — `POST /outlets/{id}/reject`~~ **DICABUT 2 Sep 2026.** Persetujuan
+  outlet dihapus seluruhnya; yang dibongkar justru `POST /outlets/{id}/approve` dan
+  `GET /outlets/pending-approval`. `POST /outlets` sebagai gantinya menerima `id` dari
+  klien (pola J8) dan `tripId` opsional yang menyisipkan outlet ke rute trip berjalan.
 - [x] **Harga Outlet / Price Code** (9 Agu 2026) — `/owner/pricing` + detail
   `/owner/pricing/{id}`. Model harga DIGANTI TOTAL: `outlet_product_prices` (harga per
   pasangan outlet×produk) dibuang, diganti `master.price_codes` + `price_code_items`,
@@ -549,7 +614,26 @@ Owner (belum — rutenya sudah ada sebagai halaman "sedang dibangun"):
     sebagai AKIBAT muat van, dan `PUT /trips/{id}` memang tidak ada di §6.1.
   - Tiga kartu detail (biaya, titipan, cargo) dalam **Suspense terpisah**; yang gagal muat
     tetap dirender ber-"—", yang tak boleh dilihat dihilangkan sama sekali.
-- [ ] Trip live-monitor — `/trips/{id}/live-monitor` (🔶, TECH_DEBT T-12)
+- [x] **Trip live-monitor (2 Sep 2026)** — UC-O-18b, `/owner/trips/[id]/live-monitor`
+  terhadap **`GET /api/monitoring/trips/{id}`** (§14.7) yang dibuat bersamanya. Melunasi
+  TECH_DEBT T-12; penanda 🔶 dicabut — endpointnya nyata, **tanpa mock** (aturan 13 Agu 2026),
+  jadi layar ini hanya hidup bila `API_BASE_URL` terisi. Path-nya **bukan**
+  `/trips/{id}/live-monitor` yang dijanjikan spek lama; alasannya di §14.7. Empat hal yang
+  perlu diingat kontributor berikutnya:
+  - **Layar PERTAMA di repo yang menyegar dirinya sendiri.** `shared/ui/auto-refresh.tsx` +
+    `shared/lib/auto-refresh.ts` (konstanta & hitungan umur, MURNI tanpa `"use client"`) —
+    sebelum ini tak ada satu pun `setInterval`/SWR/TanStack Query di `apps/web`. Ditulis di
+    `shared/` sejak awal supaya layar berikutnya memakainya apa adanya, bukan menyalin
+    `setInterval`-nya.
+  - **Umur data dihitung terhadap `serverTime` SERVER**, bukan jam browser; jam klien yang
+    meleset melaporkan "sales baru saja check-in" pada trip yang diam sejak pagi.
+  - **Penyegaran berhenti** saat tab tersembunyi dan saat trip `CLOSED` — yang kedua
+    MENYEBUTKAN sebabnya, sebab layar diam yang tetap menjanjikan pembaruan membuat pengamat
+    menunggu angka bergerak sampai ia menyimpulkan layarnya rusak.
+  - **BUKAN entri menu** — terdaftar di `UNLISTED_ROUTE_PERMISSIONS` (`trip:read`): pemantauan
+    selalu tentang SATU trip, jadi ia tak punya arti sebagai butir menu yang bisa dibuka tanpa
+    memilih trip lebih dulu. Nilai uang digating `invoice:read` lagi, terpisah, di dalam
+    halaman. Peta: `react-leaflet` + OpenStreetMap (TECH_DEBT T-20, T-21).
 - [x] **Piutang & umur utang (14 Agu 2026)** — UC-O-20, `/owner/receivables` + detail
   `[outletId]`, terhadap **`GET /receivables/aging`** (§13.1a) yang dibuat bersamanya.
   Melunasi bagian `/receivables` dari TECH_DEBT T-4. Yang perlu diingat kontributor
@@ -584,7 +668,16 @@ Owner (belum — rutenya sudah ada sebagai halaman "sedang dibangun"):
     bisa berselisih.
   - Preset periodenya `today|week|month` + rentang sendiri — **berbeda** dari preset
     dashboard (`today|month|year`), dan itu disengaja.
-- [ ] Laporan lain + ekspor (sales/trip-closure/receivable/stock) — `/reports/*/export` (🔶)
+- [x] **Ekspor laporan** (5 Sep 2026, UC-O-26) — `/owner/reports`: form pemilih jenis +
+  format + periode + saringan, dan daftar riwayat job yang **menyegar dirinya sendiri**
+  (`AutoRefresh`, 10 detik) sampai seluruh job selesai. `PendingReportsNote` DIHAPUS —
+  kalimatnya tidak lagi benar.
+  - **Route Handler proxy** `app/(owner)/owner/reports/exports/[id]/download/route.ts` —
+    satu-satunya jalur BINER di `apps/web`. Meneruskan body sebagai STREAM dan meneruskan
+    `Content-Disposition` dari backend apa adanya; kegagalannya jadi redirect ber-pesan,
+    sebab `<a download>` yang menerima envelope JSON akan menyimpan `.xlsx` yang rusak.
+  - Saringan pembuatan ekspor SENGAJA tidak di URL (beda dari filter FOC di atasnya): ia
+    isian FORM, dan draf form di URL membuat tiap ketikan menulis riwayat browser.
 - [x] **Forecast produk** (12 Agu 2026) — `/owner/forecast`: pemilih periode 30/60/90 dan
   saringan urgency (Semua · Mendesak · Segera · Aman · Tanpa saran), keduanya di URL.
   BACA-SAJA — tidak ada panel, dialog, maupun Server Action, dan karena itu tidak ada satu
@@ -625,11 +718,32 @@ Owner (belum — rutenya sudah ada sebagai halaman "sedang dibangun"):
     berbeda jenis (sesi user diputus), jadi ia butuh konfirmasinya sendiri.
   - **Aksi yang pasti ditolak server tidak ditawarkan** (pola `owner/outlets`): baris "Anda"
     tanpa Hapus, sakelar Aktif-nya mati, dan Reset password diganti "Ganti password saya".
-  - Matriks izin per peran sengaja DI LUAR cakupan → TECH_DEBT T-8 (`/owner/roles`).
-- [ ] Matriks izin per peran — `/roles/{id}/permissions` (TECH_DEBT T-8)
+  - Matriks izin per peran sengaja DI LUAR cakupan → layar tersendiri, lihat baris di bawah.
+- [x] **Matriks izin per peran** (9 Sep 2026, UC-O-14) — `/owner/roles` + `/owner/roles/{id}`,
+  melunasi TECH_DEBT T-8. Layar DRAF seperti `owner/pricing/[id]`: SELURUH katalog izin
+  ditampilkan sebagai centang per grup `resource`, perubahan tertahan, lalu dikirim sekali
+  lewat `PUT /roles/{id}/permissions` yang mengganti seluruh kumpulan.
+  - **Katalog izin datang dari `GET /permissions`, bukan `ALL_PERMISSIONS`** di
+    `packages/constants`: paket itu cermin seed yang boleh memuat izin yang endpoint-nya
+    sudah dicabut, dan merendernya berarti menawarkan kemampuan yang tak ada — kendali
+    yang berbohong, lalu ditolak 404 saat disimpan.
+  - **Pagar penguncian-diri ditegakkan DUA kali** (UC-O-14 E2, sebelumnya tak dijaga sama
+    sekali): server menolak 422 `ROLE_LOCKOUT_FORBIDDEN` bila `user:manage` dicabut dari
+    peran TERAKHIR yang memilikinya — pagarnya pada pemegang terakhir, BUKAN pada nama
+    `OWNER`, sebab izin itu bisa didelegasikan lewat data. Layar mengunci centangnya bila
+    peran itu peran pengguna yang sedang login, dan memperingatkan untuk peran lain.
+  - **Tak ada tombol Tambah/Hapus peran** — `POST /roles` & `DELETE /roles/{id}` memang tak
+    ada di kontrak; peran lahir dari seed (FR-RBAC-01).
+  - Perubahannya kini berjejak `audit_logs` (`entity_type` = `role_permissions`) — sebelum
+    ini satu-satunya perubahan RBAC yang tak tercatat, padahal `users` sudah sejak UC-O-24.
+  - **Tanpa mock `PUT`** (aturan 13 Agu 2026): kedua GET mock lama tetap melayani daftar &
+    detail, tetapi Simpan hanya jalan bila `API_BASE_URL` terisi dan backend menyala.
 - [ ] Bulk import (template/upload/confirm) — `/bulk-imports/*` (🔶)
-- [ ] Audit log — `/audit-logs` (🔶)
-- [ ] Pengaturan sistem (+logo) — `/system-settings` (🔶)
+- [x] Audit log — `/owner/audit-logs` (8 Sep 2026, UC-O-24)
+- [x] **Pengaturan sistem (+logo)** (3 Sep 2026, UC-O-25) — `/owner/settings`. Layar DRAF:
+  bentuk isian ditentukan `valueType` dari server (bukan daftar kunci di klien), satu tombol
+  mengirim bulk `PUT`. Logo diunggah lewat presign `kind: "BRANDING"` (tanpa `tripId`) —
+  berkasnya tak pernah lewat Server Action; unggah hanya mengisi draf, Simpan yang menulis.
 - [ ] Notifikasi (bell polling, mark-read) — `/notifications*` (🔶)
 
 - [x] **Pergerakan Stok + Stock Opname** (13 Agu 2026) — `/warehouse/stock/movements` &
@@ -825,7 +939,14 @@ Alur lapangan — **modul trip §6 + §12 SELESAI 13 Agu 2026**, sisanya menungg
 - [x] **Check-in activity (GPS + foto) — 22 Agu 2026** — `/activities*`; batal kunjungan belum
 - [x] **Stock In Slip (konsinyasi/direct) — 22 Agu 2026** — `/quotations`
 - [x] **Balance stock — 23 Agu 2026** — `/balance-stock`
-- [ ] Walk-in (wajib lunas) — `/walk-in-sales`
+- [x] **Walk-in (wajib lunas) — 26 Agu 2026.** Rantai layar yang SAMA dengan kunjungan outlet,
+  dilonggarkan menerima `outletId` kosong alih-alih dibuatkan rantai kedua: Mulai → Penjualan →
+  Pembayaran → Checkout+FOC. Balance stock & Swap HILANG dari roadmapnya (tak ada rak siapa pun
+  untuk dihitung), pilihan "titip dulu" tak ditawarkan, tagihannya ditemukan lewat rantai
+  `activity → slip → tagihan` (`quotations.invoice_id`, kolom baru yang ikut `/sync/pull`) —
+  bukan lewat "tagihan tanpa outlet", yang akan menggabungkan dua penjualan van yang terbuka
+  bersamaan. Hub `/trip/walk-in` (`features/walk-in`), pintu masuknya tombol lengket di layar
+  Rencana kunjungan. Harga dari price code walk-in lewat `createPriceResolver` yang sama
 - [x] **Pembayaran (multi-invoice FIFO, boleh cicil) — 24 Agu 2026** — `/receipts`.
   DUA layar: langkah 5 rantai kunjungan (`/trip/activity/payment`) dan menu tingkat trip
   (`/trip/payments`) untuk menagih di luar kunjungan; keduanya memanggil usecase
@@ -840,7 +961,7 @@ Alur lapangan — **modul trip §6 + §12 SELESAI 13 Agu 2026**, sisanya menungg
   salinan lokal, yang belum punya salinan diunduh di LATAR sesudah sinkron, dan salinan yang
   tak lagi ditunjuk dokumen mana pun disapu (§17.3). Menutup kotak-kosong-tanpa-keterangan
   pada foto check-in yang sudah ada sebelumnya
-- [ ] Swap / tukar barang (foto wajib) — `/swaps`
+- [x] Swap / tukar barang (foto wajib) — `/swaps` (29 Agu 2026): layar langkah ke-3 rantai kunjungan + pasangan ringkasannya, mengantre lewat outbox (`SWAP`), riwayatnya ikut `/sync/pull`
 - [x] **Biaya trip (13 Agu 2026)** — usecase `core/usecases/record-expense.ts` (uang + tak
   reversibel + melewati antrean offline = memenuhi ketiga kriteria conventions §4.6). **Tanpa
   tombol kamera**: backend JSON-only, `photoUrl` selalu null (TECH_DEBT T-17)
@@ -924,13 +1045,21 @@ Alur lapangan — **modul trip §6 + §12 SELESAI 13 Agu 2026**, sisanya menungg
     menyimpang diam-diam, dan cabang yang paling mudah terlupa (outlet punya price code tapi
     produknya tidak terdaftar → `basePrice`) justru yang paling sering terjadi.
 - [ ] Cetak struk thermal 58/80 mm lewat Bluetooth (lihat Spike)
-- [ ] Ganti password sendiri dari mobile (UC-G-04) — `POST /auth/change-password` sudah ada
-  dan dipakai web; tab Profil belum menawarkannya
-- [ ] Daftar piutang & invoice per outlet (UC-S-22) — datanya sudah ada di perangkat lewat
-  potret `/sync/pull`, layarnya yang belum. Satu-satunya sisa "backend siap, layar belum"
-  di sisi sales
-- [ ] Daftarkan outlet baru dari lapangan (UC-S-05) — backend menegakkan `PENDING_APPROVAL`,
-  layarnya belum ada
+- [x] ~~Ganti password sendiri dari mobile (UC-G-04)~~ — **DICABUT 2 Sep 2026.** Keputusan
+  pemilik proyek: yang mengganti password adalah Owner (dari `/owner/users`, sudah berjalan);
+  password sales & gudang direset Owner lewat UC-O-13. Aktor UC-G-04 menyempit jadi Owner
+  semata, use case-nya ✅, dan tab Profil tidak akan menawarkan ganti password
+- [x] Daftar piutang & invoice per outlet (UC-S-22) — **selesai 2 Sep 2026**. Baris ini dulu
+  berbunyi "layarnya yang belum", dan itu KELIRU: daftar outlet menunggak sudah berdiri sejak
+  24 Agu di `Trip → Pembayaran`. Yang benar-benar kurang tiga hal, dan ketiganya lunas —
+  jatuh tempo terlama (datanya sudah sampai perangkat tapi tak pernah dipajang), kartu
+  piutang di hub outlet supaya terbaca SEBELUM check-in seperti yang diminta use case-nya,
+  dan umur potret sinkron (Alt-A1)
+- [x] **Daftarkan outlet baru dari lapangan** (UC-S-05, 2 Sep 2026) — `Trip → Outlet baru`.
+  Outlet lahir `ACTIVE` tanpa persetujuan siapa pun, id-nya dari klien (J8) sehingga bisa
+  langsung dikunjungi offline, dan bila ada trip `IN_PROGRESS` ia disisipkan sebagai
+  perhentian terakhir pada rutenya. Provinsi & golongan harga ikut `/sync/pull` supaya
+  formnya bisa diisi penuh tanpa jaringan.
 
 ## Spike (riset kecil sebelum konstruksi)
 - [x] Cetak struk ESC/POS di React Native — R-11 **LULUS** 15 Juli 2026 (`spike/printer-encoder`, ketiga profil kertas terverifikasi). Lapis B (transport BLE, butuh HP fisik) & Lapis C (cetak nyata, butuh printer) belum dibuktikan

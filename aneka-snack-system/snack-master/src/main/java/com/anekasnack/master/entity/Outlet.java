@@ -24,8 +24,10 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 /**
- * Outlet/toko pelanggan B2B. Outlet buatan sales lahir PENDING_APPROVAL
- * dan baru bisa bertransaksi setelah di-approve Owner (FR-MD-04).
+ * Outlet/toko pelanggan B2B.
+ *
+ * <p>Outlet buatan sales lahir {@code ACTIVE} dan langsung bisa bertransaksi — persetujuan
+ * owner DICABUT 2 Sep 2026, alasannya di {@link OutletStatus}.</p>
  */
 @Entity
 @Table(name = "outlets", schema = "master")
@@ -91,21 +93,17 @@ public class Outlet {
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 30)
-    private OutletStatus status = OutletStatus.PENDING_APPROVAL;
+    private OutletStatus status = OutletStatus.ACTIVE;
 
-    /** FK lintas modul ke users(id) — UUID polos (PDD §2.4.2). */
+    /**
+     * FK lintas modul ke users(id) — UUID polos (PDD §2.4.2).
+     *
+     * <p><b>TETAP ada meski persetujuan dicabut.</b> Ketiga kolom {@code approved_*} ikut
+     * hilang bersama alurnya, tetapi jejak siapa yang mendaftarkan tidak: ia satu-satunya
+     * cara menelusuri outlet yang datanya keliru kembali ke orang yang mengetiknya.</p>
+     */
     @Column(name = "created_by_user_id", nullable = false)
     private UUID createdByUserId;
-
-    @Column(name = "approved_by_user_id")
-    private UUID approvedByUserId;
-
-    @Column(name = "approved_at")
-    private LocalDateTime approvedAt;
-
-    /** Catatan opsional dari owner saat approve (API_CONTRACT §4.5). */
-    @Column(name = "approval_notes")
-    private String approvalNotes;
 
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)

@@ -117,7 +117,7 @@ class MasterRepositoryIT extends PostgresIT {
         assertThat(outletRepository.search(null, null, acehId, PAGE).getTotalElements())
                 .as("seed V002 menaruh dua outlet di Aceh")
                 .isEqualTo(2);
-        assertThat(outletRepository.search(OutletStatus.PENDING_APPROVAL, null, null, PAGE)
+        assertThat(outletRepository.search(OutletStatus.INACTIVE, null, null, PAGE)
                 .getTotalElements()).isZero();
     }
 

@@ -14,9 +14,6 @@ import { readSessionId } from "./cookies";
  * yang wujudnya cuma "id user di dalam cookie" tidak bisa dicabut sama sekali —
  * konsekuensi yang dijanjikan dialog reset password baru akan teruji setelah rilis.
  *
- * Peran juga dibaca dari sini: status outlet saat dibuat ditentukan PERAN pembuatnya
- * (`OutletServiceImpl.create` → owner ACTIVE, selain itu PENDING_APPROVAL), sedangkan
- * antrean persetujuan dijaga `outlet:approve`.
  */
 export function currentUser(req: Request): User | null {
   const sid = readSessionId(req);
@@ -31,8 +28,11 @@ export function currentSessionId(req: Request): string | null {
   return sid && userIdOfSession(sid) ? sid : null;
 }
 
-/** Backend memutuskan lewat authority `ROLE_OWNER`, bukan lewat sebuah permission. */
-export const isOwner = (user: User | null): boolean => user?.role.name === "OWNER";
+/*
+ * `isOwner` DICABUT 2 Sep 2026. Satu-satunya pemakainya adalah `POST /api/outlets`, yang
+ * dulu menentukan status outlet dari PERAN pembuatnya; sejak persetujuan dihapus, outlet
+ * selalu lahir ACTIVE dan tak ada lagi keputusan yang bergantung pada nama peran.
+ */
 
 /**
  * Delegasi ke `hasPermission` bersama, bukan `permissions.includes()`: `Role.permissions`

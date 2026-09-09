@@ -21,7 +21,7 @@ import java.util.UUID;
 /**
  * Jejak audit perubahan entity sensitif (outlets, harga, users, refunds,
  * system_settings, products). Append-only; retensi 12 bulan via
- * fn_cleanup_audit_logs() (V005).
+ * fn_cleanup_audit_logs() (V016), dipicu AuditLogCleanupJob atau pg_cron.
  */
 @Entity
 @Table(name = "audit_logs", schema = "reporting")

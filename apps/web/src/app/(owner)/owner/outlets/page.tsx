@@ -3,7 +3,6 @@ import { PERMISSIONS } from "@anekasnack/constants";
 import {
   OutletsSkeleton,
   OutletsView,
-  countPendingOutletsView,
   getProvinceView,
   listOutletsView,
   parseOutletPanel,
@@ -24,19 +23,18 @@ interface OutletsPagePermissions {
   canCreate: boolean;
   canUpdate: boolean;
   canDelete: boolean;
-  canApprove: boolean;
   canReadPriceCodes: boolean;
 }
 
 /**
  * Daftar outlet (F-05 · §4.5). URL-first: `searchParams` = Promise (Next 16, di-await).
  *
- * Yang membedakannya dari Produk & Kategori: outlet punya ALUR PERSETUJUAN. Sales
- * mendaftarkan dari lapangan, statusnya lahir PENDING_APPROVAL, dan owner yang
- * menyetujui — layar ini membuat pekerjaan itu terlihat lewat banner antrean, bukan
- * menyembunyikannya di tab yang harus diingat sendiri.
- *
- * `/owner/outlets/[id]` SENGAJA tidak dibuat; alasannya di `outlets-table.tsx`.
+ * Alur PERSETUJUAN outlet DICABUT 2 Sep 2026 — bersamanya hilang banner antrean, tab
+ * "Menunggu", dan aksi Setujui. Outlet yang didaftarkan sales dari lapangan lahir
+ * langsung `ACTIVE`: koordinasinya sudah terjadi di luar sistem (telepon ke owner)
+ * sebelum formnya dibuka, dan gerbang persetujuan hanya menahan sales di daerah yang
+ * justru tak punya sinyal untuk memintanya. Outlet keliru dibereskan lewat Ubah,
+ * Nonaktifkan, atau Hapus yang sudah ada.
  */
 export default async function OwnerOutletsPage({
   searchParams,
@@ -53,7 +51,6 @@ export default async function OwnerOutletsPage({
     canCreate: hasPermission(user, PERMISSIONS.OUTLET_CREATE),
     canUpdate: hasPermission(user, PERMISSIONS.OUTLET_UPDATE),
     canDelete: hasPermission(user, PERMISSIONS.OUTLET_DELETE),
-    canApprove: hasPermission(user, PERMISSIONS.OUTLET_APPROVE),
     // Keluarga izin TERSENDIRI: warehouse boleh menyunting outlet tapi tidak boleh
     // melihat—apalagi mengubah—daftar harga (V002).
     canReadPriceCodes: hasPermission(user, PERMISSIONS.PRICE_CODE_READ),
@@ -92,14 +89,11 @@ async function OutletsData({
   permissions: OutletsPagePermissions;
 }) {
   /**
-   * Tiga permintaan paralel, dan dua di antaranya boleh gagal sendiri-sendiri:
-   * - antrean hanya diminta bila pengguna memegang `outlet:approve` — endpointnya
-   *   dijaga izin itu, jadi memanggilnya tanpa izin hanya menghasilkan 403 yang berisik;
-   * - label provinsi hanya diminta bila filternya memang sedang aktif.
+   * Dua permintaan paralel; label provinsi hanya diminta bila filternya memang sedang
+   * aktif, dan kegagalannya tidak menggagalkan daftar.
    */
-  const [outlets, pending, province] = await Promise.all([
+  const [outlets, province] = await Promise.all([
     listOutletsView(query),
-    permissions.canApprove ? countPendingOutletsView() : Promise.resolve(null),
     query.provinceId ? getProvinceView(query.provinceId) : Promise.resolve(null),
   ]);
 
@@ -112,11 +106,6 @@ async function OutletsData({
       query={query}
       panel={panel}
       permissions={permissions}
-      /**
-       * Antrean yang gagal dihitung TIDAK menggagalkan daftar: bannernya absen, tapi
-       * seluruh outlet tetap terbaca. `null` = bukan urusan pengguna ini.
-       */
-      pendingCount={pending?.ok ? pending.data : null}
       selectedProvince={
         province?.ok ? { value: province.data.id, label: province.data.name } : undefined
       }

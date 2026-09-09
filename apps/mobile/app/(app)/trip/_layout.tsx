@@ -32,6 +32,7 @@ export default function TripStackLayout() {
       }}
     >
       <Stack.Screen name="outlets" options={{ title: "Rencana kunjungan" }} />
+      <Stack.Screen name="outlet-baru" options={{ title: "Outlet Baru" }} />
       <Stack.Screen name="van-stock" options={{ title: "Muatan van" }} />
       <Stack.Screen name="expenses" options={{ title: "Biaya trip" }} />
       <Stack.Screen name="topup" options={{ title: "Ajukan top-up" }} />
@@ -41,11 +42,20 @@ export default function TripStackLayout() {
           dan judul yang menyebut penagihan membuatnya terbaca sebagai daftar tunggakan
           belaka — padahal layarnya memang mencatat penerimaan. */}
       <Stack.Screen name="payments" options={{ title: "Pembayaran" }} />
+      {/* Cacat yang sama dengan `activity/swap` di bawah: tanpa baris ini headernya berbunyi
+          "walk-in". Ejaannya menyamai judul bagian di layarnya sendiri ("Penjualan di van"). */}
+      <Stack.Screen name="walk-in" options={{ title: "Penjualan di van" }} />
       {/* Judulnya "Kunjungan", bukan nama outletnya: nama panjang terpotong di bar atas
           ponsel kecil, dan potongan nama toko terbaca seperti data yang rusak. */}
       <Stack.Screen name="activity/[outletId]" options={{ title: "Kunjungan" }} />
       <Stack.Screen name="activity/check-in" options={{ title: "Check-in" }} />
       <Stack.Screen name="activity/balance" options={{ title: "Balance stock" }} />
+      {/* Tanpa baris ini headernya berbunyi "activity/swap" — nama BERKAS, dan satu-satunya
+          layar rantai kunjungan yang sempat kelewat didaftarkan. Ejaannya menyamai pil
+          roadmap-nya ("Swap"), sebab nama yang berbeda di dua tempat membuat sales mengira
+          keduanya langkah berbeda. Urutan barisnya pun mengikuti rantai: Swap mendahului
+          Stock in slip (30 Agu 2026). */}
+      <Stack.Screen name="activity/swap" options={{ title: "Swap" }} />
       <Stack.Screen name="activity/slip" options={{ title: "Stock in slip" }} />
       <Stack.Screen name="activity/payment" options={{ title: "Pembayaran" }} />
       {/* "Checkout", bukan "Tutup kunjungan": judul header menyebut TEMPAT, sedangkan

@@ -12,7 +12,61 @@ jangan ditandai selesai, supaya daftar ini selalu sependek kenyataannya.
 > menunggu test pendampingnya — verifikasinya lewat menjalankan layar/endpoint terhadap
 > backend yang menyala. Alasannya deadline; rinciannya di `CLAUDE.md`.
 
-Terakhir ditinjau: 21 Agu 2026.
+Terakhir ditinjau: 8 Sep 2026 — **seluruh baris diperiksa langsung ke kode**, bukan ke
+catatan sebelumnya.
+
+> **T-8 DILUNASI 9 Sep 2026** (UC-O-14): `/owner/roles` + `/owner/roles/{id}` terpasang
+> dengan pola draf `owner/pricing/[id]`, persis bentuk yang diminta baris itu. Barisnya
+> dihapus sesuai aturan berkas ini. **Nomor T-8 tidak dipakai ulang.** Dua hal yang
+> ditemukan saat mengerjakannya dan ikut dibereskan — keduanya sebelumnya tidak tercatat
+> di sini: (a) UC-O-14 E2 sama sekali tidak dijaga server, kini 422
+> `ROLE_LOCKOUT_FORBIDDEN` pada pemegang TERAKHIR `user:manage`; (b) `role_permissions`
+> adalah satu-satunya perubahan RBAC yang tak berjejak `audit_logs`, padahal `users`
+> sudah tercatat sejak UC-O-24.
+
+> **Yang DIHAPUS pada tinjauan 8 Sep 2026** (dicatat sekali di sini supaya nomor yang hilang
+> tidak dikira terlewat): **T-1** `POST /outlets/{id}/reject` dan **T-2** pembatalan
+> kunjungan. Keduanya sudah berdiri sebagai baris TERCORET — dan baris tercoret melanggar
+> aturan berkas ini sendiri, persis kesalahan yang sudah dibetulkan pada tinjauan 21 Agu
+> 2026 lalu terulang. Diperiksa ke kode sebelum dihapus: `OutletStatus` kini hanya
+> `ACTIVE`/`INACTIVE` (tak ada `PENDING_APPROVAL`, tak ada izin `outlet:approve`, tak ada
+> endpoint approve/reject outlet), dan `POST /activities/{id}/cancel` ada beserta
+> `ActivityCancelServiceImpl` + `refType` `ACTIVITY_CANCEL`. Riwayat keputusannya tidak ikut
+> hilang: pencabutan alur persetujuan ada di USE_CASE_MODEL (UC-O-06/07) dan javadoc
+> `OutletStatus`; pembatalan kunjungan ada di API_CONTRACT §7.4 + CLAUDE.md.
+> **Nomor T-1 dan T-2 tidak dipakai ulang** untuk utang baru.
+>
+> Sembilan baris lain diperiksa dan **TETAP berdiri** karena kodenya memang masih begitu:
+> T-4 (`SalesScope.requireAny` masih menuntut lingkup; `?dueBefore=` tak ada), T-5, T-6
+> (`PriceCodeItem` tanpa dimensi waktu), T-7, T-10
+> (`UserServiceImpl` masih satu kode `DUPLICATE_RESOURCE`; penjelasannya masih di
+> `user-form.tsx`), T-14 (`snack-notification` masih entity + `package-info` saja), T-17
+> (`CreateExpenseRequest` masih tanpa `photoUrl`), T-18 (`StockLocationController` masih
+> hanya `@GetMapping`), T-19 (`Product` masih tanpa kolom gambar), T-20, T-21. Klaim di
+> dalamnya ikut diperiksa dan semuanya masih benar.
+
+> **Yang DIHAPUS pada tinjauan 2 Sep 2026** (dicatat sekali di sini supaya nomor yang hilang
+> tidak dikira terlewat): **T-12** monitor trip berjalan — lunas 2 Sep 2026 lewat
+> `GET /api/monitoring/trips/{id}` (`snack-reporting`, API_CONTRACT §14.7) beserta layarnya
+> `/owner/trips/{id}/live-monitor`. **Path-nya BERBEDA dari yang dijanjikan spek lama:**
+> `GET /trips/{id}/live-monitor` — yang tertulis di baris T-12 dulu, di PRD FR-TRIPMON-03,
+> dan di OWNER_FLOW §F-22 — **tidak pernah dibuat**, jadi jangan mencarinya. Sebabnya:
+> endpoint ini bacaan LINTAS MODUL milik `snack-reporting` (bukan `snack-trip`, sebagaimana
+> dokumen lama menduga), dan prefiks `/monitoring` mengikuti modul pemiliknya persis seperti
+> `/api/dashboard/*` dan `/api/performance/*`. Riwayat keputusannya lengkap di API_CONTRACT
+> §14.7; UC-O-18 berpindah 🟡 → ✅. **Nomor T-12 tidak dipakai ulang** untuk utang baru.
+
+> **Yang DIHAPUS pada tinjauan 29 Agu 2026** (dicatat sekali di sini supaya nomor yang hilang
+> tidak dikira terlewat): **T-13** infrastruktur penyimpanan berkas — lunas 21 Agu 2026 lewat
+> `POST /files/presign` (§17), yang kini melayani kelima jenis foto (kunjungan, slip, balance,
+> FOC, kuitansi) dan sejak 29 Agu 2026 juga swap. Riwayat keputusannya ada di API_CONTRACT
+> §17. **Nomor T-13 tidak dipakai ulang** untuk utang baru.
+>
+> **T-17 SENGAJA TIDAK dihapus**, walau sebagian besar isinya sudah mendarat. Ia diperkecil
+> menjadi persis apa yang masih kosong — menghapusnya akan menyatakan lunas sesuatu yang
+> masih bisa dilihat kurang di layar, dan itu kesalahan yang lebih mahal daripada daftar
+> yang sedikit lebih panjang. *(T-2 dulu berdiri di kalimat ini bersamanya; ia LUNAS penuh
+> 1 Sep 2026 dan barisnya dihapus 8 Sep 2026.)*
 
 > **Yang DIHAPUS pada tinjauan 21 Agu 2026** (dicatat sekali di sini supaya nomor yang
 > hilang tidak dikira terlewat, lalu tidak diwariskan lagi): **T-3** `GET /sync/pull` dan
@@ -33,19 +87,17 @@ Kosong. Tidak ada cacat yang menyentuh pengguna yang diketahui saat ini.
 | # | Hal | Catatan |
 |---|---|---|
 | T-19 | **Produk tidak punya GAMBAR** | Ditemukan 22 Agu 2026 saat merancang ulang layar Balance stock mobile. `Product` (`packages/types`) memuat sku, nama, kategori, harga, satuan — tak ada satu pun kolom gambar, dan backend maupun cache perangkat sama-sama tidak menyimpannya. Rancangan layar yang disetujui pemilik proyek memajang thumbnail per produk, jadi untuk sementara diisi **ubin ikon + inisial nama**. Titik pasangnya SUDAH disiapkan: komponen kartu produk menerima prop URL gambar opsional yang hari ini tak pernah terisi, sehingga melunasi utang ini tidak menuntut perombakan layar — cukup mengisi datanya. Bila digarap, ia pekerjaan LINTAS MODUL: kolom di `master.products`, endpoint unggah (infrastrukturnya sudah ada sejak T-13 lunas — `POST /files/presign`, tinggal menambah `FileKind` baru), layar owner untuk mengisinya, dan penyalinan URL-nya ke `/sync/pull` agar terlihat offline. Yang mudah terlewat: berkasnya harus ikut tersimpan di perangkat, bukan hanya URL-nya — sales membuka layar ini justru di tempat tanpa sinyal, dan thumbnail yang gagal dimuat lebih buruk daripada ubin inisial yang selalu tampil. |
+| T-22 | **Baris audit lintas modul bisa hilang tanpa jejak** | Diterima SADAR 8 Sep 2026 saat membangun UC-O-24, dicatat di sini supaya tidak dikira kelalaian. `AuditLogRecorder` tinggal di `snack-reporting` dan ArchUnit melarang modul lain mengimpornya, jadi kelima penulis baru (outlet, golongan harga, `products.base_price`, pengguna, kuitansi) memancarkan `AuditLogEvent` yang disimpan `@TransactionalEventListener(AFTER_COMMIT)`. Akibatnya **jaminannya lebih lemah daripada jalur `system_settings`** yang memanggil recorder langsung di dalam transaksi: bila penyimpanan barisnya gagal sementara perubahannya sudah commit, perubahan itu terjadi TANPA jejak — dan tak ada yang terlihat salah di layar mana pun; gejalanya cuma `log.error`. Alternatifnya ditolak dengan sengaja: listener biasa (di dalam transaksi penerbit) merusak arah sebaliknya, yakni mencatat perubahan yang ternyata di-rollback, dan itu lebih buruk pada tabel yang dipakai menyelesaikan sengketa. Bila digarap: naikkan kontraknya jadi `snack-reporting-client` + `AuditLogClient` (jalur yang sudah dijanjikan OWNER_FLOW §F-16 baris 960) sehingga penulisnya kembali sinkron, ATAU tambahkan outbox yang menyimpan event gagal untuk dicoba ulang. Yang mudah terlewat bila digarap: begitu jalurnya sinkron, kegagalan menulis audit MEMBATALKAN perubahan yang sah — itu pilihan yang berbeda, bukan perbaikan murni, dan harus diputuskan pemilik proyek. |
 | T-18 | **Gudang kedua masih harus disisipkan manual** | Ditemukan & sebagian dilunasi 13 Agu 2026. `StockLocationController` hanya punya `@GetMapping`; tidak ada POST/PUT/DELETE. Sisi VAN sudah ditutup (`StockClient.findOrCreateVanForSales` membuat van saat trip dibuat), dan `CARGO_TITIP` memang lahir on-demand — tetapi **`WAREHOUSE` tetap tak bisa dibuat lewat aplikasi**. Instalasi sekarang satu gudang, jadi belum terasa; begitu gudang kedua dibuka, satu-satunya jalan adalah menyisipkan baris ke database atau menambahkannya di V008 lalu reset. Bila digarap: CRUD lokasi stok + izinnya sendiri, JANGAN menumpang `stock:movement`. |
-| T-1 | `POST /outlets/{id}/reject` | Layar sengaja tidak menampilkan tombolnya selama endpointnya belum ada. Bila dibuat: status → `INACTIVE`, `notes` WAJIB, non-`PENDING_APPROVAL` → 422. |
-| T-2 | Sisi TULIS modul penjualan | Quotation → invoice → receipt, check-in/checkout kunjungan. Sesi 10 Agu hanya membuka sisi BACA. Ini yang memblokir aplikasi mobile sales. **SUDAH MENDARAT 15 Agu 2026 — dua endpoint, keduanya jalur OWNER di web:** (1) **`POST /receipts/office`** (§8.5a, `receipt:create_office`) mencatat pembayaran yang masuk rekening/tangan owner tanpa trip, alokasi FIFO oldest-first + pemutakhiran `invoices.paid_amount`/`status`; `receipts.trip_id` jadi **nullable** untuk itu (V011 diedit langsung), dan NULL di situ berarti "tidak lahir dari trip". Ia lahir dari keadaan nyata: ~2 bulan tanpa trip sementara outlet tetap melunasi lewat transfer, sehingga `/owner/receivables` memajang tunggakan yang sudah dibayar. (2) **`POST /receipts/{id}/void`** (§8.8, UC-O-28, `receipt:void`, OWNER): alasan wajib, membalik SELURUH alokasinya, dan invoice `VOID` tidak ikut dihitung ulang agar tak hidup lagi jadi `UNPAID`. Aturan status invoice hidup di SATU method yang dipakai jalur catat maupun void. `RECEIPT_SPANS_OTHER_INVOICES` masih menunggu pemakainya — pagar itu milik cancel activity (UC-S-08) yang belum ada. **RANTAI SAMPAI UANG SUDAH UTUH (22–24 Agu 2026):** `POST /activities` + `/complete` + `/photos` (§7.1–7.3), `POST /quotations` (§8.1), `POST /balance-stock` (§9.1, penerbitan invoice), dan `POST /receipts` jalur sales lapangan (§8.5, `tripId` WAJIB, `activityId` opsional per J12 — jalur kantor tetap BUKAN penggantinya). Invoice kini lahir dari aplikasi di DUA tempat (slip direct sale & balance konsinyasi), dan pembayarannya bisa dicatat dari lapangan lewat dua pintu: langkah 5 rantai kunjungan dan menu pembayaran tingkat trip. **YANG MASIH KOSONG:** `POST /checkout` + FOC (§10.A.1), `POST /walk-in-sales` (§10.1), `POST /swaps` (§11.5), dan `POST /activities/{id}/cancel` (§7.4) — jadi kunjungan belum bisa DITUTUP dari aplikasi. **Sisa yang terlihat di layar:** KPI "Kas Belum Disetor" (§14.1) tetap Rp 0 sampai `trip.trip_closures` dan kuitansi LAPANGAN terisi — kuitansi kantor sengaja tidak dihitung di sana (`sumCashAmount` menyaring `tripId IS NOT NULL`), sebab uangnya tak pernah singgah di tangan sales. Rumusnya sudah terpasang & ber-test (Σ kas diterima − Σ kas disetor), tidak ada yang perlu diubah di reporting. **Di mobile (per 24 Agu 2026):** rantai kunjungan sudah berjalan sampai UANG — check-in, balance stock, stock in slip, dan pembayaran punya layarnya masing-masing, semuanya lewat outbox sehingga bisa dicatat tanpa sinyal. Angka nol di tab Beranda karena itu MULAI TERISI SENDIRI begitu ada trip berjalan yang mencatat penjualan, dan keterangan T-2 di sana hilang bersamanya. Yang masih menahan rantainya di ujung: kunjungan belum bisa DITUTUP (checkout + FOC), walk-in belum ada, dan swap belum ada — ketiga pilnya berdiri di bilah roadmap sebagai langkah yang mengaku "belum ada di aplikasi". **Zona pembuatan dokumen sudah disiapkan**: `createdTz` (`@NotBlank @ValidTimeZone`) sudah ada di `CreateQuotationRequest`, `CreateReceiptRequest`, `CreateActivityRequest`, `WalkInSaleRequest`, `CreateTripRequest`, `CreateExpenseRequest`, `CreateCargoShipmentRequest`, dan `CloseTripRequest`, dan kolomnya sudah ada di semua entity-nya — service tinggal `setCreatedTz(req.createdTz())`. Dokumen turunan MEWARISI zona induknya (invoice dari quotation, opname dari close-trip, movement dari dokumen sumbernya), JANGAN membaca zona server: server berjalan di UTC, jadi membacanya di sana membuat dokumen turunan tampil 7 jam meleset dari induknya. Polanya sudah terpasang & ber-test di `ProductionBatchServiceImpl`/`StockOpnameServiceImpl` lewat `MovementCommand.createdTz`. **Dua koreksi rancangan 12 Agu 2026 masih menunggu di sini** (dipindahkan dari USE_CASES §10 yang dihapus; skema, katalog izin, dan enum-nya SUDAH ada — yang belum hanya endpointnya): **(a) `POST /walk-in-sales`** harus membuat activity `kind = WALK_IN` secara implisit — itulah yang membuat owner punya satu lini masa per trip dan membuat endpoint void walk-in tersendiri tidak perlu. Kolom `activities.kind` + CHECK pasangannya sudah ada; sisi BACA-nya sudah dilunasi (`GET /activities?tripId=`). **(b) check-in wajib menerima `serviceType`** (`NORMAL`/`CLOSED`): outlet tutup adalah kunjungan yang SAH, jadi `CLOSED` langsung `COMPLETED` tanpa transaksi — bukan `CANCELED`, yang artinya "catatan ini keliru". Kolom `activities.service_type` sudah ada. Konsekuensi yang mudah terlewat: satu outlet boleh punya BEBERAPA activity per trip (tutup saat pergi, buka saat pulang). |
-| T-17 | **Foto struk biaya (§12.1)** | `POST /expenses` JSON-only dan `ExpenseResponse.photoUrl` selalu null — backend belum punya infrastruktur penyimpanan berkas sama sekali. Karena itu layar biaya di mobile sengaja **tanpa tombol kamera** (13 Agu 2026): menawarkan pengambilan struk berarti menawarkan sesuatu yang pasti hilang, dan sales akan mengira sudah menyimpan bukti yang tak pernah terkirim. Satu keluarga dengan foto activity/FOC/swap — bila digarap, garap sekaligus; titik isolasinya sudah terpasang di `apps/mobile/src/services/camera`, dan `ACTIVITY_PHOTO` sudah ada di `OUTBOX_PUSH_ORDER`. |
+| T-17 | **Foto struk biaya (§12.1)** | Penghalang besarnya HILANG 21 Agu 2026 — `POST /files/presign` ada, `FileKind.EXPENSE` ada, `OUTBOX_PHOTO_FIELDS.EXPENSE` ada, dan `record-expense` sudah mengirim `photoUrl` (selalu `null`). Yang MASIH kurang tinggal dua hal kecil dan keduanya nyata: **(a)** `CreateExpenseRequest` (`snack-trip`) belum punya field `photoUrl`, sehingga apa pun yang dikirim klien dibuang server dan `trip_expenses.photo_url` tetap null; **(b)** layar Biaya trip di mobile sengaja **tanpa tombol kamera** — menawarkan pengambilan struk berarti menawarkan sesuatu yang pasti hilang. Bila digarap: tambahkan `photoUrl` ke request + validasi `fileStorageClient.validateUrls(FileKind.EXPENSE, tripId, …)` di service, lalu pasang `PhotoEvidence` (opsional, bukan wajib) di layarnya dan isi `photoUris` di usecase. Semua polanya sudah ada di `/swaps` dan `/checkout`. |
 | T-4 | **Tidak ada daftar penjualan se-perusahaan** | `GET /invoices` & `/receivables` MEWAJIBKAN `outletId` (400 bila absen) — yang ada baru "invoice milik satu outlet", belum "seluruh invoice". Akibatnya layar `/owner/invoices` belum bisa digarap jujur meski mock-nya sudah ada: di mode mock ia bisa dibuat menampilkan semuanya, di backend nyata tidak ada endpoint yang melayaninya. Yang dibutuhkan: `outletId` jadi opsional + filter `?tripId=`, `?dueBefore=`. Sengaja menunggu layar yang memakainya — tapi jangan mulai layarnya sebelum ini ada. **`/activities` dan `/invoices` SUDAH dikeluarkan dari utang ini (12 Agu 2026)** — bukan sebagai kenyamanan, melainkan karena keduanya menyimpan cacat yang lebih tajam: dokumen WALK-IN punya `outlet_id IS NULL`, sedangkan `NULL = ?` tidak pernah benar di SQL, jadi **tidak ada nilai `outletId` apa pun yang bisa mengembalikannya** — penjualan walk-in akan tercatat lalu hilang dari setiap layar begitu T-2 mendarat. Keduanya kini menerima `?tripId=` sebagai lingkup pengganti (`trip_id` NOT NULL termasuk untuk walk-in), `outletId` jadi opsional dengan aturan **salah satu wajib**, plus `?kind=`/`?status=` di `/activities`. Dijaga `SalesRepositoryIT` ke Postgres asli. **`/receivables` KELUAR dari utang ini 14 Agu 2026** bersama UC-O-20: `GET /receivables/aging` (§13.1a) melayani daftar piutang se-perusahaan berikut sebaran umurnya, dan `GET /invoices` menerima `?status=` sehingga halaman detailnya bisa menanyakan "invoice mana yang masih beredar". Keduanya dibuat SESUDAH layarnya diputuskan, persis urutan yang diminta baris ini. `GET /receivables` (§13.1) sengaja TIDAK diubah — daftar barunya endpoint terpisah, sebab daftar itu membuang outlet yang lunas dan kartu piutang di `/owner/outlets/[id]` justru butuh baris nol itu. Yang TERSISA di utang ini: daftar INVOICE se-perusahaan yang benar-benar tanpa lingkup dan `?dueBefore=` pada `/invoices` — keduanya menunggu layar pemakainya. `receipts`/`quotations`/`foc_transactions` belum punya endpoint baca sama sekali; saat dibuat, **jangan ulangi `where x.outletId = :outletId`**. |
 | T-5 | Impor CSV harga (FR-PRICE-02) | Endpoint bulk lama dibuang bersama model harga per-outlet. Bila digarap, targetnya `price_code_items`. |
 | T-6 | Penjadwalan & riwayat harga | `price_code_items` sengaja tanpa dimensi waktu — invoice lama sudah menyimpan harganya sendiri. Jangan tambahkan `effective_from` "sekalian". |
 | T-7 | Nomor dokumen seed mulai `900001` | Akal-akalan agar `platform.document_sequences` tidak perlu di-seed (DB_SCHEMA §8.4 + `DocumentNumberServiceIT` menjaga barisnya lahir dari service). Bukan masalah sampai ada 900.000 dokumen. |
-| T-8 | Matriks izin per peran (`PUT /roles/{id}/permissions`) | Endpoint + `GET /permissions` sudah lengkap & ber-test, mock-nya pun ada — yang belum layarnya. Sengaja BUKAN bagian `/owner/users`: 40+ izin × 3 peran, dan pola drafnya lebih dekat ke `owner/pricing/[id]` (tahan perubahan lalu kirim sekali) daripada ke daftar pengguna. Bila digarap, buat `/owner/roles` terpisah. |
 | T-10 | **Sebab 409 email dijelaskan FE, seharusnya BE** | `PUT/POST /users` membalas `DUPLICATE_RESOURCE` + `"User dengan email 'x' sudah ada"`. Itu tidak menyebut sebab yang sebenarnya — email milik akun yang sudah DIHAPUS pun tetap terpakai (`users.email` UNIQUE global menembus soft-delete). Sekarang penjelasannya ditulis di `user-form.tsx`, padahal **datanya wewenang backend**: hanya BE yang tahu email itu milik akun aktif atau akun terhapus, dan FE menebak dengan menyamaratakan keduanya. Bila digarap: bedakan di `UserServiceImpl` (dua kode, mis. `DUPLICATE_RESOURCE` vs `EMAIL_RESERVED_BY_DELETED`) lalu petakan masing-masing di katalog §16.2 + `ERROR_MESSAGES`, dan hapus kalimat buatan tangan di form. Catatan: `messageForCode` sengaja mengabaikan `message` server untuk code yang dikenal, jadi menambah KODE — bukan memperbaiki kalimat backend — yang menyelesaikannya. |
-| T-12 | **`GET /trips/{id}/live-monitor` (UC-O-18)** | SENGAJA di luar cakupan sesi modul trip (12 Agu 2026). Ia belum ada di API_CONTRACT sama sekali, dan isinya — posisi GPS kunjungan terakhir, outlet sudah/belum dikunjungi, dokumen baru terbit — hampir seluruhnya milik modul sales yang sisi tulisnya belum ada (T-2). Bila digarap sekarang ia hanya bisa membalas peta kosong, dan layar yang selalu kosong lebih buruk daripada menu yang belum ada. Bahan yang SUDAH tersedia bila kelak digarap: `RouteClient.getRouteOutlets` (urutan kunjungan) dan `TripClient.getTrip`. |
-| T-13 | **Infrastruktur penyimpanan berkas** | Backend belum punya satu pun jalur unggah/simpan file — tidak ada `MultipartFile`, tidak ada storage service, tidak ada konfigurasinya. Akibatnya `POST /expenses` hanya menerima JSON meski §12.1 menyebut varian multipart untuk foto struk; kolom `trip_expenses.photo_url` ada dan tetap null. Utang yang SAMA memblokir `POST /activities/{id}/photos` (§7.2), foto wajib di `/checkout` (§10.A.1), dan `/swaps` (§11.5) — jadi ini satu keputusan untuk empat fitur, bukan empat tambalan. Yang harus diputuskan lebih dulu adalah TEMPATNYA (disk lokal vs object storage), dan itu keputusan deployment, bukan detail modul mana pun. |
-| T-14 | **Listener notifikasi belum ada** | `NotificationEvent` sudah ada di `snack-common` 1.3.0 dan `POST /topup-requests` sudah memancarkan `TOPUP_PENDING` lewat `ApplicationEventPublisher` — tetapi modul notification baru sampai entity, jadi eventnya terpancar tanpa penyimpan. Tidak ada yang rusak: kotak masuk gudang membaca `GET /topup-requests?status=PENDING` langsung, bukan lewat lonceng. Yang belum: listener yang menyimpan ke `notification.notifications` (menerjemahkan `recipientRole` → daftar user lewat `UserClient`), `GET /notifications`, tandai-dibaca, dan retensi 30 hari. **Saat listener-nya dibuat, pakai `@TransactionalEventListener(phase = AFTER_COMMIT)`** — `publishEvent` sekarang dipanggil DI DALAM transaksi, jadi listener biasa akan menyimpan notifikasi untuk permintaan top-up yang transaksinya ternyata rollback: pemberitahuan tentang dokumen yang tidak pernah ada. Polanya sudah dipakai `RolePermissionCache.afterCommit`, dan ini TIDAK menuntut broker apa pun. |
+| T-20 | **Tile OpenStreetMap dipakai LANGSUNG** | Ditemukan 2 Sep 2026 saat membangun peta monitor trip. `monitor-map.tsx` menunjuk `https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png` — server komunitas, dan kebijakan pemakaiannya melarang produksi bervolume tinggi, sedangkan layar ini menyegar dirinya tiap 30 detik. **Keputusan pemilik proyek: TETAP OSM untuk sekarang**, dan sebabnya bukan kelalaian melainkan tiga hal yang bisa diperiksa: skala pemakaiannya kecil (satu owner, satu trip pada satu waktu), tile-nya di-cache browser, dan `router.refresh()` hanya menyegarkan data SERVER — peta tidak dimuat ulang, jadi penyegaran 30 detik itu tidak menghasilkan satu pun permintaan tile baru selama owner tidak menggeser atau mengubah zoom. Perlu **ditinjau ulang bila pemakaian naik** (beberapa owner memantau bersamaan, atau layar dibiarkan terbuka berjam-jam sambil digeser-geser). Yang mudah terlewat bila digarap: berpindah ke penyedia ber-API key (Mapbox/MapTiler/Stadia) berarti **env baru** di web — dan env yang kosong membuat peta jadi kotak abu-abu tanpa pesan galat, jadi kuncinya harus ikut ke daftar env wajib, bukan diperlakukan opsional. |
+| T-21 | **`leaflet/dist/leaflet.css` memuat warna hardcode** | Ditemukan 2 Sep 2026. Repo ini melarang hex di mana pun — token tema satu sumber (`packages/theme` → `globals.css`) — tetapi CSS bawaan leaflet wajib dimuat: tanpanya kontrol zoom, atribusi, dan penempatan pane berantakan. **Penyimpangan yang diterima SADAR, dicatat di sini supaya tidak dianggap kelalaian.** Cara menahannya: berkas CSS itu diimpor HANYA di `monitor-map.tsx` — komponen yang sudah `"use client"` dan dimuat lewat `next/dynamic({ ssr: false })`, sehingga jangkauannya tidak pernah melewati layar itu — lalu warnanya ditimpa di wrapper `.asnack-map` lewat varian arbitrer Tailwind bertoken (`[&_.leaflet-control-attribution]:bg-card/85` dst.), jadi tak ada satu pun hex yang ditulis tangan. Marker pun memakai `L.divIcon` bermarkup sendiri alih-alih PNG bawaan, sehingga warnanya class token dan ikut tema gelap. Yang TERSISA sebagai utang: warna di dalam `leaflet.css` yang belum kebetulan ditimpa tetap hex, dan **upgrade versi leaflet bisa menambah selektor baru yang tak ikut ditimpa** — gejalanya nanti sepotong kontrol peta yang tetap terang di tema gelap, bukan build yang gagal. Bila digarap: salin bagian layout yang benar-benar dipakai ke CSS sendiri lalu buang impor bawaannya. |
+| T-14 | **Listener notifikasi belum ada** | `NotificationEvent` sudah ada di `snack-common` 1.3.0 dan `POST /topup-requests` sudah memancarkan `TOPUP_PENDING` lewat `ApplicationEventPublisher` — tetapi modul notification baru sampai entity, jadi eventnya terpancar tanpa penyimpan. Tidak ada yang rusak: kotak masuk gudang membaca `GET /topup-requests?status=PENDING` langsung, bukan lewat lonceng. Yang belum: listener yang menyimpan ke `notification.notifications` (menerjemahkan `recipientRole` → daftar user lewat `UserClient`), `GET /notifications`, tandai-dibaca, dan retensi 30 hari. **Saat listener-nya dibuat, pakai `@TransactionalEventListener(phase = AFTER_COMMIT)`** — `publishEvent` sekarang dipanggil DI DALAM transaksi, jadi listener biasa akan menyimpan notifikasi untuk permintaan top-up yang transaksinya ternyata rollback: pemberitahuan tentang dokumen yang tidak pernah ada. Sejak 8 Sep 2026 ada contoh anotasinya yang benar-benar jalan di repo ini — `AuditLogEventListener` (`snack-reporting`, UC-O-24) — dan dari sana ikut dua hal yang wajib ditiru: listener AFTER_COMMIT **tidak boleh melempar** (exception di fase itu tak membatalkan apa pun tapi menggagalkan request yang SUDAH sukses), dan `@Transactional(REQUIRES_NEW)` ditulis eksplisit sebab di fase itu tak ada transaksi aktif. `RolePermissionCache.afterCommit` memakai `TransactionSynchronization` manual — pola yang sama, tanpa anotasi. Ini TIDAK menuntut broker apa pun. |
 | T-16 | **Enam hal yang menahan modul jadi runtime terpisah** | Bukan cacat — modularnya sudah benar (audit di bawah). Ini daftar apa yang HARUS berubah bila salah satu modul dipisah, ditulis sekarang supaya keputusannya tidak diambil di tengah insiden. Rinciannya di bagian "Memisahkan modul jadi runtime sendiri". |
 
 ---
@@ -196,9 +248,10 @@ Akhiran `QueryService` **bukan** CQRS — alasannya lengkap di `docs/conventions
 
 ## Layar yang masih placeholder
 
-**Web: 31 layar jadi, 3 placeholder utuh** + 1 layar SEBAGIAN (`/owner/reports`).
-Cara mengeceknya (21 Agu 2026): 24 `page.tsx` di `(owner)` − 3 yang memakai
-`shared/ui/under-construction` = 21, ditambah 10 di `(warehouse)`.
+**Web: 34 layar jadi, 1 placeholder utuh.** Cara mengeceknya (8 Sep 2026): 25 `page.tsx`
+di `(owner)` − 1 yang memakai `shared/ui/under-construction` = 24, ditambah 10 di
+`(warehouse)`. `/owner/reports` **tidak lagi "sebagian"** — UC-O-26 melengkapinya 5 Sep
+2026.
 
 - **Peran GUDANG — 9 menu jadi 9/9 (13 Agu 2026), plus satu halaman RINCIAN tak-bermenu**
   (`/warehouse/cargo/[id]`, 21 Agu 2026). Peran PERTAMA yang lengkap: tidak ada lagi menu
@@ -206,8 +259,10 @@ Cara mengeceknya (21 Agu 2026): 24 `page.tsx` di `(owner)` − 3 yang memakai
   sengaja tak masuk menu — ia selalu tentang SATU kiriman, jadi entri menu tanpa id hanya
   bisa membawa pengguna ke halaman yang tak tahu kiriman mana; ia didaftarkan di
   `UNLISTED_ROUTE_PERMISSIONS`, bukan di `nav-config`.
-- **Peran OWNER — 3 placeholder utuh, dan semuanya MENUNGGU BACKEND**, bukan menunggu
-  layar: `invoices` (T-4), `audit-logs`, `settings`. (`refunds` turun dari daftar
+- **Peran OWNER — 1 placeholder utuh, dan ia MENUNGGU BACKEND**, bukan menunggu layar:
+  `invoices` (T-4). (`settings` turun 3 Sep 2026 karena SELESAI — UC-O-25, backend +
+  layar sekaligus. **`audit-logs` turun 8 Sep 2026 karena SELESAI** — UC-O-24, kedua
+  endpoint + layar + lima penulis baru sekaligus. `refunds` turun dari daftar
   14 Agu 2026 — layarnya DIHAPUS, bukan selesai: refund dicabut seluruhnya beserta
   tabel, izin, dan endpointnya. `receivables` turun hari yang sama karena SELESAI —
   UC-O-20, layar daftar + detail per outlet, dilayani §13.1a yang dibuat bersamanya.)
@@ -232,7 +287,7 @@ Cara mengeceknya (21 Agu 2026): 24 `page.tsx` di `(owner)` − 3 yang memakai
 Layar yang dibangun sejak 13 Agu 2026 **tidak punya mode mock** — dengan `API_BASE_URL`
 kosong ia merender keadaan gagal-muat, bukan data palsu.
 
-## Layar mobile (peran SALES) — apa yang ada dan apa yang belum (21 Agu 2026)
+## Layar mobile (peran SALES) — apa yang ada dan apa yang belum (29 Agu 2026)
 
 Mobile tidak memakai placeholder "sedang dibangun" sama sekali: menu yang belum ada memang
 tidak dipasang. Karena itu daftar berikut, bukan hitungan layar, yang menggambarkan sisanya.
@@ -245,21 +300,35 @@ tidak dipasang. Karena itu daftar berikut, bukan hitungan layar, yang menggambar
   cargo (berikut jumlah yang benar-benar diterima), penitipan barang, dan pengambilan
   titipan. Semuanya lewat outbox, dan sejak 21 Agu 2026 setiap entri antrean bisa
   **dibatalkan** atau **dicoba lagi** dari tab Sinkron.
-- **SUDAH ADA sejak 22–24 Agu 2026**: check-in, stock in slip, balance stock, dan
-  **pembayaran** (dua pintu — langkah kunjungan + menu tingkat trip). Keempatnya mengantre
-  lewat outbox dan menulis baris optimistic, jadi seluruhnya bisa dikerjakan tanpa sinyal.
-- **Yang belum ada, dan menunggu sisa T-2** (bukan menunggu layar): checkout + FOC, walk-in,
-  dan swap. Ketiganya tetap berdiri sebagai pil di bilah roadmap kunjungan, mengaku "belum
-  ada di aplikasi" — kunjungan karena itu belum bisa ditutup dari perangkat.
+- **RANTAI KUNJUNGAN LENGKAP 6/6 sejak 29 Agu 2026**: check-in → balance stock → stock in
+  slip → **tukar barang** → pembayaran (dua pintu — langkah kunjungan + menu tingkat trip) →
+  checkout + FOC. Semuanya mengantre lewat outbox dan menulis baris optimistic, jadi bisa
+  dikerjakan tanpa sinyal. **Tak ada lagi pil yang mengaku "belum ada di aplikasi"** — sejak
+  swap mendarat, penyaring `route === null` di `shared/lib/visit-flow` tidak melayani satu
+  langkah pun (ia dipertahankan untuk langkah yang kelak disisipkan, mis. §7.4).
+- **Penjualan WALK-IN sejak 26 Agu 2026**, dan tanpa rantai layar kedua: rantai kunjungan yang
+  sudah ada DILONGGARKAN menerima `outletId` kosong. Empat langkah — Mulai → Penjualan →
+  Pembayaran → Checkout+FOC — dengan Balance stock & Swap hilang dari roadmapnya. Hub-nya
+  `/trip/walk-in`, pintu masuknya tombol lengket di layar Rencana kunjungan.
 - **Yang belum ada karena sebab LAIN:**
-  - **Daftar piutang & invoice per outlet di mobile** (UC-S-22) — datanya sudah ada di
-    perangkat (ikut potret `/sync/pull`), layarnya yang belum. Ini satu-satunya sisa
-    "backend siap, layar belum" di sisi sales.
-  - **Ganti password sendiri dari mobile** (UC-G-04) — `POST /auth/change-password` sudah
-    ada dan dipakai web; tab Profil belum menawarkannya.
-  - **Pendaftaran outlet baru dari lapangan** (UC-S-05) — backend menegakkan
-    `PENDING_APPROVAL`, layarnya belum ada.
+  - ~~**Daftar piutang & invoice per outlet di mobile** (UC-S-22)~~ — **LUNAS 2 Sep 2026**,
+    dan catatan ini sendiri yang keliru: layarnya sudah berdiri sejak 24 Agu (`Trip →
+    Pembayaran`). Yang kurang cuma jatuh tempo terlama, kartu piutang di hub outlet, dan
+    umur potret sinkron. Sebuah utang yang tercatat lebih besar daripada yang sebenarnya
+    menahan pekerjaan lebih lama daripada utang yang tercatat apa adanya — yang membacanya
+    menyangka perlu membangun layar, padahal perlu menambah tiga baris keterangan.
+  - ~~**Ganti password sendiri dari mobile** (UC-G-04)~~ — **DICABUT 2 Sep 2026, bukan
+    ditunda.** Keputusan pemilik proyek: yang mengganti password adalah Owner; password
+    sales & gudang direset Owner lewat `/owner/users` (UC-O-13). Aktor UC-G-04 karena itu
+    menyempit jadi Owner semata dan use case-nya ✅ — tab Profil TIDAK akan menawarkan
+    ganti password. `POST /auth/change-password` tetap ada dan tetap tak menuntut
+    `user:manage`; yang dicabut adalah layarnya, bukan endpointnya.
   - **Cetak struk thermal** (UC-S-21) — aplikasi tidak punya jalur cetak sama sekali; yang
     ada baru spike di luar aplikasi. Tab Profil karena itu MENGAKU "printer belum tersedia"
-    alih-alih memajang status terhubung/terputus yang tak bisa diketahuinya.
-  - **Foto struk biaya** — T-17.
+    alih-alih memajang status terhubung/terputus yang tak bisa diketahuinya. **Titik pasangnya
+    sudah berdiri** (diperiksa 8 Sep 2026): `shared/ui/PrintButton.tsx` dipakai layar ringkasan
+    slip dan ringkasan balance, dan ia pun MENGAKU — dialognya berbunyi "masih dalam tahap
+    pengembangan" alih-alih diam. Jadi melunasi utang ini tidak menuntut menambah tombol di
+    layar mana pun, cukup mengganti isi dialog itu dengan pencetakan sungguhan.
+  - **Foto struk biaya** — T-17: infrastrukturnya sudah ada, tetapi `CreateExpenseRequest`
+    belum punya field `photoUrl`, jadi tombol kameranya sengaja belum dipasang.

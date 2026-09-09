@@ -138,4 +138,84 @@ public interface ActivityRepository extends JpaRepository<Activity, UUID> {
               and a.outletId is not null
             """)
     List<UUID> findVisitedOutletIds(@Param("tripIds") Collection<UUID> tripIds);
+
+    /**
+     * Kunjungan satu trip beserta koordinat check-in-nya, urut waktu — bahan monitor trip
+     * ({@code SalesTripClient.activitiesByTrip}, UC-O-18b).
+     *
+     * <p><b>JPQL, bukan native</b> — berbeda dari {@link #summarizeVisits}. Yang di sana
+     * terpaksa native karena selisih dua timestamp tidak punya bentuk portabel di JPQL; di
+     * sini tidak ada satu pun ekspresi seperti itu, hanya proyeksi kolom apa adanya, dan
+     * native tanpa alasan berarti kehilangan pemeriksaan nama field saat kompilasi pada
+     * query yang menyebut sepuluh kolom sekaligus.</p>
+     *
+     * <p><b>Constructor expression, bukan {@code List<Activity>}.</b> Yang dibutuhkan hanya
+     * sepuluh kolom, sementara entity membawa serta relasi malasnya — dan pemanggilnya ada
+     * di modul LAIN, sehingga baris yang lolos sebagai entity akan menyentuh proxy di luar
+     * session dan melahirkan query per baris pada layar yang justru dibuka berulang kali
+     * untuk memantau satu trip.</p>
+     *
+     * <p><b>Ketiga predikat "definisi kunjungan" milik {@link #findVisitedOutletIds}
+     * sengaja TIDAK dipakai di sini</b>, dan itu bukan kelalaian. Yang di sana menjawab
+     * "outlet mana yang sudah DILAYANI" — pertanyaan penilaian, yang harus membuang
+     * kunjungan setengah jalan dan toko yang tutup. Yang di sini menjawab "di mana sales
+     * sudah berhenti" — pertanyaan pemantauan, dan justru kunjungan yang belum selesai
+     * ({@code STARTED}) adalah posisi TERKINI yang paling dicari owner. Menyaringnya
+     * dengan {@code status = 'COMPLETED'} membuat peta selalu tertinggal satu perhentian.</p>
+     *
+     * <p><b>Yang DIBUANG hanya kunjungan batal</b> ({@code canceledAt is not null}, §7.4):
+     * seluruh dokumennya sudah dibalik, dan titiknya yang tetap berdiri di peta membuat
+     * owner menelepon sales tentang toko yang pembatalannya justru sudah tercatat.</p>
+     *
+     * <p>Urutan {@code checkInAt} MENAIK ditetapkan di sini, bukan di service: pemanggil
+     * mencari posisi berkoordinat terakhir dengan menelusuri larik dari belakang, dan
+     * urutan yang ditentukan di dua tempat pasti menyimpang di salah satunya.</p>
+     *
+     * <p><b>Cacah foto ikut sebagai SUBQUERY berkorelasi di dalam select, bukan pembacaan
+     * kedua.</b> Monitor hanya perlu MENCACAH bukti, tidak merendernya (UC-O-18 E2), dan
+     * cacah itu satu-satunya hal dari {@code sales.activity_photos} yang dibutuhkan. Bentuk
+     * ini menghasilkan SATU pernyataan SQL untuk seluruh trip — database mengerjakan
+     * subquery-nya sebagai bagian dari rencana yang sama (indeks
+     * {@code idx_activity_photos_activity} sudah ada, V011:84) — sedangkan menanyakan
+     * cacahnya per kunjungan menjadi N+1 pada layar yang disegarkan berulang kali selama
+     * sales di jalan. {@code LEFT JOIN} + {@code GROUP BY} akan menjawab hal yang sama,
+     * tetapi menuntut kesembilan kolom lain ikut disebut di {@code group by} — daftar yang
+     * harus dijaga tetap sinkron dengan constructor expression di atasnya, dan yang lupa
+     * disinkronkan tidak gagal melainkan menggandakan baris.</p>
+     */
+    @Query("""
+            select new com.anekasnack.sales.repository.TripActivityRow(
+                       a.id, a.outletId, a.kind, a.serviceType, a.status,
+                       a.checkInAt, a.completedAt, a.checkInLat, a.checkInLng, a.createdTz,
+                       (select count(p) from ActivityPhoto p where p.activity.id = a.id))
+            from Activity a
+            where a.tripId = :tripId
+              and a.canceledAt is null
+            order by a.checkInAt asc
+            """)
+    List<TripActivityRow> findByTripOrderByCheckIn(@Param("tripId") UUID tripId);
+
+    /**
+     * Outlet mana saja dari {@code outletIds} yang sudah punya kunjungan pada
+     * {@code tripIds} — bahan guard "outlet yang sedang dikunjungi tak boleh dikeluarkan
+     * dari rute" ({@code SalesTripClient.outletIdsWithActivityInTrips}).
+     *
+     * <p>{@code distinct}: satu outlet bisa dikunjungi beberapa kali dalam satu trip, dan
+     * yang ditanyakan hanya ADA atau TIDAK.</p>
+     *
+     * <p><b>Kunjungan batal tidak dihitung</b> ({@code canceledAt is null}, §7.4) — alasan
+     * yang sama dengan {@link #findByTripOrderByCheckIn}: seluruh dokumennya sudah dibalik,
+     * jadi tak ada apa pun yang rusak bila outletnya dikeluarkan dari rute.</p>
+     *
+     * <p>Walk-in tak pernah ikut dengan sendirinya: {@code outletId}-nya null, sehingga ia
+     * mustahil cocok dengan id mana pun di {@code outletIds}.</p>
+     */
+    @Query("""
+            select distinct a.outletId from Activity a
+            where a.outletId in :outletIds
+              and a.tripId in :tripIds
+              and a.canceledAt is null
+            """)
+    List<UUID> findOutletIdsWithActivity(@Param("outletIds") Collection<UUID> outletIds,
+                                         @Param("tripIds") Collection<UUID> tripIds);
 }

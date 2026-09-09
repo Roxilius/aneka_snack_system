@@ -28,6 +28,14 @@ export const outlets = sqliteTable("outlets", {
   longitude: real("longitude"),
   status: text("status").notNull(),
   synced: integer("synced", { mode: "boolean" }).notNull().default(true),
+  // Kapan baris LOKAL ini dibuat (UC-S-05) — NULL pada baris yang datang dari server.
+  //
+  // Ada semata untuk penyapu di `sync/engine.ts`: outlet yang didaftarkan di luar trip tak
+  // menempel rute mana pun, jadi ia tak pernah kembali dari `/sync/pull` sementara pagar
+  // `synced = false` membuatnya kebal sapuan potret. Tanpa penanda umur, penyapunya hanya
+  // bisa bersandar pada "tak ada entri antrean" — dan itu juga benar sesaat setelah
+  // kirimannya BERHASIL, sehingga outlet yang sah terbuang di antara push dan pull.
+  localCreatedAt: text("local_created_at"),
 });
 
 // Tabel `outlet_product_prices` DIHAPUS bersama modelnya (§4.6): harga kini datang

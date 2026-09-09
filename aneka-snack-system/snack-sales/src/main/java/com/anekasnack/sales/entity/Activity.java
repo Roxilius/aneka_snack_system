@@ -72,7 +72,16 @@ public class Activity {
     @Column(name = "check_in_at", nullable = false)
     private LocalDateTime checkInAt = LocalDateTime.now();
 
-    /** Boleh null bila device gagal lock GPS dalam 10 detik (R-06), dan selalu null untuk WALK_IN. */
+    /**
+     * Boleh null HANYA bila device gagal lock GPS dalam 10 detik (R-06) — GPS keterangan,
+     * bukan syarat.
+     *
+     * <p>Komentar lama di sini menambahkan "dan selalu null untuk WALK_IN". Itu tidak pernah
+     * ditegakkan di mana pun (DDL, service, maupun skema kontrak tak mencabangkan {@code kind})
+     * dan sejak 1 Sep 2026 juga tidak lagi menggambarkan perilaku klien: walk-in justru paling
+     * membutuhkannya, sebab ia dokumen yang tak menempel pada outlet mana pun sehingga
+     * koordinat check-in adalah satu-satunya keterangan letaknya.
+     */
     @Column(name = "check_in_lat", precision = 10, scale = 7)
     private BigDecimal checkInLat;
 

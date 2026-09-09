@@ -136,12 +136,17 @@ CREATE TABLE master.outlets (
     payment_term_days INTEGER NOT NULL DEFAULT 60 CHECK (payment_term_days >= 0),
     latitude        DECIMAL(10, 7),
     longitude       DECIMAL(10, 7),
-    status          VARCHAR(30) NOT NULL DEFAULT 'PENDING_APPROVAL'
-                    CHECK (status IN ('PENDING_APPROVAL', 'ACTIVE', 'INACTIVE')),
+    -- PENDING_APPROVAL DICABUT (2 Sep 2026) beserta ketiga kolom `approved_*`. Outlet yang
+    -- didaftarkan sales adalah kedai di daerah tanpa jaringan, dan koordinasinya sudah
+    -- terjadi di luar sistem (telepon/WA ke owner) SEBELUM form dibuka. Gerbang persetujuan
+    -- karena itu tidak menambah kendali apa pun — ia hanya menahan sales yang sedang berdiri
+    -- di depan toko, di tempat yang justru tak punya sinyal untuk memintanya. Outlet keliru
+    -- dibereskan lewat Ubah/Nonaktifkan/Hapus milik owner.
+    status          VARCHAR(30) NOT NULL DEFAULT 'ACTIVE'
+                    CHECK (status IN ('ACTIVE', 'INACTIVE')),
+    -- TETAP meski persetujuan dicabut: satu-satunya cara menelusuri outlet yang datanya
+    -- keliru kembali ke orang yang mengetiknya.
     created_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
-    approved_by_user_id UUID /* -> auth.users (FK lintas modul dilepas) */,
-    approved_at     TIMESTAMP,
-    approval_notes  TEXT,                                -- catatan opsional saat approve (API_CONTRACT §4.5)
     created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
     deleted_at      TIMESTAMP

@@ -39,9 +39,9 @@ export async function PUT(req: Request, ctx: { params: Promise<{ id: string }> }
 
   /**
    * REPLACE penuh, seperti `OutletServiceImpl.apply()` — field opsional yang tidak
-   * dikirim memang dikosongkan. `status`, `createdAt`, `approvedAt`, dan `approvalNotes`
-   * TIDAK ikut: status hanya berubah lewat aksi Setujui, dan menyimpan form biasa tak
-   * boleh diam-diam membatalkan persetujuan yang sudah diberikan.
+   * dikirim memang dikosongkan. `status` dan `createdAt` TIDAK ikut: status hanya berubah
+   * lewat aksi Nonaktifkan, dan menyimpan form biasa tak boleh diam-diam menghidupkan
+   * kembali outlet yang sengaja dimatikan.
    */
   const updated = updateOutletRow(id, outletFieldsOf(result.body));
   if (!updated) return apiNotFound("Outlet tidak ditemukan", req);

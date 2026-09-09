@@ -5,10 +5,11 @@
  * re-deklarasi entity di app. Mobile menambah field device-local (clientId/synced/…) di
  * lapisan db, bukan di sini.
  */
-import type { PageResponse } from "./api";
+import type { PageMetadata, PageResponse } from "./api";
 import type { IanaTimeZone, ISODate, ISODateString, Rupiah, UUID } from "./primitives";
 import type {
   ActivityKind,
+  AuditAction,
   ActivityServiceType,
   ActivityStatus,
   CargoStatus,
@@ -24,7 +25,12 @@ import type {
   QuotationStatus,
   ReceiptStatus,
   ReceivableAgingStatus,
+  ReportExportStatus,
+  ReportFormat,
+  ReportType,
   RoleName,
+  SettingCategory,
+  SettingValueType,
   StockCondition,
   StockLocationType,
   TitipPlaceType,
@@ -145,8 +151,19 @@ export interface Outlet {
   longitude?: number | null;
   status: OutletStatus;
   createdAt?: ISODateString;
-  approvedAt?: ISODateString | null;
-  approvalNotes?: string | null;
+}
+
+/**
+ * Golongan harga sebagai PILIHAN — id, kode, nama, tanpa isinya (2 Sep 2026).
+ *
+ * Sengaja bukan `PriceCode` yang lebih gemuk: form outlet baru di mobile hanya perlu
+ * memilih satu golongan, dan `itemCount`/`outletCount` di sana adalah angka agregat yang
+ * tak pernah dibaca — sekaligus tak pernah dikirim `/sync/pull`.
+ */
+export interface PriceCodeOption {
+  id: UUID;
+  code: string;
+  name: string;
 }
 
 /**
@@ -768,6 +785,20 @@ export interface Quotation extends DocumentTimeZone {
    */
   invoice?: QuotationInvoiceSummary | null;
   /**
+   * Id tagihan yang lahir dari slip ini — bentuk RAMPING dari {@link invoice} (26 Agu 2026).
+   *
+   * Keduanya menunjuk dokumen yang sama dan datang dari jalur yang berbeda: respons
+   * `POST /quotations` membawa ringkasannya, muatan `/sync/pull` membawa id-nya saja. Yang
+   * ini dipertahankan sendiri alih-alih dirakit menjadi ringkasan palsu, sebab nomor, nilai,
+   * dan status tagihan BERUBAH — ringkasan yang disalin ke slip akan basi diam-diam, dan
+   * yang basi di sana adalah status LUNAS.
+   *
+   * Pemakainya pembayaran WALK-IN: tagihan walk-in ber-`outletId` null, jadi rantai
+   * `activity → slip → tagihan` inilah satu-satunya yang bisa memisahkan dua penjualan van
+   * yang terbuka bersamaan.
+   */
+  invoiceId?: UUID | null;
+  /**
    * Foto bukti barang yang diserahkan (24 Agu 2026) — OPSIONAL sejak lahirnya.
    *
    * Opsional dengan sengaja, berbeda dari foto FOC yang wajib: slip adalah dokumen yang SAH
@@ -977,23 +1008,41 @@ export interface CheckoutResult {
   foc: FocTransaction | null;
 }
 
-// ─── Swap (retur barang) ────────────────────────────────────────────────────
+// ─── Swap (tukar barang) ────────────────────────────────────────────────────
 // `Refund` & `RefundItem` DIHAPUS 14 Agu 2026 bersama tabelnya (V011 §3.9). Retur
 // penjualan langsung diselesaikan lewat SWAP — tukar barang, tidak menyentuh uang.
 export interface SwapItem {
   productId: UUID;
   qty: number;
+  /** Kondisi barang yang MASUK van; yang keluar selalu `GOOD` (J14). Produknya SAMA — 1:1. */
   returnedCondition: StockCondition;
+  /** `null` bila produknya sudah dihapus dari katalog — barisnya tetap ada. */
+  productName?: string | null;
 }
 
-export interface Swap {
+/**
+ * Tukar barang yang SUDAH TERTAGIH (§11.5) — nol uang, invoice asal tak berubah.
+ *
+ * <b>Menunjuk SLIP, bukan tagihan</b> (J20, 29 Agu 2026 — sebelumnya `invoiceId`). Yang
+ * ditukar selalu barang dari sebuah slip, dan quotation adalah dokumen BARANGNYA; invoice
+ * hanya dokumen uangnya. Slipnya boleh yang SUDAH ditutup — justru itu yang paling lazim.
+ *
+ * <b>Tanpa `docNo` dan tanpa field keadaan.</b> Swap tak masuk deret nomor mana pun (§10.B),
+ * dan ia TUNTAS SEKETIKA: barangnya sudah dibayar, jadi begitu ditukar ia milik outlet.
+ */
+export interface Swap extends DocumentTimeZone {
   id: UUID;
-  invoiceId: UUID;
-  outletId?: UUID;
-  tripId?: UUID;
-  activityId?: UUID;
+  quotationId: UUID;
+  /** Nomor slip asal — itulah yang dibacakan sales, bukan id-nya. */
+  quotationDocNo?: string | null;
+  outletId?: UUID | null;
+  tripId?: UUID | null;
+  activityId?: UUID | null;
   notes?: string | null;
+  createdAt?: string | null;
   items: SwapItem[];
+  /** Selalu berisi minimal satu — foto wajib sejak endpointnya lahir. */
+  photoUrls: string[];
 }
 
 // ─── Expense ────────────────────────────────────────────────────────────────
@@ -1516,6 +1565,197 @@ export interface SalesPerformanceDetail {
   expenses: PerformanceExpense[];
 }
 
+// ─── Live monitor trip (UC-O-18b, TECH_DEBT T-12) ───────────────────────────
+/**
+ * Check-in TERAKHIR yang punya koordinat — titik yang dipajang di peta.
+ *
+ * `latitude`/`longitude` di sini TIDAK pernah null, dan itu bukan kelalaian: entri ini
+ * menurut definisinya adalah check-in yang PUNYA koordinat. Kunjungan yang GPS-nya gagal
+ * lock tetap ada di `MonitorActivity` (lat/lng null di sana) — ia hanya tak bisa menjadi
+ * titik peta. Membuat lat/lng nullable di sini memaksa layar peta menangani keadaan yang
+ * mustahil, lalu diam-diam merender penanda di (0,0) — Teluk Guinea, bukan Aceh.
+ *
+ * **`outletId`/`outletName` null adalah keadaan NORMAL, bukan jaring pengaman.** Kunjungan
+ * `WALK_IN` tak menunjuk outlet mana pun, tapi ia TETAP membawa koordinat seperti
+ * kunjungan lain — tak ada aturan di DDL, payload check-in, maupun service yang
+ * mengosongkannya. Jadi sebuah penjualan walk-in benar-benar bisa menjadi check-in
+ * berkoordinat terakhir pada sebuah trip, dan peta wajib bisa memajang titik yang tak
+ * punya nama outlet untuk disebut.
+ */
+export interface LastCheckIn extends DocumentTimeZone {
+  activityId: UUID;
+  /** Null pada kunjungan `WALK_IN` — pembeli di depan van tak menunjuk outlet. */
+  outletId: UUID | null;
+  outletName: string | null;
+  latitude: number;
+  longitude: number;
+  checkInAt: ISODateString;
+}
+
+/**
+ * Satu outlet pada RUTE trip, urut sesuai rencana kunjungan.
+ *
+ * Ini daftar RENCANA, bukan daftar kejadian: outlet yang belum dikunjungi tetap jadi
+ * baris ber-`visited: false`. Itulah yang membedakannya dari `activities` — yang dicari
+ * owner justru outlet yang BELUM disinggahi.
+ */
+export interface MonitorOutlet {
+  outletId: UUID;
+  name: string;
+  sequenceOrder: number;
+  /**
+   * Null bila outletnya belum pernah dipetakan. Outlet boleh disetujui tanpa koordinat,
+   * jadi peta wajib bisa memajang rute yang sebagian titiknya tak diketahui alih-alih
+   * menjatuhkan seluruh layar.
+   */
+  latitude: number | null;
+  longitude: number | null;
+  visited: boolean;
+  /** Null selama `visited === false`. */
+  visitedAt: ISODateString | null;
+}
+
+/**
+ * Satu kunjungan sepanjang trip — lini masa di bawah peta.
+ *
+ * `latitude`/`longitude` NULLABLE karena SATU sebab, dan itu normal: perangkat boleh
+ * gagal mengunci GPS dalam 10 detik yang disediakan (R-06), sehingga kunjungannya tetap
+ * tercatat tanpa titik. Layar wajib membedakan "belum ada titik" dari titik (0,0).
+ *
+ * **Bukan** karena `WALK_IN` — penjualan walk-in ikut membawa koordinat seperti kunjungan
+ * lain; yang membedakannya hanya `outletId` yang kosong.
+ */
+export interface MonitorActivity extends DocumentTimeZone {
+  id: UUID;
+  /** Null pada `WALK_IN` — pembeli perorangan di depan van tak menunjuk outlet. */
+  outletId: UUID | null;
+  outletName: string | null;
+  kind: ActivityKind;
+  serviceType: ActivityServiceType;
+  status: ActivityStatus;
+  checkInAt: ISODateString;
+  /** Null selama kunjungan masih `STARTED`. */
+  completedAt: ISODateString | null;
+  latitude: number | null;
+  longitude: number | null;
+  /**
+   * Cacahan foto bukti kunjungan. **Selalu ada; 0 berarti tidak memotret** — itu fakta
+   * yang dicari owner, bukan data yang hilang.
+   *
+   * Sengaja hanya ANGKA, tanpa `photoUrls`: UC-O-18 Exception E2 menetapkan foto bukti
+   * dicacah dan tidak dirender di layar owner. Field URL di sini akan mengundang layar
+   * merendernya, dan monitor yang menunggu berkas selesai diunduh berhenti memantau.
+   */
+  photoCount: number;
+}
+
+/** Jenis dokumen yang bisa terbit sepanjang satu trip (§F-22). */
+export type MonitorDocumentType = "QUOTATION" | "INVOICE" | "RECEIPT" | "FOC" | "SWAP";
+
+/**
+ * Satu dokumen yang terbit sepanjang trip.
+ *
+ * `amount` selalu >= 0. Pada `SWAP` ia 0 dan itu benar — tukar barang sengaja tak
+ * menggerakkan uang sama sekali; nol di sini bukan angka yang hilang.
+ */
+export interface MonitorDocument extends DocumentTimeZone {
+  type: MonitorDocumentType;
+  id: UUID;
+  docNo: string;
+  /** Null pada dokumen yang tak lahir dari kunjungan (mis. kuitansi lintas-invoice). */
+  activityId: UUID | null;
+  outletId: UUID | null;
+  outletName: string | null;
+  amount: Rupiah;
+  issuedAt: ISODateString;
+}
+
+/**
+ * Rekap trip berjalan, dihitung SERVER.
+ *
+ * **`outletsVisited` / `routeOutletCount` adalah SATU-SATUNYA pecahan di layar ini, dan
+ * kedua sisinya berlingkup sama** — se-trip untuk pembilang, se-rute untuk penyebut,
+ * keduanya tanpa jendela harian. Pecahan yang sisi-sisinya berbeda lingkup tidak bisa
+ * diselamatkan oleh label (aturan yang sama sudah tertulis di `SalesDashboard`).
+ *
+ * **`offRouteVisits` SENGAJA tanpa penyebut.** Kunjungan di luar rute tidak punya
+ * himpunan pembanding yang direncanakan: `routeOutletCount` adalah penyebut milik
+ * outlet yang DIRENCANAKAN, dan memakainya kembali di sini akan melahirkan "4 dari 30"
+ * yang berarti sesuatu yang tak pernah dihitung siapa pun.
+ */
+export interface TripMonitorSummary {
+  routeOutletCount: number;
+  outletsVisited: number;
+  /** Kunjungan ke outlet yang tak ada di rute trip. Angka POLOS, tanpa penyebut. */
+  offRouteVisits: number;
+  activityCount: number;
+  quotationValue: Rupiah;
+  invoicedAmount: Rupiah;
+  collectedAmount: Rupiah;
+  outstandingAmount: Rupiah;
+  expenseTotal: Rupiah;
+  /** Sisa muatan van (pcs). Tak pernah negatif — saldo stok dijaga backend. */
+  vanRemainingQty: number;
+  /** Null bila trip belum punya satu pun kunjungan. */
+  lastActivityAt: ISODateString | null;
+  /**
+   * Zona pembuatan `lastActivityAt` — dilewatkan ke `formatDateTime(iso, tz)` supaya jam
+   * yang dipajang adalah jam TEMPAT kunjungannya terjadi, berlabel WIB/WITA/WIT.
+   *
+   * **Hidup-mati BERSAMA `lastActivityAt`**: keduanya null (trip belum punya kunjungan),
+   * atau keduanya terisi. Nullability-nya BUKAN bug — zona tanpa waktu tak menerangkan
+   * apa pun, dan waktu tanpa zona akan dipajang WIB tanpa label, yang meleset satu jam
+   * bagi sales yang bekerja di WITA.
+   */
+  lastActivityTz: IanaTimeZone | null;
+}
+
+/**
+ * `GET /trips/{id}/live-monitor` (UC-O-18b, melunasi TECH_DEBT T-12).
+ *
+ * **`serverTime` WAJIB ada dan tidak nullable.** Umur data lapangan dihitung terhadap
+ * jam SERVER, bukan jam browser: sales bekerja tanpa sinyal dan yang terlihat di peta
+ * selalu berumur, jadi layar harus mengatakan berapa umurnya. Jam browser bisa salah
+ * berjam-jam — dan yang dilaporkannya bukan "jam saya meleset", melainkan "sales baru
+ * saja check-in" pada trip yang diam sejak pagi. Karena itu ia bukan `.nullish()`:
+ * payload tanpa `serverTime` adalah kerusakan yang harus terlihat di boundary.
+ */
+export interface TripMonitor {
+  tripId: UUID;
+  status: TripStatus;
+  salesUserId: UUID;
+  /**
+   * `null` bila akun sales-nya sudah tidak terbaca — user ter-soft-delete tidak
+   * dikembalikan `UserClient`, dan rute ter-soft-delete tidak dikembalikan `RouteClient`.
+   *
+   * Nullable-nya BUKAN kelonggaran: trip yang salesnya dinonaktifkan tetap trip yang
+   * pernah berjalan dan tetap harus bisa dibuka. Sempat non-nullable, dan akibatnya
+   * seluruh layar monitor jatuh ke gagal-muat pada trip semacam itu — satu nama yang
+   * hilang menjatuhkan peta, lini masa, dan seluruh angkanya sekaligus. Layar
+   * menampilkan penggantinya apa adanya.
+   */
+  salesName: string | null;
+  routeId: UUID;
+  /** `null` dengan sebab yang sama dengan `salesName` — rutenya sudah dihapus. */
+  routeName: string | null;
+  /** Null selama trip masih `PLANNED` — terisi sebagai akibat muat van (UC-O-16 Alt-A). */
+  actualStartAt: ISODateString | null;
+  /** Null selama trip belum ditutup. */
+  actualEndAt: ISODateString | null;
+  /** Jam server saat bundel ini dirakit — dasar hitungan umur data. Lihat catatan di atas. */
+  serverTime: ISODateString;
+  /**
+   * `null` = belum ada satu pun check-in berkoordinat pada trip ini. Keadaan SAH (trip
+   * `PLANNED`, atau seluruh kunjungannya gagal lock GPS), bukan gagal muat — peta wajib
+   * mengatakannya alih-alih tampil kosong.
+   */
+  lastCheckIn: LastCheckIn | null;
+  outlets: MonitorOutlet[];
+  activities: MonitorActivity[];
+  documents: MonitorDocument[];
+  summary: TripMonitorSummary;
+}
+
 // ─── Notification ───────────────────────────────────────────────────────────
 export interface Notification {
   id: UUID;
@@ -1534,4 +1774,132 @@ export interface Notification {
 export interface NotificationFeed {
   unreadCount: number;
   items: Notification[];
+}
+
+// ─── System settings ────────────────────────────────────────────────────────
+/**
+ * Satu baris `GET /system-settings` (UC-O-25). `value` SELALU string — `valueType`
+ * yang menentukan cara membacanya, dan itu berlaku dua arah: `PUT` juga mengirim
+ * string, sehingga tidak ada satu pun jalur yang perlu menebak tipe di wire.
+ *
+ * Tanpa `id`: identitas publik sebuah pengaturan adalah `key`, dan itu yang dipakai URL.
+ */
+export interface SystemSetting {
+  key: string;
+  value: string;
+  valueType: SettingValueType;
+  /**
+   * Pilihan sah untuk `valueType === "ENUM"`; larik KOSONG untuk tipe lain — backend
+   * sudah memecah `enum_options` agar tak ada klien yang menulis parser koma sendiri.
+   */
+  enumOptions: string[];
+  /** Keterangan berbahasa Indonesia dari seed; dipajang apa adanya, tidak ditulis ulang klien. */
+  description: string | null;
+  category: SettingCategory;
+  /** `false` = dikunci sistem; `PUT` atas baris ini dibalas 422 `SETTING_NOT_EDITABLE`. */
+  editable: boolean;
+  updatedAt: ISODateString;
+}
+
+// ─── Report export (UC-O-26, §19) ───────────────────────────────────────────
+/**
+ * Saringan sebuah job ekspor, di luar periodenya. Setiap kunci hanya relevan untuk
+ * sebagian jenis laporan — `filtersFor(type)` di layar yang menentukan mana yang
+ * ditawarkan — dan yang tak dipakai dikirim `null`, bukan dihilangkan.
+ */
+export interface ReportExportFilters {
+  outletId?: UUID | null;
+  salesUserId?: UUID | null;
+  productId?: UUID | null;
+  categoryId?: UUID | null;
+  locationId?: UUID | null;
+  movementType?: MovementType | null;
+  focReason?: FocReason | null;
+  /**
+   * Status invoice yang ikut di Laporan Penjualan. KOSONG/`null` berarti SEMUA,
+   * termasuk `VOID` — laporan untuk pemeriksa pajak justru perlu menjelaskan nomor
+   * dokumen yang bolong, jadi kolom Status selalu dipajang berkasnya sekalipun
+   * saringannya cuma satu nilai.
+   */
+  invoiceStatuses?: InvoiceStatus[] | null;
+}
+
+/**
+ * Satu job ekspor laporan. Yang dikembalikan `POST /report-exports` adalah JOB ini,
+ * bukan berkasnya — perakitannya berjalan di latar dan layar riwayat yang menunggunya.
+ */
+export interface ReportExport {
+  id: UUID;
+  reportType: ReportType;
+  format: ReportFormat;
+  status: ReportExportStatus;
+  /** Untuk `RECEIVABLE_AGING` nilainya SAMA dengan `dateTo`: aging adalah saldo per tanggal. */
+  dateFrom: ISODate;
+  dateTo: ISODate;
+  filters: ReportExportFilters;
+  /** `null` selagi belum selesai. `0` = periode kosong — hasil yang SAH, bukan gagal. */
+  rowCount: number | null;
+  fileName: string | null;
+  fileSizeBytes: number | null;
+  /** Kode katalog §16.2, bukan kalimat bebas — layar yang memetakannya ke pesan. */
+  errorCode: string | null;
+  errorMessage: string | null;
+  /**
+   * Dihitung SERVER, bukan disimpulkan klien dari `status`: berkas yang sudah disapu
+   * cleanup tetap `SUCCEEDED`, dan tombol unduh yang hanya melihat status akan
+   * menawarkan berkas yang sudah tidak ada.
+   */
+  downloadable: boolean;
+  startedAt: ISODateString | null;
+  finishedAt: ISODateString | null;
+  expiresAt: ISODateString | null;
+  createdAt: ISODateString;
+}
+
+// ── Audit log (§20, UC-O-24) ─────────────────────────────────────────────────
+
+/** Satu baris DAFTAR audit — sengaja tanpa before/after. */
+export interface AuditLog {
+  id: UUID;
+  createdAt: ISODateString;
+  /** `null` = aksi sistem (job terjadwal), bukan "tidak diketahui". */
+  userId: UUID | null;
+  /** `null` bila aksi sistem, atau bila akunnya tak lagi bisa dilabeli. */
+  userName: string | null;
+  action: AuditAction;
+  /**
+   * Nama TABEL yang berubah. Sengaja `string`, bukan union tertutup: penulis baru bisa
+   * lahir di backend kapan saja, dan nilai tak dikenal harus tetap tampil apa adanya.
+   */
+  entityType: string;
+  entityId: UUID;
+  summary: string | null;
+}
+
+/** Baris audit BESERTA nilai sebelum & sesudah — dibaca saat dialog detail dibuka. */
+export interface AuditLogDetail extends AuditLog {
+  ipAddress: string | null;
+  userAgent: string | null;
+  /** `null` untuk CREATE, dan untuk perubahan yang isinya tak boleh dicatat. */
+  before: Record<string, unknown> | null;
+  /** `null` untuk DELETE/VOID. */
+  after: Record<string, unknown> | null;
+}
+
+/**
+ * Kebijakan retensi yang sedang berlaku, ikut di setiap balasan daftar (UC-O-24 E1).
+ *
+ * `oldestRetainedAt` adalah BATAS retensi, bukan baris tertua yang benar-benar ada:
+ * penyapunya bulanan, jadi baris di antara batas dan sapuan terakhir masih tersimpan.
+ */
+export interface AuditRetention {
+  retentionMonths: number;
+  oldestRetainedAt: ISODateString;
+}
+
+/** Amplop `GET /audit-logs`: halaman + kebijakan retensinya. */
+export interface AuditLogPage {
+  content: AuditLog[];
+  metadata: PageMetadata;
+  retention: AuditRetention;
 }

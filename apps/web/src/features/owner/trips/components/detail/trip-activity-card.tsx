@@ -16,7 +16,7 @@ import {
   ACTIVITY_SERVICE_LABEL,
   activityDurationMinutes,
   ACTIVITY_STATUS_LABEL,
-  sortActivitiesByOldest,
+  activitiesNewestFirst,
   summarizeActivities,
 } from "../../selectors";
 
@@ -91,13 +91,16 @@ export function TripActivityCard({
         <>
           <ActivitySummaryRow activities={activities} />
           <ol className="flex flex-col">
-            {sortActivitiesByOldest(activities)
+            {/* Lima yang TERBARU, bukan lima yang pertama: kartu ringkas ini menjawab
+                "sampai mana trip ini sekarang", dan sejak urutannya terbaru-dulu
+                pemotongannya ikut memilih ujung yang benar dengan sendirinya. */}
+            {activitiesNewestFirst(activities)
               .slice(0, CARD_ROW_LIMIT)
-              .map((activity, index, shown) => (
+              .map(({ activity, order }, index, shown) => (
                 <ActivityRow
                   key={activity.id}
                   activity={activity}
-                  order={index + 1}
+                  order={order}
                   last={index === shown.length - 1}
                 />
               ))}

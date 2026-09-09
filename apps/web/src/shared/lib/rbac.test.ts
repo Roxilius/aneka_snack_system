@@ -15,9 +15,9 @@ describe("permissionStrings", () => {
   it("menormalkan bentuk objek jadi `resource:action`", () => {
     const r = role([
       { resource: "product", action: "read" },
-      { resource: "outlet", action: "approve" },
+      { resource: "outlet", action: "delete" },
     ] as Role["permissions"]);
-    expect(permissionStrings(r)).toEqual(["product:read", "outlet:approve"]);
+    expect(permissionStrings(r)).toEqual(["product:read", "outlet:delete"]);
   });
 
   it("membiarkan bentuk string apa adanya", () => {

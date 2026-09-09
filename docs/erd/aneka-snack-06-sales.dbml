@@ -1,0 +1,379 @@
+// =====================================================================
+// aneka-snack-06-sales.dbml — ERD schema `sales` (Kunjungan & dokumen penjualan)
+// Modul Maven: snack-sales  ·  diagram 6 dari 8
+//
+// Salin SELURUH isi berkas ini ke https://dbdiagram.io/d, lalu
+// Export -> PNG/PDF untuk ditempel ke dokumen Word.
+//
+// Isinya HANYA 18 tabel milik schema `sales`.
+// 24 relasi ke modul lain TIDAK digambar di sini. Kolomnya tetap
+// menyebut tujuannya di catatan masing-masing; garisnya ada di
+// aneka-snack.dbml. Modul yang ditunjuk: auth.users, master.outlets, master.products, trip.trips.
+//
+// Relasi yang tergambar semuanya [FK] atau [virtual] DALAM schema ini:
+//   [FK]      punya constraint REFERENCES di DDL PostgreSQL.
+//   [virtual] tanpa constraint — relasi lintas modul sengaja dilepas (V001)
+//             supaya modul bisa dipindah ke database sendiri; integritasnya
+//             dijaga service lewat interface *-client.
+//
+// DI-GENERATE dari aneka-snack.dbml oleh build-per-schema.py — jangan
+// disunting langsung; sunting berkas induknya lalu jalankan ulang.
+// =====================================================================
+
+Project aneka_snack_sales {
+  database_type: 'PostgreSQL'
+  Note: 'Schema sales — Kunjungan & dokumen penjualan (snack-sales). 18 tabel, 21 relasi internal. ERD lengkap 56 tabel beserta relasi lintas modul ada di aneka-snack.dbml.'
+}
+
+
+// ---------------------------------------------------------------------
+// ENUM (asalnya CHECK constraint di DDL)
+// ---------------------------------------------------------------------
+
+Enum activity_kind {
+  OUTLET_VISIT
+  WALK_IN
+}
+
+Enum service_type {
+  NORMAL
+  CLOSED
+}
+
+Enum activity_status {
+  STARTED
+  COMPLETED
+  CANCELED
+}
+
+Enum quotation_status {
+  PENDING
+  SUCCESS
+  VOID
+}
+
+Enum invoice_status {
+  UNPAID
+  PARTIAL
+  PAID
+  VOID
+}
+
+Enum receipt_status {
+  ACTIVE
+  VOID
+}
+
+Enum foc_reason {
+  SAMPLE
+  PROMO
+  BONUS
+  COMPLAINT_COMPENSATION
+  OTHER
+}
+
+Enum product_condition {
+  GOOD
+  OBBF
+  SPOILED
+}
+
+
+// ---------------------------------------------------------------------
+// TABEL — schema sales
+// ---------------------------------------------------------------------
+
+Table sales.activities {
+  id            uuid            [pk, note: 'UUID v4 DARI KLIEN (J8) supaya dokumen anak bisa diantrekan offline']
+  trip_id       uuid            [not null, note: 'virtual -> trip.trips']
+  outlet_id     uuid            [note: 'NULL bila kind = WALK_IN; virtual -> master.outlets']
+  kind          activity_kind   [not null, default: 'OUTLET_VISIT', note: 'CHECK: WALK_IN <-> outlet_id NULL']
+  service_type  service_type    [not null, default: 'NORMAL', note: 'CLOSED = outlet tutup, hasil kunjungan yang SAH — beda dari CANCELED']
+  check_in_at   timestamp       [not null, default: `now()`]
+  check_in_lat  "decimal(10,7)"
+  check_in_lng  "decimal(10,7)"
+  completed_at  timestamp
+  canceled_at   timestamp
+  cancel_reason text
+  status        activity_status [not null, default: 'STARTED']
+  notes         text
+  sales_user_id uuid            [not null, note: 'virtual -> auth.users']
+  created_tz    varchar(64)     [not null, default: 'Asia/Jakarta']
+  created_at    timestamp       [not null, default: `now()`]
+  updated_at    timestamp       [not null, default: `now()`]
+  Note: 'Satu outlet BOLEH punya beberapa activity dalam satu trip. Karena itu "berapa outlet dikunjungi" = COUNT(DISTINCT outlet_id) yang punya minimal satu activity NORMAL+COMPLETED, bukan COUNT(*).'
+}
+
+Table sales.activity_photos {
+  id          uuid         [pk, default: `gen_random_uuid()`]
+  activity_id uuid         [not null]
+  photo_url   varchar(500) [not null]
+  caption     varchar(200)
+  captured_at timestamp    [not null, default: `now()`]
+  created_at  timestamp    [not null, default: `now()`]
+}
+
+Table sales.activity_stock_returns {
+  id            uuid      [pk, default: `gen_random_uuid()`]
+  activity_id   uuid      [not null]
+  quotation_id  uuid      [note: 'slip yang di-balance; virtual, tanpa constraint']
+  product_id    uuid      [not null, note: 'virtual -> master.products']
+  qty_good      integer   [not null, default: 0]
+  qty_obbf      integer   [not null, default: 0]
+  qty_spoiled   integer   [not null, default: 0]
+  notes         text
+  canceled_at   timestamp [note: 'dibatalkan bersama kunjungannya; baris TIDAK dihapus']
+  cancel_reason text
+  created_at    timestamp [not null, default: `now()`]
+  Note: 'Balance stock. Baris 0/0/0 SAH dan memang harus ada — ia pernyataan bahwa produk sudah dihitung dan ternyata habis, berbeda dari produk yang tak pernah dihitung.'
+}
+
+Table sales.balance_stock_photos {
+  id           uuid         [pk, default: `gen_random_uuid()`]
+  activity_id  uuid         [not null]
+  quotation_id uuid         [note: 'tanpa FK — foto tak boleh punya syarat lebih ketat daripada dokumen yang difotonya']
+  photo_url    varchar(500) [not null]
+  caption      varchar(200)
+  captured_at  timestamp    [not null, default: `now()`]
+  created_at   timestamp    [not null, default: `now()`]
+  Note: 'Kuncinya BERPASANGAN (activity_id, quotation_id): balance stock tidak punya baris dokumen sendiri.'
+}
+
+Table sales.quotations {
+  id                 uuid             [pk, note: 'UUID v4 dari klien (J8)']
+  doc_no             varchar(20)      [not null, unique, note: 'SI-MMyy-NNNNNN — TETAP milik server']
+  activity_id        uuid             [note: 'nullable']
+  outlet_id          uuid             [note: 'NULL bila walk-in; virtual -> master.outlets']
+  trip_id            uuid             [not null, note: 'virtual -> trip.trips']
+  customer_name      varchar(200)     [note: 'POTRET pembeli saat dokumen terbit — beku, tidak ikut berubah bila outlet berganti nama']
+  customer_phone     varchar(20)
+  is_walk_in         boolean          [not null, default: false]
+  status             quotation_status [not null, default: 'PENDING']
+  is_returned        boolean          [not null, default: false, note: 'true = sudah pernah di-balance']
+  subtotal           bigint           [not null, default: 0]
+  notes              text
+  created_by_user_id uuid             [not null, note: 'virtual -> auth.users']
+  created_tz         varchar(64)      [not null, default: 'Asia/Jakarta']
+  created_at         timestamp        [not null, default: `now()`]
+  updated_at         timestamp        [not null, default: `now()`]
+  Note: 'Slip barang (dokumen BARANG, bukan dokumen uang). CHECK: is_walk_in <-> outlet_id NULL.'
+}
+
+Table sales.quotation_items {
+  id           uuid      [pk, default: `gen_random_uuid()`]
+  quotation_id uuid      [not null]
+  product_id   uuid      [not null, note: 'virtual -> master.products']
+  qty          integer   [not null, note: 'CHECK qty > 0']
+  unit_price   bigint    [not null, note: 'snapshot harga saat transaksi']
+  subtotal     bigint    [note: 'GENERATED ALWAYS AS (qty * unit_price) STORED']
+  created_at   timestamp [not null, default: `now()`]
+}
+
+Table sales.quotation_photos {
+  id           uuid         [pk, default: `gen_random_uuid()`]
+  quotation_id uuid         [not null]
+  photo_url    varchar(500) [not null]
+  caption      varchar(200)
+  captured_at  timestamp    [not null, default: `now()`]
+  created_at   timestamp    [not null, default: `now()`]
+  Note: 'OPSIONAL dengan sengaja — slip SAH tanpa foto.'
+}
+
+Table sales.invoices {
+  id                 uuid           [pk, note: 'UUID v4 dari klien (J8)']
+  doc_no             varchar(20)    [not null, unique, note: 'IN-MMyy-NNNNNN']
+  quotation_id       uuid           [not null, unique, note: 'satu slip satu tagihan']
+  activity_id        uuid           [note: 'kunjungan yang MENERBITKAN tagihan — belum tentu kunjungan pemilik slipnya']
+  outlet_id          uuid           [note: 'NULL bila walk-in; virtual -> master.outlets']
+  trip_id            uuid           [not null, note: 'virtual -> trip.trips']
+  total_amount       bigint         [not null]
+  paid_amount        bigint         [not null, default: 0, note: 'CHECK paid_amount <= total_amount']
+  status             invoice_status [not null, default: 'UNPAID']
+  issued_at          timestamp      [not null, default: `now()`]
+  due_date           date           [note: 'issued_at + outlets.payment_term_days; NULL = tunai/walk-in']
+  notes              text
+  created_by_user_id uuid           [not null, note: 'virtual -> auth.users']
+  created_tz         varchar(64)    [not null, default: 'Asia/Jakarta']
+  created_at         timestamp      [not null, default: `now()`]
+  updated_at         timestamp      [not null, default: `now()`]
+  Note: 'Piutang dihitung LANGSUNG dari tabel ini — tidak ada tabel/view agregat piutang di sistem ini.'
+}
+
+Table sales.invoice_items {
+  id         uuid      [pk, default: `gen_random_uuid()`]
+  invoice_id uuid      [not null]
+  product_id uuid      [not null, note: 'virtual -> master.products']
+  qty        integer   [not null, note: 'CHECK qty > 0']
+  unit_price bigint    [not null, note: 'snapshot']
+  subtotal   bigint    [note: 'GENERATED ALWAYS AS (qty * unit_price) STORED']
+  created_at timestamp [not null, default: `now()`]
+}
+
+Table sales.receipts {
+  id                  uuid           [pk, note: 'UUID v4 dari klien (J8)']
+  doc_no              varchar(20)    [not null, unique, note: 'OR-MMyy-NNNNNN']
+  outlet_id           uuid           [note: 'NULL bila walk-in; virtual -> master.outlets']
+  activity_id         uuid           [note: 'kunjungan yang menaungi penerimaan ini; ketiga keadaan NULL/terisi sah']
+  trip_id             uuid           [note: 'NULL = kuitansi KANTOR, tidak lahir dari trip; virtual -> trip.trips']
+  is_walk_in          boolean        [not null, default: false]
+  total_amount        bigint         [not null, note: 'CHECK cash_amount + transfer_amount = total_amount']
+  cash_amount         bigint         [not null, default: 0]
+  transfer_amount     bigint         [not null, default: 0, note: 'CHECK transfer_amount = 0 OR transfer_ref IS NOT NULL']
+  transfer_ref        varchar(100)   [note: 'nomor ref transfer/QRIS']
+  notes               text
+  received_by_user_id uuid           [not null, note: 'virtual -> auth.users']
+  received_at         timestamp      [not null, default: `now()`]
+  status              receipt_status [not null, default: 'ACTIVE']
+  voided_at           timestamp
+  voided_by_user_id   uuid           [note: 'virtual -> auth.users']
+  void_reason         text
+  created_tz          varchar(64)    [not null, default: 'Asia/Jakarta']
+  created_at          timestamp      [not null, default: `now()`]
+  Note: 'VOID bersifat LUNAK — baris dan alokasinya tidak pernah dihapus. CHECK di DDL menuntut voided_at + voided_by_user_id + void_reason terisi semua bila status VOID.'
+}
+
+Table sales.receipt_invoice_allocations {
+  id               uuid      [pk, default: `gen_random_uuid()`]
+  receipt_id       uuid      [not null]
+  invoice_id       uuid      [not null]
+  allocated_amount bigint    [not null, note: 'CHECK > 0']
+  created_at       timestamp [not null, default: `now()`]
+
+  indexes {
+    (receipt_id, invoice_id) [unique]
+  }
+  Note: 'Satu kuitansi boleh menutup beberapa tagihan (many-to-many).'
+}
+
+Table sales.receipt_evidences {
+  id            uuid         [pk, default: `gen_random_uuid()`]
+  receipt_id    uuid         [not null]
+  evidence_url  varchar(500) [not null, note: 'foto bukti transfer/QRIS']
+  evidence_type varchar(30)  [not null, default: 'TRANSFER_PROOF']
+  uploaded_at   timestamp    [not null, default: `now()`]
+  created_at    timestamp    [not null, default: `now()`]
+}
+
+Table sales.foc_transactions {
+  id               uuid         [pk, note: 'UUID v4 dari klien (J8)']
+  doc_no           varchar(20)  [not null, unique, note: 'FC-MMyy-NNNNNN']
+  activity_id      uuid         [note: 'nullable']
+  outlet_id        uuid         [note: 'NULL bila walk-in; virtual -> master.outlets']
+  trip_id          uuid         [not null, note: 'virtual -> trip.trips']
+  is_walk_in       boolean      [not null, default: false]
+  recipient_name   varchar(120) [note: 'untuk walk-in, opsional']
+  recipient_phone  varchar(20)
+  reason           foc_reason   [not null, default: 'OTHER']
+  total_value      bigint       [not null, default: 0, note: 'nilai INFORMASI (qty x unit_price), bukan pendapatan']
+  notes            text
+  given_by_user_id uuid         [not null, note: 'virtual -> auth.users']
+  given_at         timestamp    [not null, default: `now()`]
+  created_tz       varchar(64)  [not null, default: 'Asia/Jakarta']
+  canceled_at      timestamp    [note: 'dibatalkan bersama kunjungannya; doc_no TETAP terpakai']
+  cancel_reason    text
+  created_at       timestamp    [not null, default: `now()`]
+  updated_at       timestamp    [not null, default: `now()`]
+  Note: 'Barang gratis. Harga diambil server dari products.base_price — klien tidak memajang rupiah apa pun di layar ini.'
+}
+
+Table sales.foc_items {
+  id                 uuid      [pk, default: `gen_random_uuid()`]
+  foc_transaction_id uuid      [not null]
+  product_id         uuid      [not null, note: 'virtual -> master.products']
+  qty                integer   [not null, note: 'CHECK qty > 0']
+  unit_price         bigint    [not null, note: 'snapshot harga, untuk melacak nilai FOC']
+  subtotal           bigint    [note: 'GENERATED ALWAYS AS (qty * unit_price) STORED']
+  created_at         timestamp [not null, default: `now()`]
+}
+
+Table sales.foc_photos {
+  id                 uuid         [pk, default: `gen_random_uuid()`]
+  foc_transaction_id uuid         [not null]
+  photo_url          varchar(500) [not null]
+  caption            varchar(200)
+  captured_at        timestamp    [not null, default: `now()`]
+  created_at         timestamp    [not null, default: `now()`]
+}
+
+Table sales.swaps {
+  id                 uuid        [pk, note: 'UUID v4 dari klien (J8)']
+  quotation_id       uuid        [not null, note: 'slip ASAL barangnya — BUKAN invoice_id: yang ditukar adalah BARANG']
+  outlet_id          uuid        [not null, note: 'virtual -> master.outlets']
+  trip_id            uuid        [not null, note: 'virtual -> trip.trips']
+  activity_id        uuid
+  notes              text
+  created_tz         varchar(64) [not null, default: 'Asia/Jakarta']
+  created_by_user_id uuid        [not null, note: 'virtual -> auth.users']
+  canceled_at        timestamp
+  cancel_reason      text
+  created_at         timestamp   [not null, default: `now()`]
+  Note: 'Tukar barang yang SUDAH TERTAGIH — 1:1, nol uang, tagihan tak disentuh, FOTO WAJIB. Dokumen yang TUNTAS SEKETIKA: sengaja tanpa kolom keadaan (settled_at DICABUT).'
+}
+
+Table sales.swap_items {
+  id                 uuid              [pk, default: `gen_random_uuid()`]
+  swap_id            uuid              [not null]
+  product_id         uuid              [not null, note: 'virtual -> master.products']
+  qty                integer           [not null, note: '1:1 — masuk rusak, keluar GOOD']
+  returned_condition product_condition [not null, note: 'kondisi barang MASUK']
+}
+
+Table sales.swap_photos {
+  id         uuid         [pk, default: `gen_random_uuid()`]
+  swap_id    uuid         [not null]
+  photo_url  varchar(500) [not null]
+  created_at timestamp    [not null, default: `now()`]
+}
+
+
+// ---------------------------------------------------------------------
+// RELASI dalam schema ini
+// ---------------------------------------------------------------------
+
+Ref: sales.activity_photos.activity_id > sales.activities.id [delete: cascade]
+Ref: sales.activity_stock_returns.activity_id > sales.activities.id [delete: cascade]
+Ref: sales.balance_stock_photos.activity_id > sales.activities.id [delete: cascade]
+Ref: sales.quotations.activity_id > sales.activities.id
+Ref: sales.quotation_items.quotation_id > sales.quotations.id [delete: cascade]
+Ref: sales.quotation_photos.quotation_id > sales.quotations.id [delete: cascade]
+Ref: sales.invoices.quotation_id - sales.quotations.id
+Ref: sales.invoices.activity_id > sales.activities.id
+Ref: sales.invoice_items.invoice_id > sales.invoices.id   [delete: cascade]
+Ref: sales.receipts.activity_id > sales.activities.id
+Ref: sales.receipt_invoice_allocations.receipt_id > sales.receipts.id   [delete: cascade]
+Ref: sales.receipt_invoice_allocations.invoice_id > sales.invoices.id
+Ref: sales.receipt_evidences.receipt_id > sales.receipts.id   [delete: cascade]
+Ref: sales.foc_transactions.activity_id > sales.activities.id
+Ref: sales.foc_items.foc_transaction_id > sales.foc_transactions.id [delete: cascade]
+Ref: sales.foc_photos.foc_transaction_id > sales.foc_transactions.id [delete: cascade]
+Ref: sales.swaps.quotation_id > sales.quotations.id
+Ref: sales.swaps.activity_id > sales.activities.id
+Ref: sales.swap_items.swap_id > sales.swaps.id      [delete: cascade]
+Ref: sales.swap_photos.swap_id > sales.swaps.id      [delete: cascade]
+Ref: sales.activity_stock_returns.quotation_id > sales.quotations.id
+
+
+// ---------------------------------------------------------------------
+// TABLE GROUP
+// ---------------------------------------------------------------------
+
+TableGroup sales [note: 'Modul snack-sales — Kunjungan & dokumen penjualan'] {
+  sales.activities
+  sales.activity_photos
+  sales.activity_stock_returns
+  sales.balance_stock_photos
+  sales.quotations
+  sales.quotation_items
+  sales.quotation_photos
+  sales.invoices
+  sales.invoice_items
+  sales.receipts
+  sales.receipt_invoice_allocations
+  sales.receipt_evidences
+  sales.foc_transactions
+  sales.foc_items
+  sales.foc_photos
+  sales.swaps
+  sales.swap_items
+  sales.swap_photos
+}

@@ -29,6 +29,21 @@ export const quotations = sqliteTable("quotations", {
   activityId: text("activity_id"),
   outletId: text("outlet_id"),
   tripId: text("trip_id"),
+  /**
+   * Tagihan yang lahir dari slip ini; NULL pada konsinyasi yang belum di-balance
+   * (26 Agu 2026).
+   *
+   * <b>Ada demi pembayaran WALK-IN, dan bentuknya menentukan kebenarannya.</b> Tagihan
+   * walk-in ber-`outlet_id` NULL, jadi layar pembayaran tak punya sisi kedua untuk
+   * mencocokkannya. Menebaknya dari "tagihan tanpa outlet yang masih bersisa" akan
+   * MENGGABUNGKAN dua penjualan van yang terbuka bersamaan — dan uang yang diterima untuk
+   * yang satu akan menutup yang lain. Lewat kolom ini rantainya per-kunjungan:
+   * `activity → slip → tagihan`, satu tagihan per walk-in.
+   *
+   * Ikut di muatan `/sync/pull` (`syncVisitQuotationSchema.invoiceId`), jadi tautannya
+   * selamat dari penyegaran — bukan hanya hidup selama baris optimistic-nya bertahan.
+   */
+  invoiceId: text("invoice_id"),
   /** `PENDING` (konsinyasi) | `SUCCESS` (direct sale) | `VOID`. */
   status: text("status").notNull(),
   /**

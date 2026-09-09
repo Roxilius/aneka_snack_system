@@ -106,7 +106,17 @@ export function parseFocQuery(sp: Record<string, RawParam>): FocQuery {
  * dan laporan yang dikirim ke orang lain harus menunjukkan periode yang sama dengan yang
  * dilihat pengirimnya.
  */
-export function buildReportsHref(current: FocQuery, patch: Partial<FocQuery> = {}): string {
+export function buildReportsHref(
+  current: FocQuery,
+  patch: Partial<FocQuery> = {},
+  /**
+   * Halaman riwayat ekspor yang sedang dibuka. Diteruskan supaya mengganti filter FOC
+   * tidak diam-diam melempar pembaca kembali ke halaman 1 riwayat ekspornya — kedua
+   * bagian tinggal di URL yang SAMA, jadi perakit href yang mengabaikan param tetangganya
+   * akan membuangnya pada setiap klik.
+   */
+  exportPage = 0,
+): string {
   const next: FocQuery = {
     ...current,
     ...patch,
@@ -118,9 +128,41 @@ export function buildReportsHref(current: FocQuery, patch: Partial<FocQuery> = {
   if (next.dateTo) qs.set("dateTo", next.dateTo);
   if (next.reason) qs.set("reason", next.reason);
   if (next.page > 0) qs.set("page", String(next.page));
+  if (exportPage > 0) qs.set("exportPage", String(exportPage));
 
   const query = qs.toString();
   return query ? `/owner/reports?${query}` : "/owner/reports";
+}
+
+/** Sama dengan `@PageableDefault(size = 10)` di `ReportExportController.list`. */
+export const EXPORT_HISTORY_PAGE_SIZE = 10;
+
+/**
+ * State URL riwayat ekspor (UC-O-26 §19) — satu-satunya paramnya adalah halaman.
+ *
+ * Saringan pembuatan ekspor sengaja TIDAK di URL, berbeda dari filter FOC di atasnya:
+ * yang di sana menentukan APA YANG TAMPIL sehingga tautannya bermakna bagi penerima,
+ * sedangkan yang di sini adalah isian sebuah FORM yang hasilnya sudah tersimpan sebagai
+ * baris job. Menaruh draf form di URL membuat setiap ketikan menulis riwayat browser, dan
+ * tombol Back lalu menyusuri isian alih-alih meninggalkan halaman.
+ */
+export interface ExportQuery {
+  page: number;
+}
+
+export function parseExportQuery(sp: Record<string, RawParam>): ExportQuery {
+  const raw = Number.parseInt(firstOf(sp.exportPage), 10);
+  return { page: Number.isFinite(raw) && raw > 0 ? raw : 0 };
+}
+
+/**
+ * Href untuk berpindah halaman riwayat ekspor, MEMPERTAHANKAN seluruh filter FOC.
+ *
+ * Kebalikan arah dari `buildReportsHref`, dan alasannya sama: kedua bagian tinggal di URL
+ * yang sama, jadi masing-masing perakit href wajib membawa param milik tetangganya.
+ */
+export function buildExportHistoryHref(focQuery: FocQuery, page: number): string {
+  return buildReportsHref(focQuery, { page: focQuery.page }, page);
 }
 
 /**

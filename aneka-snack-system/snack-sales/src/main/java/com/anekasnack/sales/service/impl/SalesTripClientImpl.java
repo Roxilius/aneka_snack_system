@@ -2,9 +2,11 @@ package com.anekasnack.sales.service.impl;
 
 import com.anekasnack.sales.client.OutstandingInvoiceSlice;
 import com.anekasnack.sales.client.SalesTripClient;
+import com.anekasnack.sales.client.TripActivitySlice;
 import com.anekasnack.sales.client.TripSalesTotals;
-import com.anekasnack.sales.entity.InvoiceItem;
 import com.anekasnack.sales.client.VisitDocumentSlice;
+import com.anekasnack.sales.entity.InvoiceItem;
+import com.anekasnack.sales.repository.ActivityRepository;
 import com.anekasnack.sales.repository.InvoiceItemRepository;
 import com.anekasnack.sales.repository.InvoiceRepository;
 import com.anekasnack.sales.repository.OutstandingInvoiceRow;
@@ -16,6 +18,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -46,6 +51,12 @@ public class SalesTripClientImpl implements SalesTripClient {
      * Agregat per-trip di atas tidak menyentuh ini — ia memang tidak butuh nama apa pun.
      */
     private final InvoiceItemRepository invoiceItemRepository;
+
+    /**
+     * HANYA untuk {@link #activitiesByTrip} (UC-O-18b) — jejak kunjungan monitor trip.
+     * Agregat uang di kelas ini tidak menyentuhnya: kunjungan bukan dokumen penjualan.
+     */
+    private final ActivityRepository activityRepository;
 
     /**
      * Perakit muatan {@code visitDocumentsByTrip} (§15.1) — DIPISAH 24 Agu 2026.
@@ -172,5 +183,78 @@ public class SalesTripClientImpl implements SalesTripClient {
     @Transactional(readOnly = true)
     public VisitDocumentSlice visitDocumentsByTrip(UUID tripId) {
         return visitDocumentAssembler.assemble(tripId);
+    }
+
+    /**
+     * Jejak kunjungan satu trip — alasan lengkapnya di
+     * {@link SalesTripClient#activitiesByTrip(UUID)}.
+     *
+     * <p>Penyaring dan urutannya seluruhnya di query. Yang dikerjakan di sini hanya dua
+     * terjemahan yang memang tidak boleh hidup di SQL: ketiga enum menjadi String (enum
+     * modul impl tak boleh menyeberang kontrak, PDD §2.4.1) dan jam dinding UTC menjadi
+     * {@link java.time.Instant} — sama persis dengan yang dilakukan
+     * {@code TripQueryServiceImpl} di modul trip.</p>
+     *
+     * <p><b>Tanpa pelabelan nama outlet</b>, seperti seluruh method lain di kelas ini:
+     * outlet milik modul master, dan memanggilnya dari sini melahirkan dependency
+     * melingkar ({@code SalesTripClientImpl → OutletClient → TripClient →
+     * SalesTripClient}). Pemanggilnya — {@code TripMonitorServiceImpl} — sudah memegang
+     * {@code OutletClient} dan melabelinya BATCH.</p>
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public List<TripActivitySlice> activitiesByTrip(UUID tripId) {
+        if (tripId == null) {
+            return List.of();
+        }
+        return activityRepository.findByTripOrderByCheckIn(tripId).stream()
+                .map(row -> new TripActivitySlice(
+                        row.id(),
+                        row.outletId(),
+                        row.kind().name(),
+                        row.serviceType().name(),
+                        row.status().name(),
+                        instant(row.checkInAt()),
+                        instant(row.completedAt()),
+                        row.latitude(),
+                        row.longitude(),
+                        row.createdTz(),
+                        // count() JPQL bertipe Long; nol ditetapkan di sini, bukan diserahkan
+                        // ke unboxing — kunjungan tanpa foto adalah 0, bukan "tidak diketahui".
+                        row.photoCount() == null ? 0 : row.photoCount().intValue()))
+                .toList();
+    }
+
+    /**
+     * {@link SalesTripClient#outletIdsWithActivityInTrips(Collection, Collection)}.
+     *
+     * <p>Berhenti di sini pada koleksi kosong tanpa menyentuh database: jawabannya sudah
+     * pasti, dan {@code in ()} kosong bukan SQL yang sah — pola yang sama dengan
+     * {@code RouteOutletRepository.findRouteIdsByOutletId} di modul master.</p>
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public Set<UUID> outletIdsWithActivityInTrips(Collection<UUID> outletIds,
+                                                  Collection<UUID> tripIds) {
+        if (outletIds == null || outletIds.isEmpty() || tripIds == null || tripIds.isEmpty()) {
+            return Set.of();
+        }
+        return Set.copyOf(activityRepository.findOutletIdsWithActivity(outletIds, tripIds));
+    }
+
+    /**
+     * Jam dinding UTC dari database → momen yang tak bergantung zona.
+     *
+     * <p>Kolom waktu di schema {@code sales} bertipe {@code timestamp without time zone}
+     * berisi UTC (DB_SCHEMA §1). Kontrak {@code -client} membawa {@code Instant} supaya
+     * pemanggilnya — monitor trip, yang menghitung UMUR data terhadap jam server — tidak
+     * perlu mengetahui perjanjian tak tertulis "angka ini UTC". Pola dan alasannya sama
+     * persis dengan {@code SalesPerformanceQueryServiceImpl.instant}; sengaja tidak ditarik
+     * ke kelas bersama, sebab yang perlu dijaga tetap satu adalah ATURANNYA
+     * (conventions.md §3.8, ditegakkan {@code UtcTimeZoneVerifier} yang menolak boot bila
+     * zona JVM bukan UTC), bukan satu baris konversinya.</p>
+     */
+    private static Instant instant(LocalDateTime utcWallClock) {
+        return utcWallClock == null ? null : utcWallClock.toInstant(ZoneOffset.UTC);
     }
 }

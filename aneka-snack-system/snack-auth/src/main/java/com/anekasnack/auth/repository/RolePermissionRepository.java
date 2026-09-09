@@ -59,4 +59,27 @@ public interface RolePermissionRepository extends JpaRepository<RolePermission, 
     @Modifying
     @Query("delete from RolePermission rp where rp.roleId = :roleId")
     void deleteByRoleId(@Param("roleId") UUID roleId);
+
+    /**
+     * Berapa peran LAIN yang masih memegang sebuah izin — pagar lockout
+     * {@code PUT /roles/{id}/permissions} (UC-O-14 E2).
+     *
+     * <p>Yang dihitung {@code distinct rp.roleId}, bukan barisnya: satu peran hanya
+     * bisa punya satu baris per izin (PK komposit), tapi menghitung baris membuat
+     * jawabannya bergantung pada bentuk tabel alih-alih pada pertanyaannya —
+     * "masih ADA yang memegangnya?".</p>
+     *
+     * <p>Izin dicocokkan sebagai {@code resource:action}, bentuk yang sama dengan
+     * {@link #findPermissionStrings} dan dengan authority di
+     * {@code @PreAuthorize} — supaya yang dijaga persis string yang menentukan akses,
+     * bukan sepasang kolom yang kebetulan menyusunnya.</p>
+     */
+    @Query("""
+            select count(distinct rp.roleId)
+            from RolePermission rp join Permission p on p.id = rp.permissionId
+            where concat(p.resource, ':', p.action) = :permission
+              and rp.roleId <> :excludeRoleId
+            """)
+    long countOtherRolesWithPermission(@Param("permission") String permission,
+                                       @Param("excludeRoleId") UUID excludeRoleId);
 }

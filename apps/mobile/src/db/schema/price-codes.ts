@@ -1,6 +1,26 @@
 import { sqliteTable, text, integer, primaryKey } from "drizzle-orm/sqlite-core";
 
 /**
+ * Golongan harga sebagai PILIHAN — id, kode, nama, tanpa isinya (UC-S-05, 2 Sep 2026).
+ *
+ * Tabel TERSENDIRI dari `price_code_items` di bawah, dan bukan sekadar kerapian: yang ini
+ * LABEL untuk dipilih orang di form outlet baru, yang itu HARGA yang dipakai resolver saat
+ * menghitung. Menyatukannya berarti nama golongan tersimpan berulang di setiap baris
+ * harga — puluhan salinan yang bisa saling menyimpang.
+ *
+ * Sales tetap tidak berhak MEMANGGIL endpoint price code (V003); daftar ini datang lewat
+ * muatan `/sync/pull` yang lingkupnya ditetapkan server.
+ */
+export const priceCodes = sqliteTable("price_codes", {
+  id: text("id").primaryKey(),
+  code: text("code").notNull(),
+  name: text("name").notNull(),
+});
+
+export type PriceCodeRow = typeof priceCodes.$inferSelect;
+export type PriceCodeInsert = typeof priceCodes.$inferInsert;
+
+/**
  * Isi price code yang dibawa `/sync/pull` (§4.6) — harga sebagian produk di dalam satu
  * daftar harga bernama. Outlet menunjuk daftarnya lewat `outlets.price_code_id`.
  *

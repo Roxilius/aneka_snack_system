@@ -5,16 +5,18 @@ import {
   invoicesDao,
   outletsDao,
   priceCodesDao,
+  provincesDao,
   quotationsDao,
   receiptsDao,
   receivablesDao,
+  swapsDao,
   syncMetaDao,
   tripsDao,
   visitBalancesDao,
 } from "@/src/db/dao";
 
 /**
- * Adapter cache pull: memetakan port tunggal ke tujuh DAO. Nama method di port sengaja
+ * Adapter cache pull: memetakan port tunggal ke delapan DAO. Nama method di port sengaja
  * seragam (`replaceOutlets`, bukan `outletsDao.replaceAll`) supaya usecase tidak
  * mewarisi cara DAO dinamai.
  */
@@ -23,15 +25,18 @@ export const syncCache: SyncCachePort = {
   replaceProducts: (items) => catalogDao.replaceProducts(items),
   replaceOutlets: (items) => outletsDao.replaceAll(items),
   replacePriceCodeItems: (items) => priceCodesDao.replaceItems(items),
+  replaceProvinces: (items) => provincesDao.replaceAll(items),
+  replacePriceCodeOptions: (items) => priceCodesDao.replaceOptions(items),
+  setWalkInPriceCodeId: (value) => syncMetaDao.setWalkInPriceCodeId(value ?? null),
   setActiveTrip: (trip) => tripsDao.setActive(trip),
   replaceInvoices: (items) => invoicesDao.replaceAll(items),
   replaceReceivables: (items) => receivablesDao.replaceAll(items),
   /*
-   * EMPAT tabel sekaligus, dan pembelahannya bukan kerapian: slip punya tabelnya sendiri sejak
+   * LIMA tabel sekaligus, dan pembelahannya bukan kerapian: slip punya tabelnya sendiri sejak
    * awal (dipakai menu Balance stock), dokumen balance sejak muatan ini lahir, kuitansi sejak
-   * jalur pembayaran lapangan dibuka, dan barang gratis sejak checkout dibangun (24 Agu 2026).
-   * Yang menyatukan keempatnya adalah pertanyaannya — "apa yang terjadi di kunjungan itu" —
-   * bukan tabelnya.
+   * jalur pembayaran lapangan dibuka, barang gratis sejak checkout dibangun (24 Agu 2026), dan
+   * tukar barang sejak `POST /swaps` (29 Agu 2026). Yang menyatukan kelimanya adalah
+   * pertanyaannya — "apa yang terjadi di kunjungan itu" — bukan tabelnya.
    */
   replaceVisitDocuments: (docs) => {
     quotationsDao.replaceFromSync(
@@ -41,6 +46,9 @@ export const syncCache: SyncCachePort = {
         activityId: q.activityId ?? undefined,
         outletId: q.outletId ?? undefined,
         tripId: q.tripId ?? undefined,
+        // Tautan slip→tagihan, satu-satunya yang bisa memisahkan dua penjualan walk-in
+        // terbuka di perangkat yang sama (keduanya ber-`outletId` null).
+        invoiceId: q.invoiceId ?? null,
         status: q.status as never,
         isReturned: q.isReturned,
         subtotal: q.subtotal,
@@ -118,6 +126,30 @@ export const syncCache: SyncCachePort = {
         givenByUserId: "",
         givenByUserName: null,
         createdTz: f.createdTz,
+      })),
+    );
+    swapsDao.replaceFromSync(
+      docs.swaps.map((s) => ({
+        id: s.id,
+        quotationId: s.quotationId,
+        quotationDocNo: s.quotationDocNo ?? null,
+        activityId: s.activityId ?? null,
+        outletId: s.outletId ?? null,
+        tripId: s.tripId ?? null,
+        notes: s.notes ?? null,
+        createdAt: s.createdAt ?? null,
+        createdTz: s.createdTz,
+        /*
+         * Kondisi datang sebagai TEKS dari wire; mapper-nya yang menyaring nilai di luar
+         * katalog, bukan di sini. Satu tempat penyaringan berarti baris dari sinkron dan baris
+         * optimistic diperlakukan dengan aturan yang sama.
+         */
+        items: s.items.map((it) => ({
+          productId: it.productId,
+          qty: it.qty,
+          returnedCondition: it.returnedCondition as never,
+        })),
+        photoUrls: s.photoUrls,
       })),
     );
   },

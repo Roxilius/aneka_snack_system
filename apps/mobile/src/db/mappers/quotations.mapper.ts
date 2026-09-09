@@ -27,6 +27,14 @@ export function quotationToDomain(row: QuotationRow): Quotation {
     isReturned: row.isReturned,
     subtotal: row.subtotal,
     notes: row.notes,
+    /*
+     * Hanya ID-nya yang disimpan slip — bukan ringkasan tagihan.
+     *
+     * Nomor, nilai, dan status tagihan hidup di `invoices` dan BERUBAH (dibayar, dibatalkan);
+     * menyalinnya ke sini berarti dua tempat menyimpan angka yang sama, dan yang di slip akan
+     * basi diam-diam. Pemanggil yang butuh angkanya membaca `invoicesDao` memakai id ini.
+     */
+    invoiceId: row.invoiceId,
     createdAt: row.createdAt ?? undefined,
     // Kolom NULL → daftar KOSONG, bukan null: pemakainya hanya pernah bertanya "berapa
     // barisnya", dan dua bentuk ketiadaan yang harus diperiksa dua kali melahirkan cabang
@@ -48,6 +56,13 @@ export function quotationToRow(quotation: Quotation, synced = true): QuotationIn
     activityId: quotation.activityId ?? null,
     outletId: quotation.outletId ?? null,
     tripId: quotation.tripId ?? null,
+    /*
+     * `invoiceId` DULU, `invoice.id` sebagai cadangan: muatan sync membawa yang pertama,
+     * sedangkan respons `POST /quotations` membawa ringkasan tagihannya. Keduanya menunjuk
+     * dokumen yang sama, dan membaca hanya salah satunya berarti tautannya hilang pada
+     * separuh jalur yang mengisi tabel ini.
+     */
+    invoiceId: quotation.invoiceId ?? quotation.invoice?.id ?? null,
     status: quotation.status,
     isReturned: quotation.isReturned ?? false,
     subtotal: quotation.subtotal,

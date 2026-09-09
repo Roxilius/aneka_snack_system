@@ -11,11 +11,14 @@ import { parsePanel, withPanel, type PanelState } from "@/shared/lib/panel-param
 export const OUTLETS_PAGE_SIZE = 20;
 
 /**
- * Tab status di layar. `pending` ada sebagai tab TERSENDIRI — bukan sekadar hasil
- * penyaringan — karena antrean persetujuan adalah pekerjaan, bukan sudut pandang:
- * banner mengarahkan ke sini, dan tautannya harus bisa dikirim ke owner lain.
+ * Tab status di layar.
+ *
+ * Tab `pending` DICABUT 2 Sep 2026 bersama alur persetujuan outlet. Ia dulu tab
+ * TERSENDIRI karena antrean persetujuan adalah pekerjaan, bukan sudut pandang — dan
+ * begitu pekerjaan itu tak ada lagi, tab yang tersisa hanya menjanjikan antrean yang
+ * selamanya kosong.
  */
-export type OutletStatusFilter = "all" | "pending" | "active" | "inactive";
+export type OutletStatusFilter = "all" | "active" | "inactive";
 
 export interface OutletQuery {
   search: string;
@@ -38,7 +41,6 @@ const firstOf = (raw: RawParam): string =>
   (Array.isArray(raw) ? (raw[0] ?? "") : (raw ?? "")).trim();
 
 const STATUS_BY_PARAM: Record<string, OutletStatusFilter> = {
-  PENDING_APPROVAL: "pending",
   ACTIVE: "active",
   INACTIVE: "inactive",
 };
@@ -68,7 +70,6 @@ export function parseOutletQuery(sp: Record<string, RawParam>): OutletQuery {
 
 /** Tab layar → parameter `status` backend (`all` berarti filter tidak dikirim). */
 export function statusParam(status: OutletStatusFilter): OutletStatus | undefined {
-  if (status === "pending") return "PENDING_APPROVAL";
   if (status === "active") return "ACTIVE";
   if (status === "inactive") return "INACTIVE";
   return undefined;

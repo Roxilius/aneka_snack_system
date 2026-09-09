@@ -28,6 +28,12 @@ import java.util.UUID;
  *                  piutang lama tanpa singgah resmi. {@code tripId} tetap wajib di
  *                  keduanya: uang lapangan selalu lahir di dalam sebuah perjalanan, dan
  *                  itulah yang membuatnya ikut rekonsiliasi setoran.
+ *                  <p>Pada penjualan WALK-IN ia WAJIB terisi (26 Agu 2026): tagihan walk-in
+ *                  tak beroutlet, jadi kunjungannya satu-satunya yang bisa menerangkan uang
+ *                  ini milik penjualan yang mana.</p>
+ * @param outletId  WAJIB pada penerimaan dari outlet, WAJIB kosong pada walk-in — ditegakkan
+ *                  service, bukan {@code @NotNull}, sebab yang menentukannya adalah jenis
+ *                  kunjungan yang ditunjuk {@code activityId}.
  * @param createdTz zona (id IANA) tempat penerimaan dicatat, mis.
  *                  {@code Asia/Makassar}. Diisi klien dari perangkatnya, bukan diketik
  *                  pengguna. Jam yang tercetak di kuitansi pelanggan berasal dari
@@ -37,7 +43,7 @@ import java.util.UUID;
 public record CreateReceiptRequest(
         UUID id,
         UUID activityId,
-        @NotNull UUID outletId,
+        UUID outletId,
         @NotNull UUID tripId,
         @NotEmpty List<UUID> selectedInvoiceIds,
         @NotNull @PositiveOrZero Long cashAmount,

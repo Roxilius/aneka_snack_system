@@ -46,6 +46,19 @@ const JUMLAH_IZIN_SEED = {
   // SALES_STAFF yang naik — gudang dikecualikan eksplisit dari seluruh keluarga `activity`
   // dan penjualan di V003, dan bila WAREHOUSE_STAFF ikut naik artinya pengecualian itu
   // bocor lewat klausa `p.action IN (…, 'read')`.
+  // −1 pada 26 Agu 2026: `walk_in_sale:create` dicabut. Penjualan walk-in tak lagi punya
+  // endpoint sendiri — ia kunjungan ber-`kind = WALK_IN` yang memakai `POST /activities`
+  // → `/quotations` → `/receipts` → `/checkout`, seluruhnya berizin yang sudah ada.
+  // WAREHOUSE_STAFF tidak ikut turun: ia memang tak pernah memegangnya.
+  // +2 pada 29 Agu 2026: `swap:create` & `swap:read` (V003, §11.5). Hanya OWNER &
+  // SALES_STAFF yang naik — gudang dikecualikan eksplisit lewat
+  // `p.resource NOT IN (…, 'swap')`, dan bila WAREHOUSE_STAFF ikut naik artinya
+  // pengecualian itu bocor lewat klausa `p.action IN (…, 'read')`.
+  // −1 pada 2 Sep 2026: `outlet:approve` dicabut bersama seluruh alur persetujuan outlet
+  // (V003). Outlet buatan sales lahir ACTIVE — koordinasinya sudah terjadi di luar sistem
+  // sebelum formnya dibuka, dan gerbang persetujuan hanya menahan sales di daerah yang
+  // justru tak punya sinyal untuk memintanya. WAREHOUSE_STAFF & SALES_STAFF tidak ikut
+  // turun: keduanya memang tak pernah memegangnya.
   OWNER: 68,
   // Master data BACA-SAJA sejak 13 Agu 2026 (amandemen PRD FR-MD-02): `outlet:create/
   // update`, `product:create/update`, `category:create/update` dicabut dari gudang.
@@ -62,7 +75,9 @@ const JUMLAH_IZIN_SEED = {
   // dipegang sales, jadi OWNER turun 2 sementara sales turun 1.
   // +1 pada 21 Agu 2026: `file:upload` — foto kunjungan, FOC, bukti transfer, swap,
   // dan struk biaya, kelimanya lewat satu endpoint presign.
-  SALES_STAFF: 28,
+  // −1 pada 26 Agu 2026: `walk_in_sale:create` dicabut — lihat catatan OWNER di atas.
+  // +2 pada 29 Agu 2026: `swap:create` & `swap:read` — lihat catatan OWNER di atas.
+  SALES_STAFF: 29,
 } as const;
 
 describe("mockRoles", () => {

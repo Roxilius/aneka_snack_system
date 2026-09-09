@@ -137,10 +137,16 @@ public interface ActivityStockReturnRepository extends JpaRepository<ActivitySto
      * <p>Urut {@code createdAt} lalu {@code id}: dua baris satu dokumen bisa berbagi timestamp
      * yang sama persis, dan tanpa pemecah seri urutan produk di dalam satu dokumen bebas
      * berubah antar-sinkron — yang terbaca sebagai dokumen yang "berubah sendiri".</p>
+     *
+     * <p><b>Yang DIBATALKAN tidak ikut</b> (§7.4, 1 Sep 2026), berpasangan dengan penyaring
+     * {@code VOID} di {@code QuotationRepository.findVisitDocumentsByTrip}. Keduanya harus
+     * disaring bersamaan: baris balance yang tertinggal sementara slipnya absen akan menunjuk
+     * dokumen yang tak ada di perangkat.</p>
      */
     @Query("""
             select r from ActivityStockReturn r
             where r.activity.tripId = :tripId
+              and r.canceledAt is null
             order by r.createdAt asc, r.id asc
             """)
     List<ActivityStockReturn> findByTripId(@Param("tripId") UUID tripId);

@@ -17,10 +17,10 @@ describe("parseOutletQuery", () => {
       parseOutletQuery({
         search: "sumber",
         provinceId: "p-1",
-        status: "PENDING_APPROVAL",
+        status: "INACTIVE",
         page: "2",
       }),
-    ).toEqual({ search: "sumber", provinceId: "p-1", status: "pending", page: 2 });
+    ).toEqual({ search: "sumber", provinceId: "p-1", status: "inactive", page: 2 });
   });
 
   /**
@@ -43,7 +43,7 @@ describe("parseOutletQuery", () => {
 
 describe("statusParam", () => {
   it("memetakan tab layar ke status backend", () => {
-    expect(statusParam("pending")).toBe("PENDING_APPROVAL");
+
     expect(statusParam("active")).toBe("ACTIVE");
     expect(statusParam("inactive")).toBe("INACTIVE");
   });
@@ -63,8 +63,8 @@ describe("buildOutletsHref", () => {
   });
 
   it("banner antrean menyetel tab Menunggu", () => {
-    expect(buildOutletsHref(EMPTY_OUTLET_QUERY, { status: "pending" })).toBe(
-      "/owner/outlets?status=PENDING_APPROVAL",
+    expect(buildOutletsHref(EMPTY_OUTLET_QUERY, { status: "inactive" })).toBe(
+      "/owner/outlets?status=INACTIVE",
     );
   });
 
@@ -89,10 +89,10 @@ describe("buildOutletPanelHref", () => {
   it("membuka panel mempertahankan filter dan halaman yang sedang dilihat", () => {
     expect(
       buildOutletPanelHref(
-        { search: "maju", provinceId: "", status: "pending", page: 2 },
+        { search: "maju", provinceId: "", status: "inactive", page: 2 },
         { mode: "edit", id: "o-1" },
       ),
-    ).toBe("/owner/outlets?search=maju&status=PENDING_APPROVAL&page=2&edit=o-1");
+    ).toBe("/owner/outlets?search=maju&status=INACTIVE&page=2&edit=o-1");
   });
 
   it("menutup panel mengembalikan URL daftar apa adanya", () => {

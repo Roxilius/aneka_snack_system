@@ -54,6 +54,18 @@ public interface TripRepository extends JpaRepository<Trip, UUID> {
                                          @Param("statuses") Collection<TripStatus> statuses);
 
     /**
+     * Id trip pada sebuah rute berstatus tertentu — bahan
+     * {@code TripClient.activeTripIdsByRouteId}, guard menyusun ulang rute.
+     *
+     * <p>Statusnya PARAMETER dengan alasan yang sama seperti {@link #countByRouteIds} di
+     * atas: himpunan "aktif" ditetapkan SEKALI di {@code TripQueryServiceImpl.ACTIVE} dan
+     * dipakai bersama seluruh guard, supaya tak ada dua definisi yang bisa menyimpang.</p>
+     */
+    @Query("select t.id from Trip t where t.routeId = :routeId and t.status in :statuses")
+    List<UUID> findIdsByRouteIdAndStatusIn(@Param("routeId") UUID routeId,
+                                           @Param("statuses") Collection<TripStatus> statuses);
+
+    /**
      * Jumlah trip pada sebuah status — dipakai KPI "Trip Aktif" (API_CONTRACT §14.1)
      * dengan {@code IN_PROGRESS}.
      *

@@ -14,14 +14,23 @@ import { useOutletDocuments } from "@/src/sync/hooks";
  */
 export default function CheckInRoute() {
   const { outletId, activityId } = useLocalSearchParams<{
-    outletId: string;
+    /**
+     * ABSEN = membuka penjualan WALK-IN di depan van (26 Agu 2026).
+     *
+     * `paramLangkah` menghilangkan parameternya alih-alih mengisinya string kosong: expo-router
+     * MENGGABUNGKAN parameter pada rute yang sama, dan nilai kosong yang tertinggal akan
+     * dibaca layar sebagai outlet yang ada tapi tak dikenal.
+     */
+    outletId?: string;
     activityId?: string;
   }>();
   /*
    * Slip terbuka ditarik DI SINI, bukan di dalam fitur: orkestratornya (`src/sync/field`)
    * mengimpor `features/*`, jadi fitur tidak boleh menunjuk balik ke sana. Pola yang sama
    * dengan `penyegaran` pada tab Trip dan Rencana kunjungan.
+   *
+   * Walk-in melewatinya tanpa biaya: tak ada outlet yang slipnya bisa ditarik.
    */
-  useOutletDocuments(outletId);
-  return <CheckInScreen outletId={outletId} activityId={activityId} />;
+  useOutletDocuments(outletId ?? null);
+  return <CheckInScreen outletId={outletId ?? null} activityId={activityId} />;
 }

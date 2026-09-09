@@ -36,6 +36,24 @@ export const quotationsDao = {
   toPendingIds: pendingQuotationIds,
 
   /**
+   * Slip yang lahir dari sebuah kunjungan; `null` bila kunjungan itu belum menjual apa pun.
+   *
+   * <b>Dipakai pembayaran WALK-IN</b> untuk menemukan tagihan penjualan ITU lewat rantai
+   * `activity → slip → tagihan`. Tagihan walk-in ber-`outlet_id` NULL, jadi tanpa rantai ini
+   * dua penjualan van yang terbuka bersamaan tak bisa dibedakan sama sekali — dan uang yang
+   * diterima untuk yang satu akan menutup yang lain.
+   *
+   * Yang TERLAMA dikembalikan bila ternyata ada lebih dari satu. Kunjungan lazimnya
+   * menerbitkan satu slip, tetapi tak ada yang melarang dua; memilih yang terlama membuat
+   * jawabannya tetap sama dari panggilan ke panggilan, bukan bergantung urutan baris.
+   */
+  findByActivity(activityId: string): Quotation[] {
+    return quotationsToDomain(
+      db.select().from(quotations).where(eq(quotations.activityId, activityId)).all(),
+    ).sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? ""));
+  },
+
+  /**
    * Ganti daftar slip terbuka SATU outlet dengan jawaban server.
    *
    * Baris yang belum tersinkron TIDAK ikut dibuang: slip yang baru dicatat di daerah tanpa
@@ -67,6 +85,30 @@ export const quotationsDao = {
     for (const quotation of items) {
       // Buang-lalu-sisipkan per id: baris optimistic BERBAGI id dengan versi servernya
       // (id-nya memang dibuat perangkat), jadi tanpa ini penyisipan menabrak primary key.
+      db.delete(quotations).where(eq(quotations.id, quotation.id)).run();
+      db.insert(quotations).values(quotationToRow(quotation)).run();
+    }
+  },
+
+  /**
+   * Ganti SELURUH slip satu outlet dengan jawaban server — termasuk yang sudah diretur.
+   *
+   * <b>Bedanya dengan {@link replaceOpenForOutlet}</b>, yang tetap ada dan tetap dipakai: yang
+   * itu menjawab "apa yang masih tertinggal di outlet ini" untuk menu Balance stock; yang ini
+   * menjawab "slip apa saja yang pernah diserahkan ke outlet ini" untuk menu Tukar barang —
+   * dan di sana slip yang SUDAH ditutup justru bentuk yang paling lazim, sebab barang yang
+   * bisa ditukar adalah barang yang sudah tertagih.
+   *
+   * Baris `synced = false` TIDAK dibuang: slip yang dicatat di daerah tanpa sinyal akan lenyap
+   * dari layar bila sinyal sempat kembali sekejap sebelum antreannya terkirim.
+   */
+  replaceAllForOutlet(outletId: string, items: Quotation[]): void {
+    db
+      .delete(quotations)
+      .where(and(eq(quotations.outletId, outletId), eq(quotations.synced, true)))
+      .run();
+    for (const quotation of items) {
+      // Buang-lalu-sisipkan per id — alasan yang sama dengan `replaceOpenForOutlet`.
       db.delete(quotations).where(eq(quotations.id, quotation.id)).run();
       db.insert(quotations).values(quotationToRow(quotation)).run();
     }

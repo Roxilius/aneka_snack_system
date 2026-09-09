@@ -68,6 +68,17 @@ public class TripQueryServiceImpl implements TripQueryService {
     }
 
     /**
+     * Memakai {@link #ACTIVE} yang sama dengan kedua method di atas — itu seluruh alasan
+     * konstanta itu ada: guard hapus rute, guard hapus outlet, dan guard menyusun ulang
+     * rute tidak boleh berselisih tentang trip mana yang menahan.
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public Set<UUID> activeTripIdsByRouteId(UUID routeId) {
+        return Set.copyOf(tripRepository.findIdsByRouteIdAndStatusIn(routeId, ACTIVE));
+    }
+
+    /**
      * Sengaja TIDAK memakai {@link #ACTIVE}: dashboard menghitung sales yang sedang di
      * jalan, dan trip berstatus {@code PLANNED} belum berangkat. Lihat javadoc
      * {@code TripClient.countInProgressTrips} untuk alasan penamaannya.
@@ -134,13 +145,15 @@ public class TripQueryServiceImpl implements TripQueryService {
     private static TripClientResponse toClientResponse(Trip t) {
         return new TripClientResponse(t.getId(), t.getRouteId(), t.getSalesUserId(),
                 t.getVanLocationId(), t.getStatus().name(), t.getPlannedStartDate(),
-                t.getPlannedEndDate(), instant(t.getActualStartAt()));
+                t.getPlannedEndDate(), instant(t.getActualStartAt()),
+                instant(t.getActualEndAt()));
     }
 
     private static TripClientResponse toClientResponse(TripResponse t) {
         return new TripClientResponse(t.id(), t.routeId(), t.salesUserId(),
                 t.vanLocationId(), t.status().name(), t.plannedStartDate(),
-                t.plannedEndDate(), instant(t.actualStartAt()));
+                t.plannedEndDate(), instant(t.actualStartAt()),
+                instant(t.actualEndAt()));
     }
 
     /**

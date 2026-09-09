@@ -3,6 +3,7 @@ package com.anekasnack.sales.client;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -66,8 +67,9 @@ public interface SalesTripClient {
     List<OutstandingInvoiceSlice> outstandingInvoicesByTrips(Collection<UUID> tripIds);
 
     /**
-     * Dokumen kunjungan sebuah trip — slip (termasuk yang sudah diretur) dan balance-nya.
-     * Bahan {@code GET /sync/pull} (§15.1), ditambahkan 23 Agu 2026.
+     * Dokumen kunjungan sebuah trip — slip (termasuk yang sudah diretur), tagihan, balance,
+     * kuitansi, barang gratis, dan tukar barang. Bahan {@code GET /sync/pull} (§15.1),
+     * ditambahkan 23 Agu 2026; tagihan menyusul 1 Sep 2026 bersama monitor trip (§14.6).
      *
      * <p>Alasan lengkapnya di {@link VisitDocumentSlice}. Ringkasnya: riwayat kunjungan di
      * aplikasi mobile sebelumnya hidup HANYA di perangkat yang mencatatnya — {@code /sync/pull}
@@ -83,4 +85,75 @@ public interface SalesTripClient {
      * bukan galat: trip yang baru berangkat memang belum menyerahkan apa-apa.</p>
      */
     VisitDocumentSlice visitDocumentsByTrip(UUID tripId);
+
+    /**
+     * Kunjungan sebuah trip beserta koordinat check-in-nya — bahan monitor trip
+     * ({@code GET /api/monitoring/trips/{id}}, UC-O-18b), ditambahkan 1 Sep 2026.
+     *
+     * <p><b>Kenapa DI SINI dan bukan di {@code SalesPerformanceClient}.</b> Keduanya
+     * memang membaca tabel yang sama, tetapi LINGKUP pertanyaannya berbeda — dan
+     * pembagian lingkup itulah yang membuat ketiga interface di paket ini dipisah.
+     * {@code SalesPerformanceClient} bertanya per ORANG lewat sekumpulan trip yang
+     * kebetulan miliknya; seluruh methodnya karena itu menerima {@code Collection<UUID>}
+     * dan mengembalikan agregat per GRUP, dan sebuah argumen yang salah ketik di sana
+     * menjadi laporan penilaian yang salah tentang orang. Yang di sini bertanya "apa yang
+     * terjadi di perjalanan INI" — satu trip, tanpa grup, tanpa rentang waktu — lingkup
+     * yang sama persis dengan {@link #totalsByTrip} dan {@link #visitDocumentsByTrip}.
+     * Menaruhnya di sana berarti membuka pintu banyak-trip untuk muatan per-baris yang
+     * hanya pernah dibutuhkan satu trip, dan menaruhnya di {@code SalesDashboardClient}
+     * (se-perusahaan) membuat satu koleksi kosong yang lolos mengembalikan JEJAK SELURUH
+     * SALES pada layar yang mengaku memantau satu orang.</p>
+     *
+     * <p><b>Ia satu-satunya method PER-BARIS berlingkup satu trip selain
+     * {@link #visitDocumentsByTrip}</b>, dan itu memang yang dibutuhkan: monitor menyusun
+     * lini masa dan menaruh titik di peta, dan sebuah total tidak bisa dipetakan.</p>
+     *
+     * <p>Terurut {@code checkInAt} MENAIK — urutan perjalanan sebagaimana ia terjadi,
+     * ditetapkan server supaya "kunjungan terakhir" berarti hal yang sama di setiap layar.
+     * Konsekuensi yang dipakai pemanggil: posisi terakhir yang punya koordinat cukup
+     * dicari dari BELAKANG larik ini, tanpa query kedua.</p>
+     *
+     * <p><b>Kunjungan yang DIBATALKAN tidak ikut</b> ({@code canceled_at IS NOT NULL},
+     * §7.4). Berbeda dari {@code ActivityRepository.search} yang sengaja menyertakannya
+     * sebagai riwayat, monitor menjawab "di mana sales sekarang dan apa yang sudah
+     * dikerjakannya": kunjungan yang dibatalkan sudah dibalik seluruh dokumennya, dan
+     * membiarkan titiknya berdiri di peta membuat owner menelepon sales tentang toko yang
+     * pembatalannya justru sudah tercatat rapi.</p>
+     *
+     * <p>Walk-in IKUT ({@code kind = WALK_IN}, {@code outletId} null): ia kunjungan yang
+     * kebetulan tak beroutlet (UC-S-15), dan menyaringnya membuat sales yang berjualan di
+     * pinggir jalan terlihat berhenti bergerak. Pemanggil membedakannya lewat
+     * {@code kind}, bukan lewat "yang outletId-nya kosong".</p>
+     *
+     * <p>Trip tanpa kunjungan dijawab daftar KOSONG, bukan galat — trip {@code PLANNED}
+     * yang belum berangkat adalah keadaan yang lazim, dan monitor tetap harus bisa
+     * memajang rutenya.</p>
+     */
+    List<TripActivitySlice> activitiesByTrip(UUID tripId);
+
+    /**
+     * Dari sekumpulan outlet, mana saja yang sudah PUNYA kunjungan pada sekumpulan trip —
+     * bahan guard "outlet yang sedang dikunjungi tak boleh dikeluarkan dari rute"
+     * ({@code RouteServiceImpl}), ditambahkan 2 Sep 2026.
+     *
+     * <p><b>Mengembalikan HIMPUNAN outlet, bukan boolean.</b> Penyusunan ulang rute
+     * mengeluarkan beberapa outlet sekaligus, dan pesan galat yang berbunyi "ada outlet yang
+     * masih dikunjungi" memaksa owner mencoba satu per satu untuk menemukan mana. Yang
+     * ditolak wajib bisa disebut namanya.</p>
+     *
+     * <p><b>Lingkupnya trip, bukan sepanjang waktu, dan itu yang menentukan.</b> Pemanggil
+     * menyerahkan trip yang masih AKTIF di rute itu saja, sehingga riwayat lama tidak
+     * mengunci apa pun: outlet yang dikunjungi tiga trip lalu tetap boleh dikeluarkan. Guard
+     * yang menghitung kunjungan sepanjang waktu akan membekukan susunan rute secara
+     * permanen — satu kunjungan saja sudah cukup — dan satu-satunya jalan keluar yang
+     * tersisa adalah menghapus rutenya lalu membuat yang baru.</p>
+     *
+     * <p>Kunjungan yang DIBATALKAN tidak dihitung (§7.4): seluruh dokumennya sudah dibalik,
+     * jadi tak ada apa pun yang rusak bila outletnya dikeluarkan.</p>
+     *
+     * <p>Koleksi kosong di salah satu sisi dijawab himpunan kosong, bukan galat — dan
+     * pemanggil memang berhenti lebih dulu tanpa menyentuh modul ini, sebab {@code in ()}
+     * kosong bukan SQL yang sah.</p>
+     */
+    Set<UUID> outletIdsWithActivityInTrips(Collection<UUID> outletIds, Collection<UUID> tripIds);
 }

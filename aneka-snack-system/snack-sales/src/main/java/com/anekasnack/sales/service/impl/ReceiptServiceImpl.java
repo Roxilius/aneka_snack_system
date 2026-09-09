@@ -1,5 +1,7 @@
 package com.anekasnack.sales.service.impl;
 
+import com.anekasnack.common.event.AuditLogPublisher;
+import com.anekasnack.common.event.AuditSnapshot;
 import com.anekasnack.common.exception.BusinessException;
 import com.anekasnack.common.exception.CommonErrorCode;
 import com.anekasnack.platform.client.DocumentNumberClient;
@@ -7,6 +9,7 @@ import com.anekasnack.platform.client.ErrorCode;
 import com.anekasnack.platform.client.FileKind;
 import com.anekasnack.platform.client.FileStorageClient;
 import com.anekasnack.sales.entity.Activity;
+import com.anekasnack.sales.entity.ActivityKind;
 import com.anekasnack.sales.entity.Invoice;
 import com.anekasnack.sales.entity.InvoiceStatus;
 import com.anekasnack.sales.entity.Receipt;
@@ -73,6 +76,7 @@ public class ReceiptServiceImpl implements ReceiptService {
     /** §8.2 — prefiks kuitansi/penerimaan uang. */
     private static final String DOC_PREFIX = "OR";
 
+    private final AuditLogPublisher auditLogPublisher;
     private final ReceiptRepository receiptRepository;
     private final ReceiptAllocationRepository allocationRepository;
     private final ReceiptEvidenceRepository evidenceRepository;
@@ -116,6 +120,9 @@ public class ReceiptServiceImpl implements ReceiptService {
                     "Kunjungan ini milik trip lain; pembayarannya tidak bisa dicatat di trip ini");
         }
 
+        boolean walkIn = activity != null && activity.getKind() == ActivityKind.WALK_IN;
+        requireOutletMatchesKind(request.outletId(), walkIn);
+
         UUID id = request.id() == null ? UUID.randomUUID() : request.id();
         if (receiptRepository.existsById(id)) {
             throw new BusinessException(ErrorCode.DUPLICATE_RESOURCE,
@@ -136,6 +143,9 @@ public class ReceiptServiceImpl implements ReceiptService {
         List<Invoice> invoices = loadSelectedInvoices(request.outletId(),
                 request.selectedInvoiceIds());
         requireWithinOutstanding(total, invoices);
+        if (walkIn) {
+            requireWalkInSettledInFull(total, invoices, activity);
+        }
 
         Receipt receipt = new Receipt();
         receipt.setId(id);
@@ -143,7 +153,7 @@ public class ReceiptServiceImpl implements ReceiptService {
         receipt.setOutletId(request.outletId());
         receipt.setActivity(activity);
         receipt.setTripId(request.tripId());
-        receipt.setWalkIn(false);
+        receipt.setWalkIn(walkIn);
         receipt.setTotalAmount(total);
         receipt.setCashAmount(request.cashAmount());
         receipt.setTransferAmount(request.transferAmount());
@@ -166,6 +176,9 @@ public class ReceiptServiceImpl implements ReceiptService {
         invoiceRepository.saveAll(invoices);
         allocationRepository.saveAll(allocations);
 
+        auditLogPublisher.publish("receipts", saved.getId(), "CREATE",
+                null, auditSnapshot(saved), "Kuitansi " + saved.getDocNo()
+                        + " dicatat di lapangan: " + total);
         log.info("Kuitansi lapangan {} dicatat: {} untuk {} invoice outlet {} (trip {}, kunjungan {})",
                 saved.getDocNo(), total, allocations.size(), request.outletId(), request.tripId(),
                 activity == null ? "-" : activity.getId());
@@ -209,16 +222,27 @@ public class ReceiptServiceImpl implements ReceiptService {
         receipt.setNotes(request.notes());
         receipt.setReceivedByUserId(receivedByUserId);
         receipt.setCreatedTz(request.createdTz());
-        receiptRepository.save(receipt);
+        /*
+         * Hasil `save()` yang DIPAKAI, alasan yang sama persis dengan jalur lapangan di atas:
+         * id-nya ditetapkan (baris `setId` di atas, bukan `@GeneratedValue`), jadi Spring Data
+         * menyimpulkan entity ini DETACHED lalu memanggil `merge()` — dan yang MANAGED adalah
+         * salinan yang dikembalikannya. Alokasi yang menunjuk objek asli ditolak
+         * `TransientPropertyValueException`: 500 tanpa keterangan, dan hanya pada dokumen yang
+         * punya baris anak — yaitu setiap kuitansi kantor, sebab alokasinya tak pernah kosong.
+         */
+        Receipt saved = receiptRepository.save(receipt);
 
-        List<ReceiptInvoiceAllocation> allocations = allocateFifo(receipt, invoices, total);
+        List<ReceiptInvoiceAllocation> allocations = allocateFifo(saved, invoices, total);
         invoiceRepository.saveAll(invoices);
         allocationRepository.saveAll(allocations);
 
+        auditLogPublisher.publish("receipts", saved.getId(), "CREATE",
+                null, auditSnapshot(saved), "Kuitansi " + saved.getDocNo()
+                        + " dicatat di kantor: " + total);
         log.info("Kuitansi kantor {} dicatat: {} untuk {} invoice outlet {}",
-                receipt.getDocNo(), total, allocations.size(), request.outletId());
+                saved.getDocNo(), total, allocations.size(), request.outletId());
 
-        return assemble(receipt, allocations, invoices);
+        return assemble(saved, allocations, invoices);
     }
 
     @Override
@@ -274,12 +298,22 @@ public class ReceiptServiceImpl implements ReceiptService {
         }
         invoiceRepository.saveAll(invoices.values());
 
+        // Potret DULU — entity dirty-checked; sesudah setter, before == after.
+        Map<String, Object> before = auditSnapshot(receipt);
         receipt.setStatus(ReceiptStatus.VOID);
         receipt.setVoidedAt(LocalDateTime.now());
         receipt.setVoidedByUserId(voidedByUserId);
         receipt.setVoidReason(reason);
         receiptRepository.save(receipt);
 
+        /*
+         * VOID dipetakan ke DELETE, bukan UPDATE. Katalog aksi audit (CHECK constraint V014)
+         * tak mengenal VOID, dan di antara lima yang ada, DELETE-lah yang paling dekat
+         * maknanya bagi yang membaca: dokumennya berhenti berlaku. `after` null menegaskan
+         * itu; keadaan barunya tetap terbaca di ringkasan.
+         */
+        auditLogPublisher.publish("receipts", receiptId, "DELETE",
+                before, null, "Kuitansi " + receipt.getDocNo() + " dibatalkan: " + reason);
         log.info("Kuitansi {} dibatalkan oleh {}: {} alokasi dibalik",
                 receipt.getDocNo(), voidedByUserId, allocations.size());
 
@@ -318,6 +352,66 @@ public class ReceiptServiceImpl implements ReceiptService {
                     "Foto bukti transfer wajib dilampirkan bila ada transfer");
         }
         return total;
+    }
+
+    /**
+     * {@code outletId} yang KONSISTEN dengan jenis kunjungannya (26 Agu 2026).
+     *
+     * <p>Tagihan walk-in tak beroutlet ({@code invoices.outlet_id} null), jadi kuitansinya pun
+     * tidak boleh mengaku milik sebuah toko — {@link #loadSelectedInvoices} mencocokkan
+     * keduanya, dan yang mengaku beroutlet akan ditolak sebagai "bukan milik outlet ini" pada
+     * uang yang jelas-jelas sudah diterima. Sebaliknya penerimaan dari outlet WAJIB
+     * menyebutnya: tanpa itu ia diam-diam berubah menjadi pembayaran walk-in, dan
+     * pencocokannya dengan tagihan toko yang benar tak pernah terjadi.</p>
+     */
+    private static void requireOutletMatchesKind(UUID outletId, boolean walkIn) {
+        if (walkIn && outletId != null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Kunjungan ini penjualan walk-in; kuitansinya tidak menempel pada outlet "
+                            + "mana pun");
+        }
+        if (!walkIn && outletId == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Penerimaan dari outlet wajib menyebut outletId");
+        }
+    }
+
+    /**
+     * Walk-in wajib dibayar LUNAS sekaligus (W8, 26 Agu 2026).
+     *
+     * <p><b>Dua hal dijaga di sini, dan keduanya perlu.</b></p>
+     *
+     * <ol>
+     *   <li><b>Tagihannya harus milik kunjungan INI.</b> Seluruh tagihan walk-in ber-{@code
+     *       outlet_id} null, sehingga pencocokan outlet di {@link #loadSelectedInvoices}
+     *       meloloskan tagihan walk-in mana pun — termasuk milik penjualan lain di trip yang
+     *       sama. Uangnya lalu menutup penjualan yang salah, dan yang benar tertinggal
+     *       menunggak tanpa ada yang menagihnya lagi: pembelinya sudah pergi.</li>
+     *   <li><b>Tidak boleh dicicil.</b> Piutang melekat pada outlet; pembeli perorangan tidak
+     *       meninggalkan alamat untuk didatangi lagi, jadi sisa yang tak terbayar di sini
+     *       adalah uang yang tak akan pernah tertagih oleh siapa pun. Yang di atas sudah
+     *       menjamin {@code total ≤ Σ sisa}; yang dituntut di sini adalah SAMA DENGAN.</li>
+     * </ol>
+     */
+    private static void requireWalkInSettledInFull(long total, List<Invoice> invoices,
+                                                   Activity activity) {
+        for (Invoice invoice : invoices) {
+            Activity milik = invoice.getQuotation() == null ? null
+                    : invoice.getQuotation().getActivity();
+            if (milik == null || !activity.getId().equals(milik.getId())) {
+                throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                        "Tagihan " + invoice.getDocNo() + " bukan milik penjualan walk-in ini");
+            }
+        }
+
+        long outstanding = invoices.stream()
+                .mapToLong(invoice -> invoice.getTotalAmount() - invoice.getPaidAmount())
+                .sum();
+        if (total != outstanding) {
+            throw new BusinessException(ErrorCode.WALK_IN_PAYMENT_MISMATCH,
+                    "Penjualan walk-in wajib dibayar lunas sekaligus. Sisa tagihan "
+                            + outstanding + ", yang diterima " + total);
+        }
     }
 
     /**
@@ -390,9 +484,15 @@ public class ReceiptServiceImpl implements ReceiptService {
              * sebelumnya) akan terbayar oleh uang outlet ini bila hanya dibuang tanpa
              * suara — dan pembayarannya lalu tampak lebih kecil dari yang disetor.
              *
-             * `Objects.equals` karena invoice WALK-IN ber-`outlet_id` NULL: `NULL` tidak
-             * pernah sama dengan outlet mana pun, jadi walk-in memang tertahan di sini.
-             * Itu benar — walk-in dibayar tunai di tempat, tak pernah jadi piutang kantor.
+             * `Objects.equals`, bukan `.equals()`, karena invoice WALK-IN ber-`outlet_id`
+             * NULL — dan sejak 26 Agu 2026 itu bukan lagi sekadar penjaga: kuitansi walk-in
+             * memang datang ber-`outletId` null, dan null == null itulah yang meloloskannya.
+             * Jalur KANTOR tetap tertahan seperti dulu (`outletId`-nya wajib terisi), dan itu
+             * benar — walk-in dibayar di tempat, tak pernah jadi piutang kantor.
+             *
+             * Yang TIDAK bisa dijawab pencocokan ini: tagihan walk-in milik penjualan LAIN,
+             * yang `outlet_id`-nya sama-sama null. Itu pekerjaan
+             * `requireWalkInSettledInFull`.
              */
             if (!Objects.equals(outletId, invoice.getOutletId())) {
                 throw new BusinessException(ErrorCode.VALIDATION_FAILED,
@@ -498,6 +598,27 @@ public class ReceiptServiceImpl implements ReceiptService {
      * pembayaran/pembatalan diperhitungkan, dan itulah yang paling ingin dilihat pemanggil
      * begitu tombolnya ditekan.</p>
      */
+    /**
+     * Potret kuitansi untuk jejak audit (FR-AUDIT-01).
+     *
+     * <p>{@code docNo} ikut di dalamnya, bukan hanya id: nomor itulah yang tercetak dan
+     * dibacakan ke pemilik toko, jadi ia yang dicari orang saat menyelesaikan sengketa —
+     * dan UUID kuitansi tidak pernah muncul di kertas mana pun.
+     */
+    private Map<String, Object> auditSnapshot(Receipt receipt) {
+        return AuditSnapshot.of()
+                .put("docNo", receipt.getDocNo())
+                .put("outletId", receipt.getOutletId())
+                .put("totalAmount", receipt.getTotalAmount())
+                .put("cashAmount", receipt.getCashAmount())
+                .put("transferAmount", receipt.getTransferAmount())
+                .put("transferRef", receipt.getTransferRef())
+                .put("status", receipt.getStatus() == null ? null : receipt.getStatus().name())
+                .put("receivedAt", receipt.getReceivedAt() == null
+                        ? null : receipt.getReceivedAt().toString())
+                .build();
+    }
+
     private ReceiptResponse assemble(Receipt receipt,
                                      List<ReceiptInvoiceAllocation> allocations,
                                      Collection<Invoice> touchedInvoices) {

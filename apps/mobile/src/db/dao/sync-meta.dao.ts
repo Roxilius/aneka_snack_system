@@ -5,6 +5,16 @@ import { syncMeta } from "../schema/sync-meta";
 const SYNCED_AT = "syncedAt";
 
 /**
+ * Price code yang menghargai penjualan WALK-IN (26 Agu 2026).
+ *
+ * <b>Menumpang tabel ini alih-alih menuntut kolomnya sendiri</b>, dan itu memang bentuk yang
+ * benar untuknya: ia SATU nilai untuk seluruh perangkat, datang dari `/sync/pull`, dan tak
+ * punya baris lain untuk ditemani. Kunci-nilai adalah bentuk yang tepat bagi setelan tunggal
+ * — tabel satu-baris hanya menambah migrasi tanpa menambah satu pun jawaban.
+ */
+const WALK_IN_PRICE_CODE = "walkInPriceCodeId";
+
+/**
  * Kunci penunjuk "langkah tempat sales terakhir berada" pada satu kunjungan.
  *
  * Per KUNJUNGAN, bukan satu penunjuk global: sales mengerjakan beberapa outlet dalam satu
@@ -33,6 +43,34 @@ export const syncMetaDao = {
 
   setSyncedAt(value: string): void {
     this.set(SYNCED_AT, value);
+  },
+
+  /** Query price code walk-in yang BELUM dieksekusi — bentuk untuk `useLiveQuery`. */
+  walkInPriceCodeQuery() {
+    return db.select().from(syncMeta).where(eq(syncMeta.key, WALK_IN_PRICE_CODE));
+  },
+
+  /**
+   * Id price code walk-in; `null` bila server memang tak punya satu.
+   *
+   * `null` BUKAN kegagalan: owner boleh menghapus atau menonaktifkan price code itu, dan
+   * jawabannya sama dengan yang diberikan server — harga dasar produk (§4.6 aturan 3).
+   */
+  getWalkInPriceCodeId(): string | null {
+    return this.get(WALK_IN_PRICE_CODE);
+  },
+
+  /**
+   * Simpan/hapus id-nya dari muatan sinkron.
+   *
+   * `null` benar-benar MENGHAPUS barisnya, bukan menyimpan string "null": price code yang
+   * dicabut owner harus berhenti dipakai perangkat, dan nilai yang tertinggal akan membuat
+   * resolver mencari daftar harga yang tak lagi ikut terkirim — lalu diam-diam jatuh ke harga
+   * dasar tanpa satu pun tanda bahwa setelannya sudah berubah.
+   */
+  setWalkInPriceCodeId(value: string | null): void {
+    if (value) this.set(WALK_IN_PRICE_CODE, value);
+    else db.delete(syncMeta).where(eq(syncMeta.key, WALK_IN_PRICE_CODE)).run();
   },
 
   /** Langkah terakhir kunjungan ini, atau `null` bila rantainya belum pernah dibuka. */

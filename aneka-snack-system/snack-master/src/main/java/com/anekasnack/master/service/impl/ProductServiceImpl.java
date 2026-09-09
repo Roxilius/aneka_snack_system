@@ -9,6 +9,8 @@ import com.anekasnack.master.repository.CategoryRepository;
 import com.anekasnack.master.repository.ProductRepository;
 import com.anekasnack.master.service.ProductService;
 import com.anekasnack.master.service.cache.MasterDataCache;
+import com.anekasnack.common.event.AuditLogPublisher;
+import com.anekasnack.common.event.AuditSnapshot;
 import com.anekasnack.common.exception.BusinessException;
 import com.anekasnack.common.paging.PageResponses;
 import com.anekasnack.platform.client.ErrorCode;
@@ -43,6 +45,41 @@ public class ProductServiceImpl implements ProductService {
     private final ProductRepository productRepository;
     private final CategoryRepository categoryRepository;
     private final MasterDataCache cache;
+    private final AuditLogPublisher auditLogPublisher;
+
+    /**
+     * Jejak audit produk sengaja HANYA soal harga dasar (FR-AUDIT-01, yang menyebut
+     * {@code products.base_price} — bukan {@code products}).
+     *
+     * <p>Mengganti nama, kategori, atau satuan tidak melahirkan baris: skenario alternatif
+     * UC-O-24 menolak mencatat segalanya karena log yang penuh perubahan yang tak seorang
+     * pun cari berhenti bisa dibaca. Harga dasarlah yang menentukan uang — ia dipakai
+     * setiap produk yang tidak berharga khusus, dan sebagai harga FOC.
+     *
+     * <p><b>Nilai yang sama tidak ditulis</b> (no-op guard, pola {@code SystemSettingServiceImpl}):
+     * tanpa itu setiap penyimpanan form produk menumpuk baris yang berbunyi "12000 → 12000".
+     */
+    private void auditBasePriceChange(Product product, Long before) {
+        Long after = product.getBasePrice();
+        if (java.util.Objects.equals(before, after)) {
+            return;
+        }
+        auditLogPublisher.publish("products", product.getId(), "UPDATE",
+                basePriceSnapshot(product, before), basePriceSnapshot(product, after),
+                "Harga dasar " + product.getSku() + ": " + before + " → " + after);
+    }
+
+    /**
+     * SKU dan nama ikut di kedua sisi sebagai PENANDA, bukan sebagai field yang dijejaki:
+     * baris audit yang hanya berisi angka berhenti bisa dibaca begitu produknya dihapus.
+     */
+    private Map<String, Object> basePriceSnapshot(Product product, Long basePrice) {
+        return AuditSnapshot.of()
+                .put("sku", product.getSku())
+                .put("name", product.getName())
+                .put("basePrice", basePrice)
+                .build();
+    }
 
     @Override
     @Transactional(readOnly = true)
@@ -93,9 +130,11 @@ public class ProductServiceImpl implements ProductService {
             throw duplicateSku(sku);
         }
         product.setSku(sku);
+        Long basePriceBefore = product.getBasePrice();
         apply(product, category, request);
         cache.bumpVersion(RES_PRODUCTS);
         cache.evict(MasterDataCache.productKey(id));
+        auditBasePriceChange(product, basePriceBefore);
         return toResponse(product);
     }
 

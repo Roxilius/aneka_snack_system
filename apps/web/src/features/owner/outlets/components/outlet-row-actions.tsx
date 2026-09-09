@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { CheckCircle2, MoreVertical, Pencil, Trash2 } from "lucide-react";
+import { MoreVertical, Pencil, Trash2 } from "lucide-react";
 import type { Outlet } from "@anekasnack/types";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,26 +16,19 @@ import { buildOutletPanelHref, type OutletQuery } from "../params";
 export interface OutletRowPermissions {
   canUpdate: boolean;
   canDelete: boolean;
-  canApprove: boolean;
 }
 
 export function OutletRowActions({
   outlet,
   query,
   permissions,
-  onApprove,
   onDelete,
 }: {
   outlet: Outlet;
   query: OutletQuery;
   permissions: OutletRowPermissions;
-  onApprove: (outlet: Outlet) => void;
   onDelete: (outlet: Outlet) => void;
 }) {
-  // "Setujui" hanya pada outlet yang MEMANG menunggu: backend menolak sisanya dengan
-  // 422, dan menawarkan aksi yang pasti gagal lebih buruk daripada tidak menawarkannya.
-  const canApproveThis = permissions.canApprove && outlet.status === "PENDING_APPROVAL";
-
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -53,13 +46,6 @@ export function OutletRowActions({
               <Pencil className="size-4" />
               Ubah data
             </Link>
-          </DropdownMenuItem>
-        ) : null}
-
-        {canApproveThis ? (
-          <DropdownMenuItem onSelect={() => onApprove(outlet)}>
-            <CheckCircle2 className="size-4" />
-            Setujui
           </DropdownMenuItem>
         ) : null}
 

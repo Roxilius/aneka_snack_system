@@ -49,6 +49,23 @@ public class Invoice {
     @JoinColumn(name = "quotation_id", nullable = false)
     private Quotation quotation;
 
+    /**
+     * Kunjungan yang MENERBITKAN tagihan ini — belum tentu kunjungan pemilik slipnya.
+     *
+     * <p>Slip konsinyasi terbit di kunjungan A lalu ditagih saat di-balance di kunjungan B.
+     * Sesudah itu {@code quotations.status} slip konsinyasi dan slip direct sale sama-sama
+     * {@code SUCCESS} ber-{@code isReturned}, sehingga fakta "siapa yang menerbitkan tagihan
+     * ini" hilang — dan pembatalan kunjungan B (§7.4) tak punya cara membedakan tagihan yang
+     * lahir dari balance-nya sendiri, yang HARUS di-{@code VOID}, dari tagihan direct sale
+     * milik kunjungan A yang tak boleh disentuh.</p>
+     *
+     * <p>{@code null} untuk tagihan yang lahir di luar kunjungan mana pun. UUID polos, bukan
+     * {@code @ManyToOne}: yang membacanya hanya jalur pembatalan, dan relasi malas ke
+     * {@code Activity} di sini akan ikut termuat pada setiap pembacaan invoice.</p>
+     */
+    @Column(name = "activity_id")
+    private UUID activityId;
+
     /** FK lintas modul ke outlets(id) — UUID polos; null bila walk-in. */
     @Column(name = "outlet_id")
     private UUID outletId;
@@ -79,6 +96,27 @@ public class Invoice {
 
     @Column(name = "created_by_user_id", nullable = false)
     private UUID createdByUserId;
+
+    /**
+     * Kapan dokumen ini di-VOID; {@code null} selama belum. Bersama
+     * {@link #voidedByUserId} ia ditegakkan CHECK constraint: {@code VOID} tanpa jejak
+     * waktu MUSTAHIL tersimpan.
+     *
+     * <p>Ada karena laporan umur piutang PADA TANGGAL LAMPAU (UC-O-26) harus bisa
+     * membedakan dokumen yang saat itu masih terutang dari yang memang sudah batal —
+     * {@code status} sendiri hanya menyimpan keadaan HARI INI, dan {@code updated_at}
+     * bergerak untuk perubahan apa saja.</p>
+     */
+    @Column(name = "voided_at")
+    private LocalDateTime voidedAt;
+
+    /** FK lintas modul ke users(id) — UUID polos. */
+    @Column(name = "voided_by_user_id")
+    private UUID voidedByUserId;
+
+    @Column(name = "void_reason")
+    private String voidReason;
+
 
     /**
      * Zona (id IANA, mis. {@code Asia/Makassar}) tempat dokumen ini DIBUAT — dikirim

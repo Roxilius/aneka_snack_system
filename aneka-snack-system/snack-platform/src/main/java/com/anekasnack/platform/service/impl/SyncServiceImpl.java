@@ -6,6 +6,7 @@ import com.anekasnack.master.client.PriceClient;
 import com.anekasnack.master.client.PriceCodeItemClientResponse;
 import com.anekasnack.master.client.ProductClient;
 import com.anekasnack.master.client.ProductClientResponse;
+import com.anekasnack.master.client.ProvinceClient;
 import com.anekasnack.master.client.RouteClient;
 import com.anekasnack.master.client.RouteOutletClientResponse;
 import com.anekasnack.platform.model.SyncPullResponse;
@@ -72,6 +73,7 @@ public class SyncServiceImpl implements SyncService {
     private final ProductClient productClient;
     private final OutletClient outletClient;
     private final PriceClient priceClient;
+    private final ProvinceClient provinceClient;
     private final RouteClient routeClient;
     private final TripClient tripClient;
     private final TripPerformanceClient tripPerformanceClient;
@@ -121,11 +123,16 @@ public class SyncServiceImpl implements SyncService {
                 .collect(Collectors.toCollection(LinkedHashSet::new));
         Map<UUID, ProductClientResponse> productMap = productClient.getProducts(productIds);
 
+        UUID walkInPriceCodeId = priceClient.walkInPriceCodeId().orElse(null);
+
         return new SyncPullResponse(
                 syncedAt,
                 products(),
                 outlets.stream().map(SyncServiceImpl::toOutletItem).toList(),
-                priceCodeItems(outlets),
+                priceCodeItems(outlets, walkInPriceCodeId),
+                walkInPriceCodeId,
+                provinces(),
+                priceCodeOptions(),
                 current.map(trip -> new SyncPullResponse.ActiveTripItem(
                         trip.id(), trip.routeId(), outletsInRoute)).orElse(null),
                 invoices.stream().map(i -> toInvoiceItem(i, outletMap, productMap)).toList(),
@@ -139,7 +146,7 @@ public class SyncServiceImpl implements SyncService {
                  */
                 current.map(trip -> toVisitDocuments(salesTripClient.visitDocumentsByTrip(trip.id())))
                         .orElseGet(() -> new SyncPullResponse.VisitDocuments(
-                                List.of(), List.of(), List.of(), List.of())));
+                                List.of(), List.of(), List.of(), List.of(), List.of())));
     }
 
     /**
@@ -188,6 +195,32 @@ public class SyncServiceImpl implements SyncService {
         return ids;
     }
 
+    /**
+     * Seluruh provinsi aktif — isian WAJIB form outlet baru (UC-S-05).
+     *
+     * <p>SATU panggilan batch, tanpa penyaring: berbeda dari muatan lain di kelas ini,
+     * daftar ini tidak berlingkup sales mana pun. Provinsi adalah data referensi — 38 baris
+     * yang sama untuk semua orang — dan menyaringnya per sales tidak punya arti.</p>
+     */
+    private List<SyncPullResponse.ProvinceItem> provinces() {
+        return provinceClient.listActiveProvinces().stream()
+                .map(p -> new SyncPullResponse.ProvinceItem(p.id(), p.name()))
+                .toList();
+    }
+
+    /**
+     * Label golongan harga untuk dipilih di form outlet baru — bukan isinya.
+     *
+     * <p>Berbeda dari {@link #priceCodeItems} yang menyaring ketat berdasarkan outlet yang
+     * dikunjungi sales (pagar (a) §15.1): yang ini hanya NAMA, dan menyaringnya per sales
+     * berarti sales tak bisa memilih golongan untuk outlet yang belum ada.</p>
+     */
+    private List<SyncPullResponse.PriceCodeOption> priceCodeOptions() {
+        return priceClient.listActivePriceCodes().stream()
+                .map(pc -> new SyncPullResponse.PriceCodeOption(pc.id(), pc.code(), pc.name()))
+                .toList();
+    }
+
     /** Katalog yang boleh dijual — hanya produk AKTIF (§15.1). */
     private List<SyncPullResponse.ProductItem> products() {
         return productClient.listActiveProducts().stream()
@@ -206,13 +239,25 @@ public class SyncServiceImpl implements SyncService {
      *
      * <p>Outlet tanpa price code tidak menyumbang apa-apa di sini dan itu benar: ia
      * memakai {@code basePrice} untuk seluruh produk (§4.6 aturan 3).</p>
+     *
+     * <p><b>Price code WALK-IN adalah pengecualian yang disengaja</b> (26 Agu 2026): ia ikut
+     * walau tak satu pun outlet memakainya. Pagar (a) menahan struktur harga golongan
+     * pelanggan yang tak dikunjungi sales ini — dan harga walk-in bukan itu: ia harga yang
+     * akan dipakai sales SENDIRI, di depan vannya, kerap di tempat tanpa sinyal. Tanpa
+     * dikirim, penjualan di van jatuh ke harga dasar persis ketika ia paling tak bisa
+     * bertanya.</p>
      */
     private List<SyncPullResponse.PriceCodeItem> priceCodeItems(
-            List<OutletClientResponse> outlets) {
+            List<OutletClientResponse> outlets, UUID walkInPriceCodeId) {
         Set<UUID> priceCodeIds = outlets.stream()
                 .map(OutletClientResponse::priceCodeId)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
+        if (walkInPriceCodeId != null) {
+            // `Set` — outlet yang kebetulan memakai price code walk-in tidak melahirkan
+            // baris ganda, dan baris ganda di sini akan menimpa dirinya sendiri di resolver.
+            priceCodeIds.add(walkInPriceCodeId);
+        }
         return priceClient.itemsByPriceCodes(priceCodeIds).stream()
                 .map(SyncServiceImpl::toPriceCodeItem)
                 .toList();
@@ -297,6 +342,7 @@ public class SyncServiceImpl implements SyncService {
                 slice.quotations().stream()
                         .map(q -> new SyncPullResponse.VisitQuotation(
                                 q.id(), q.docNo(), q.activityId(), q.outletId(), q.tripId(),
+                                q.invoiceId(),
                                 q.status(), q.isReturned(), q.subtotal(), q.notes(),
                                 q.createdAt(), q.createdTz(),
                                 q.items().stream()
@@ -341,6 +387,18 @@ public class SyncServiceImpl implements SyncService {
                                                 it.subtotal()))
                                         .toList(),
                                 f.photoUrls()))
+                        .toList(),
+                slice.swaps().stream()
+                        .map(s -> new SyncPullResponse.VisitSwap(
+                                s.id(), s.quotationId(), s.quotationDocNo(), s.activityId(),
+                                s.outletId(), s.tripId(), s.notes(), s.createdAt(),
+                                s.createdTz(),
+                                s.items().stream()
+                                        .map(it -> new SyncPullResponse.VisitSwapLine(
+                                                it.productId(), it.qty(),
+                                                it.returnedCondition()))
+                                        .toList(),
+                                s.photoUrls()))
                         .toList());
     }
 }

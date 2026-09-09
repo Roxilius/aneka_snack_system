@@ -10,11 +10,17 @@ import type {
   ExpenseCategory,
   ExpenseListSummary,
   InvoiceStatus,
+  LastCheckIn,
+  MonitorActivity,
+  MonitorDocument,
+  MonitorDocumentType,
+  MonitorOutlet,
   PackageType,
   QuotationStatus,
   StockBalance,
   StockCondition,
   StockTitip,
+  TripMonitor,
   TripSummary,
 } from "@anekasnack/types";
 import { labelProduk } from "@/shared/lib/product-label";
@@ -154,15 +160,38 @@ export const ACTIVITY_SERVICE_LABEL: Record<ActivityServiceType, string> = {
   CLOSED: "Outlet tutup",
 };
 
+/** Satu kunjungan beserta nomor perhentiannya. */
+export interface OrderedActivity {
+  activity: Activity;
+  /**
+   * Nomor KRONOLOGIS — kunjungan paling awal selalu 1, berapa pun posisi barisnya di
+   * layar. Sengaja TIDAK diturunkan dari indeks render: nomor yang mengikuti tampilan
+   * berubah arti setiap ada kunjungan baru, sehingga "kunjungan ke-3" menunjuk perhentian
+   * yang berbeda pagi dan sore — dan yang menyebut nomor itu lewat telepon salah paham
+   * tanpa satu pun layar terlihat keliru.
+   */
+  order: number;
+}
+
 /**
- * Urutan lini masa: TERLAMA dulu.
+ * Urutan lini masa: TERBARU dulu, dengan nomor yang tetap kronologis — daftarnya berbunyi
+ * 7, 6, 5, …
  *
- * Berbeda dari daftar biaya & mutasi yang terbaru-dulu, dan itu disengaja — yang dibaca
- * di sini adalah PERJALANAN: outlet mana lebih dulu, mana yang belum tersentuh. Membalik
- * urutannya membuat rute terbaca mundur.
+ * Sampai 2 Sep 2026 urutannya terlama-dulu, dengan alasan bahwa yang dibaca adalah
+ * PERJALANAN. Alasan itu tidak keliru, tapi ia kalah oleh sesuatu yang lebih sering
+ * terjadi: daftar ini bertambah panjang sepanjang hari, dan yang dicari pembacanya hampir
+ * selalu kejadian TERAKHIR — yang pada urutan lama tenggelam di dasar. Rasa urutan
+ * perjalanan tidak hilang, ia pindah ke nomor perhentian yang tetap kronologis.
+ *
+ * Mengembalikan pasangan, bukan larik kunjungan, justru supaya kedua hal itu tidak bisa
+ * dipisahkan: pemanggil yang menomori sendiri dari indeks render akan membalik artinya
+ * tanpa ada yang menggagalkan build.
  */
-export const sortActivitiesByOldest = (rows: Activity[]): Activity[] =>
-  [...rows].sort((a, b) => a.checkInAt.localeCompare(b.checkInAt));
+export const activitiesNewestFirst = (rows: Activity[]): OrderedActivity[] =>
+  [...rows]
+    .sort((a, b) => a.checkInAt.localeCompare(b.checkInAt))
+    .map((activity, index) => ({ activity, order: index + 1 }))
+    .reverse();
 
 export interface ActivitySummary {
   /**
@@ -264,3 +293,128 @@ export function summarizeActivities(rows: Activity[]): ActivitySummary {
     inProgress,
   };
 }
+
+// ── Pemantauan trip berjalan (UC-O-18b) ──────────────────────────────────────
+
+/**
+ * Keadaan POSISI sales — satu-satunya hal yang menentukan apa yang boleh dikatakan peta.
+ *
+ * Empat nilai, bukan dua, sebab "tidak ada titik" dan "titik yang sudah tak mewakili
+ * keadaan sekarang" adalah kegagalan yang berbeda dan hanya salah satunya bisa
+ * diperbaiki dengan menunggu:
+ *
+ * - `planned`  — trip belum berangkat; peta tak punya apa pun untuk dipantau;
+ * - `unknown`  — trip berjalan tapi belum ada satu pun check-in berkoordinat;
+ * - `outdated` — ada titik, TAPI sudah ada kunjungan yang lebih baru daripada titik itu
+ *                (perangkat gagal lock GPS di kunjungan terakhir, R-06). Memajangnya
+ *                sebagai posisi terkini persis kegagalan yang UC-O-18 Alt-A larang:
+ *                pengamat menyimpulkan sales masih di outlet yang sudah lama ditinggal;
+ * - `current`  — titik itu memang kejadian terakhir yang diketahui trip ini.
+ */
+export type MonitorPositionState = "planned" | "unknown" | "outdated" | "current";
+
+export function monitorPositionState(monitor: TripMonitor): MonitorPositionState {
+  if (monitor.status === "PLANNED") return "planned";
+  if (!monitor.lastCheckIn) return "unknown";
+  const { lastActivityAt } = monitor.summary;
+  // Perbandingan string ISO-8601 aman: keduanya waktu naif ber-makna UTC dengan
+  // presisi yang sama, jadi urutan leksikografisnya = urutan waktunya.
+  if (lastActivityAt && lastActivityAt > monitor.lastCheckIn.checkInAt) return "outdated";
+  return "current";
+}
+
+/** Satu titik peta — bentuk yang diterima `MonitorMapLoader`, ditulis ulang di sini
+ *  supaya selector tetap murni dan tidak menarik komponen klien ke dalam test. */
+export interface MonitorMapPoint {
+  id: string;
+  label: string;
+  lat: number;
+  lng: number;
+  visited?: boolean;
+}
+
+/**
+ * Outlet rute → titik peta, TERURUT sesuai rencana kunjungan.
+ *
+ * Outlet tanpa koordinat DIBUANG dari peta (dan hanya dari peta): `latitude`/`longitude`
+ * boleh null karena outlet bisa disetujui tanpa pernah dipetakan, dan memaksanya jadi
+ * angka berarti menaruh penanda di (0,0) — Teluk Guinea. Cacahnya tetap utuh di
+ * `summary.routeOutletCount`, jadi layar bisa menyebut berapa yang tak bisa dipetakan
+ * tanpa menghitung sendiri hal yang bukan haknya.
+ */
+export function monitorMapPoints(outlets: MonitorOutlet[]): MonitorMapPoint[] {
+  return [...outlets]
+    .sort((a, b) => a.sequenceOrder - b.sequenceOrder)
+    .filter((outlet) => outlet.latitude !== null && outlet.longitude !== null)
+    .map((outlet) => ({
+      id: outlet.outletId,
+      label: `${outlet.sequenceOrder}. ${outlet.name}`,
+      lat: outlet.latitude as number,
+      lng: outlet.longitude as number,
+      visited: outlet.visited,
+    }));
+}
+
+/** Berapa outlet rute yang TIDAK bisa dipetakan — selisih yang wajib disebut layar,
+ *  sebab peta yang kekurangan titik terbaca sebagai rute yang lebih pendek. */
+export const unmappedOutletCount = (outlets: MonitorOutlet[]): number =>
+  outlets.filter((outlet) => outlet.latitude === null || outlet.longitude === null).length;
+
+/**
+ * Check-in terakhir → titik sales.
+ *
+ * `outletName` null adalah keadaan NORMAL (penjualan walk-in tak menunjuk outlet mana
+ * pun) — labelnya karena itu menyebut walk-in apa adanya, bukan "outlet tidak dikenal"
+ * yang membuat titik yang benar terbaca sebagai data rusak.
+ */
+export function salesMapPoint(checkIn: LastCheckIn | null): MonitorMapPoint | null {
+  if (!checkIn) return null;
+  return {
+    id: checkIn.activityId,
+    label: checkIn.outletName ?? "Penjualan walk-in",
+    lat: checkIn.latitude,
+    lng: checkIn.longitude,
+  };
+}
+
+/**
+ * Lini masa pemantauan: TERBARU dulu — arah yang sama dengan `activitiesNewestFirst` di
+ * halaman detail, dan sejak 2 Sep 2026 memang tidak ada lagi lini masa kunjungan yang
+ * terbaca mundur di repo ini. Yang dicari di layar ini "sales sedang di mana barusan",
+ * dan jawabannya tidak boleh berada di dasar daftar yang harus digulir tiap 30 detik.
+ *
+ * Tanpa penomoran, berbeda dari halaman detail: nomor perhentian menjawab "sudah sampai
+ * mana perjalanannya", sedangkan di sini pertanyaan itu sudah dijawab kartu progres lewat
+ * pecahan outlet — dan nomor kedua yang mengukur hal yang sama hanya bisa berselisih.
+ */
+export const sortMonitorActivitiesByNewest = (rows: MonitorActivity[]): MonitorActivity[] =>
+  [...rows].sort((a, b) => b.checkInAt.localeCompare(a.checkInAt));
+
+/** Dokumen: terbaru dulu, sama alasannya dengan lini masa di atas. */
+export const sortMonitorDocumentsByNewest = (rows: MonitorDocument[]): MonitorDocument[] =>
+  [...rows].sort((a, b) => b.issuedAt.localeCompare(a.issuedAt));
+
+export const MONITOR_DOCUMENT_LABEL: Record<MonitorDocumentType, string> = {
+  QUOTATION: "Serah-terima barang",
+  INVOICE: "Tagihan",
+  RECEIPT: "Kuitansi",
+  FOC: "Barang gratis",
+  SWAP: "Tukar barang",
+};
+
+/**
+ * Apa ARTI `amount` pada tiap jenis dokumen.
+ *
+ * Wajib dipajang bersama angkanya: satu kolom "Nilai" untuk lima jenis dokumen membuat
+ * pembacanya menjumlahkan subtotal slip, total tagihan, dan uang yang benar-benar
+ * diterima menjadi satu angka yang tak berarti apa-apa. Angka yang sejenis sudah
+ * dijumlahkan backend di `summary`, dan itulah satu-satunya penjumlahan yang sah di
+ * layar ini.
+ */
+export const MONITOR_DOCUMENT_AMOUNT_LABEL: Record<MonitorDocumentType, string> = {
+  QUOTATION: "Subtotal barang diserahkan",
+  INVOICE: "Total ditagihkan",
+  RECEIPT: "Total diterima",
+  FOC: "Nilai barang gratis",
+  SWAP: "Tanpa nilai uang",
+};

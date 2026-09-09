@@ -16,12 +16,13 @@ import { useFieldRefresh } from "@/src/sync/hooks";
  */
 export default function CheckoutRoute() {
   const { outletId, activityId } = useLocalSearchParams<{
-    outletId: string;
+    /** ABSEN pada rantai WALK-IN (26 Agu 2026) — penjualan di van tak menempel pada toko. */
+    outletId?: string;
     activityId: string;
   }>();
   return (
     <CheckoutScreen
-      outletId={outletId}
+      outletId={outletId ?? null}
       activityId={activityId}
       penyegaran={useFieldRefresh()}
     />

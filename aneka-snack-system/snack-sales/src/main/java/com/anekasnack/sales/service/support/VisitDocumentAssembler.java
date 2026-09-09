@@ -12,6 +12,8 @@ import com.anekasnack.sales.entity.QuotationPhoto;
 import com.anekasnack.sales.entity.Receipt;
 import com.anekasnack.sales.entity.ReceiptEvidence;
 import com.anekasnack.sales.entity.ReceiptInvoiceAllocation;
+import com.anekasnack.sales.entity.Swap;
+import com.anekasnack.sales.entity.SwapPhoto;
 import com.anekasnack.sales.repository.ActivityStockReturnRepository;
 import com.anekasnack.sales.repository.BalanceStockPhotoRepository;
 import com.anekasnack.sales.repository.FocItemRepository;
@@ -24,6 +26,9 @@ import com.anekasnack.sales.repository.QuotationRepository;
 import com.anekasnack.sales.repository.ReceiptAllocationRepository;
 import com.anekasnack.sales.repository.ReceiptEvidenceRepository;
 import com.anekasnack.sales.repository.ReceiptRepository;
+import com.anekasnack.sales.repository.SwapItemRepository;
+import com.anekasnack.sales.repository.SwapPhotoRepository;
+import com.anekasnack.sales.repository.SwapRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -38,7 +43,7 @@ import java.util.stream.Collectors;
 
 /**
  * Perakit muatan dokumen kunjungan untuk {@code GET /sync/pull} (§15.1) — slip, balance,
- * kuitansi, dan barang gratis satu trip, lengkap dengan baris &amp; fotonya.
+ * kuitansi, barang gratis, dan tukar barang satu trip, lengkap dengan baris &amp; fotonya.
  *
  * <p><b>Kenapa ia dipisah dari {@code SalesTripClientImpl}</b> (24 Agu 2026). Kelas itu punya
  * dua pekerjaan yang tak berbagi apa pun: menjumlahkan angka per trip, dan menyalin dokumen
@@ -48,7 +53,7 @@ import java.util.stream.Collectors;
  * pembaca berikutnya harus membuktikan sendiri bahwa {@code totalsByTrips} memang tidak
  * diam-diam membaca tabel slip.</p>
  *
- * <h2>Satu aturan yang berlaku untuk KEEMPAT dokumen di sini</h2>
+ * <h2>Satu aturan yang berlaku untuk KELIMA dokumen di sini</h2>
  *
  * <p><b>Baris anak diambil BORONGAN lalu dikelompokkan di memori</b>, tak pernah ditanyakan
  * per dokumen. Satu trip bisa memuat puluhan kunjungan; satu query per dokumen menjadikan
@@ -80,6 +85,9 @@ public class VisitDocumentAssembler {
     private final FocTransactionRepository focTransactionRepository;
     private final FocItemRepository focItemRepository;
     private final FocPhotoRepository focPhotoRepository;
+    private final SwapRepository swapRepository;
+    private final SwapItemRepository swapItemRepository;
+    private final SwapPhotoRepository swapPhotoRepository;
 
     /** Seluruh dokumen kunjungan satu trip; {@code tripId} null dijawab muatan kosong. */
     public VisitDocumentSlice assemble(UUID tripId) {
@@ -87,8 +95,37 @@ public class VisitDocumentAssembler {
             return VisitDocumentSlice.empty();
         }
         return new VisitDocumentSlice(
-                quotationSlices(tripId), balanceSlices(tripId),
-                receiptSlices(tripId), focSlices(tripId));
+                quotationSlices(tripId), invoiceSlices(tripId), balanceSlices(tripId),
+                receiptSlices(tripId), focSlices(tripId), swapSlices(tripId));
+    }
+
+    /* ───────────────────────────────────────────────────────────────── tagihan ── */
+
+    /**
+     * Tagihan yang terbit di trip ini — {@code PAID} ikut, {@code VOID} tidak.
+     *
+     * <p>Alasan keduanya ada di {@link VisitDocumentSlice.InvoiceSlice} dan di
+     * {@code InvoiceRepository.findVisitDocumentsByTrip}; ringkasnya: tagihan yang lenyap dari
+     * riwayat tepat saat DIBAYAR menghapus kejadian yang paling dicari pembacanya, sedangkan
+     * tagihan yang DIBATALKAN memang bukan tagihan.</p>
+     *
+     * <p><b>Satu query, tanpa baris anak.</b> Ia satu-satunya dokumen di perakit ini yang tak
+     * punya tabel item maupun foto yang perlu diambil borongan — bentuk lini masanya memang
+     * ramping, dan tidak ada yang perlu dikelompokkan di memori.</p>
+     */
+    private List<VisitDocumentSlice.InvoiceSlice> invoiceSlices(UUID tripId) {
+        return invoiceRepository.findVisitDocumentsByTrip(tripId).stream()
+                .map(i -> new VisitDocumentSlice.InvoiceSlice(
+                        i.getId(),
+                        i.getDocNo(),
+                        // Kolom UUID polos, bukan relasi — tak ada proxy yang perlu disentuh.
+                        i.getActivityId(),
+                        i.getOutletId(),
+                        i.getTripId(),
+                        i.getTotalAmount() == null ? 0L : i.getTotalAmount(),
+                        i.getIssuedAt(),
+                        i.getCreatedTz()))
+                .toList();
     }
 
     /* ─────────────────────────────────────────────────────────────────── slip ── */
@@ -109,6 +146,19 @@ public class VisitDocumentAssembler {
                         LinkedHashMap::new,
                         Collectors.mapping(QuotationPhoto::getPhotoUrl, Collectors.toList())));
 
+        /*
+         * Tautan slip→tagihan, satu query BATCH (26 Agu 2026). Dibaca lewat `invoices`, bukan
+         * lewat kolom di slip: `invoices.quotation_id` adalah pemilik relasinya (UNIQUE), dan
+         * `quotation.getInvoice()` tak ada — menambahkannya berarti sisi terbalik yang lazy
+         * lalu satu SELECT per slip di dalam perulangan di bawah.
+         */
+        Map<UUID, UUID> invoiceByQuotation = invoiceRepository.findByQuotationIdIn(ids).stream()
+                .collect(Collectors.toMap(inv -> inv.getQuotation().getId(), Invoice::getId,
+                        // Satu slip paling banyak satu invoice (UNIQUE `quotation_id`); penggabung
+                        // ini ada semata agar `toMap` tak melempar bila invarian itu pernah
+                        // terlanggar — muatan sinkron tak boleh jatuh karena satu baris ganda.
+                        (pertama, kedua) -> pertama));
+
         return quotations.stream()
                 .map(q -> new VisitDocumentSlice.QuotationSlice(
                         q.getId(),
@@ -117,6 +167,7 @@ public class VisitDocumentAssembler {
                         q.getActivity() == null ? null : q.getActivity().getId(),
                         q.getOutletId(),
                         q.getTripId(),
+                        invoiceByQuotation.get(q.getId()),
                         q.getStatus() == null ? null : q.getStatus().name(),
                         q.isReturned(),
                         q.getSubtotal() == null ? 0L : q.getSubtotal(),
@@ -317,5 +368,77 @@ public class VisitDocumentAssembler {
                         items.getOrDefault(f.getId(), List.of()),
                         photos.getOrDefault(f.getId(), List.of())))
                 .toList();
+    }
+
+    /* ─────────────────────────────────────────────────────────────────── swap ── */
+
+    /**
+     * Tukar barang trip ini (29 Agu 2026).
+     *
+     * <p>Cukup {@code trip_id}, tanpa himpunan kedua seperti slip: swap tuntas seketika,
+     * sehingga ia tak pernah menutup dokumen milik trip lain.</p>
+     */
+    private List<VisitDocumentSlice.SwapSlice> swapSlices(UUID tripId) {
+        List<Swap> swaps = swapRepository.findByTrip(tripId);
+        if (swaps.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> ids = swaps.stream().map(Swap::getId).toList();
+
+        Map<UUID, List<VisitDocumentSlice.SwapLine>> items = swapItemRepository.findBySwapIdIn(ids)
+                .stream()
+                .collect(Collectors.groupingBy(i -> i.getSwap().getId(),
+                        LinkedHashMap::new,
+                        Collectors.mapping(i -> new VisitDocumentSlice.SwapLine(
+                                i.getProductId(), i.getQty(),
+                                i.getReturnedCondition() == null ? null
+                                        : i.getReturnedCondition().name()),
+                                Collectors.toList())));
+
+        Map<UUID, List<String>> photos = swapPhotoRepository.findBySwapIdIn(ids).stream()
+                .collect(Collectors.groupingBy(p -> p.getSwap().getId(),
+                        LinkedHashMap::new,
+                        Collectors.mapping(SwapPhoto::getPhotoUrl, Collectors.toList())));
+
+        /*
+         * Nomor slip dibaca BORONGAN, bukan lewat `s.getQuotation().getDocNo()` — alasan yang
+         * sama persis dengan nomor tagihan pada kuitansi di atas: membacanya dari relasi akan
+         * menginisialisasi proxy malas satu per satu, satu SELECT per swap, pada permintaan
+         * yang justru dijalankan saat sinyal paling buruk. Menyentuh `getId()` saja tidak.
+         */
+        Map<UUID, String> quotationDocNos = quotationDocNos(swaps);
+
+        return swaps.stream()
+                .map(s -> new VisitDocumentSlice.SwapSlice(
+                        s.getId(),
+                        s.getQuotation().getId(),
+                        quotationDocNos.get(s.getQuotation().getId()),
+                        s.getActivity() == null ? null : s.getActivity().getId(),
+                        s.getOutletId(),
+                        s.getTripId(),
+                        s.getNotes(),
+                        s.getCreatedAt(),
+                        s.getCreatedTz(),
+                        items.getOrDefault(s.getId(), List.of()),
+                        photos.getOrDefault(s.getId(), List.of())))
+                .toList();
+    }
+
+    /**
+     * Nomor slip yang ditunjuk sekumpulan swap — satu query untuk semuanya.
+     *
+     * <p>Slip yang sudah hilang dari tabelnya tidak muncul di peta, dan pemanggil mengirimkan
+     * {@code null} apa adanya: nomor yang dikarang akan dibacakan sales ke pemilik toko lalu
+     * tidak cocok dengan apa pun di kantor.</p>
+     */
+    private Map<UUID, String> quotationDocNos(List<Swap> swaps) {
+        Set<UUID> quotationIds = swaps.stream()
+                .map(swap -> swap.getQuotation().getId())
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        if (quotationIds.isEmpty()) {
+            return Map.of();
+        }
+        return quotationRepository.findAllById(quotationIds).stream()
+                .collect(Collectors.toMap(Quotation::getId, Quotation::getDocNo, (a, b) -> a));
     }
 }

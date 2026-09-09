@@ -46,6 +46,17 @@
              tersendiri. Versinya WAJIB sama dengan yang dipakai snack-common,
              sebab kelas penanda tangannya berasal dari sana. -->
         <awssdk.version>2.31.78</awssdk.version>
+        <!-- Perakit berkas laporan (UC-O-26). Keduanya dipakai HANYA oleh
+             snack-reporting — modul lain menyerahkan baris datanya lewat
+             *ExportClient dan tidak pernah menyentuh format berkasnya.
+             Tidak dikelola BOM Spring Boot, jadi versinya ditulis di sini
+             supaya satu modul tidak bisa menyimpang diam-diam. -->
+        <poi.version>5.4.1</poi.version>
+        <!-- OpenPDF (LGPL/MPL), SENGAJA bukan iText 7 yang AGPL: catatan
+             lisensi di OWNER_FLOW.md sudah menandai iText tidak cocok untuk
+             produksi komersial. API-nya turunan iText 4 sehingga contoh iText
+             lama umumnya masih berlaku. -->
+        <openpdf.version>2.0.3</openpdf.version>
     </properties>
 
     <modules>
@@ -91,6 +102,21 @@
                 <groupId>org.springdoc</groupId>
                 <artifactId>springdoc-openapi-starter-common</artifactId>
                 <version>${springdoc.version}</version>
+            </dependency>
+            <dependency>
+                <!-- Penulis .xlsx. Menyeret xmlbeans, commons-compress,
+                     commons-io, curvesapi, dan log4j-api; yang terakhir aman
+                     karena spring-boot-starter-logging sudah memuat
+                     log4j-to-slf4j, sehingga tak ada dua backend logging. -->
+                <groupId>org.apache.poi</groupId>
+                <artifactId>poi-ooxml</artifactId>
+                <version>${poi.version}</version>
+            </dependency>
+            <dependency>
+                <!-- Penulis .pdf — lihat catatan lisensi di properties. -->
+                <groupId>com.github.librepdf</groupId>
+                <artifactId>openpdf</artifactId>
+                <version>${openpdf.version}</version>
             </dependency>
             <dependency>
                 <!-- BOM AWS SDK v2 — menyamakan versi s3 & s3-presigner beserta

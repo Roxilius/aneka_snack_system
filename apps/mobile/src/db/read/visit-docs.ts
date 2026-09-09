@@ -1,4 +1,4 @@
-import type { Quotation, Receipt } from "@anekasnack/types";
+import type { Quotation, Receipt, Swap } from "@anekasnack/types";
 import type { OutboxEntry } from "@/src/core/types";
 
 /**
@@ -52,12 +52,45 @@ export interface DokumenKunjungan {
    * kertasnya sudah dipegang pemilik toko.
    */
   payments: VisitPayment[];
+  /**
+   * Penukaran yang DICATAT di kunjungan ini — bisa lebih dari satu.
+   *
+   * Jamak dengan alasan yang sama seperti kuitansi: satu kunjungan boleh menukar barang dari
+   * DUA slip yang berbeda, dan setiap swap menunjuk tepat satu slip. Melipatnya jadi satu
+   * akan menghilangkan salah satu penukaran yang barangnya sudah berpindah tangan.
+   */
+  swaps: VisitSwap[];
+  /**
+   * Outlet ini punya SLIP yang barangnya bisa ditukar — penentu munculnya langkah Swap.
+   *
+   * <b>Ia pertanyaan tentang OUTLET, bukan tentang kunjungan ini</b>, dan karena itu duduk di
+   * sini alih-alih dihitung ulang di enam layar: swap menunjuk sebuah `quotationId`, jadi
+   * outlet yang belum pernah menerima satu pun slip tak punya apa pun untuk ditukar — dan pil
+   * yang mengantar ke layar "tidak ada slip" adalah pil yang mengantar ke jalan buntu.
+   *
+   * <b>Slip yang SUDAH ditutup ikut menghitung</b>, dan itu bagian yang mudah terbalik:
+   * justru itu bentuk yang paling lazim, sebab barang yang bisa ditukar adalah barang yang
+   * sudah TERTAGIH — dan yang tertagih adalah yang perhitungannya sudah selesai.
+   *
+   * `false` bila pemanggilnya tak menyebut outlet (mis. rantai walk-in, yang memang tak punya
+   * langkah Swap sama sekali).
+   */
+  adaSlipUntukSwap: boolean;
 }
 
 /** Satu kuitansi kunjungan, beserta keadaan antreannya. */
 export interface VisitPayment {
   receipt: Receipt;
   /** Entrinya masih mengantre — kertasnya sudah di tangan toko, catatannya belum di kantor. */
+  pending: boolean;
+  /** Entrinya `needs_review`: tak akan bergerak sendiri, dan sales harus menyentuhnya. */
+  stuck: boolean;
+}
+
+/** Satu penukaran kunjungan, beserta keadaan antreannya. */
+export interface VisitSwap {
+  swap: Swap;
+  /** Entrinya masih mengantre — barangnya sudah ditukar, catatannya belum di kantor. */
   pending: boolean;
   /** Entrinya `needs_review`: tak akan bergerak sendiri, dan sales harus menyentuhnya. */
   stuck: boolean;
@@ -90,6 +123,19 @@ export function rakitDokumenKunjungan(
    * perangkat LAIN sebagai belum terkirim.
    */
   receipts: Receipt[] = [],
+  /**
+   * Penukaran dari cache — yang lahir di perangkat MAUPUN yang datang dari server; keduanya
+   * hidup di tabel yang sama dan berbagi id (J8). Keadaan antreannya dibaca dari outbox,
+   * alasan yang sama dengan kuitansi di atas.
+   */
+  swapDocs: Swap[] = [],
+  /**
+   * Outlet pemilik kunjungan ini — dipakai HANYA untuk `adaSlipUntukSwap`.
+   *
+   * Parameter TERAKHIR dan opsional supaya pemanggil lama tak perlu berubah; `null` menjawab
+   * `false`, yang memang benar untuk rantai walk-in.
+   */
+  outletId: string | null = null,
 ): DokumenKunjungan {
   /*
    * Bila satu kunjungan punya lebih dari satu slip — mustahil menurut J10, tetapi cache bisa
@@ -122,6 +168,33 @@ export function rakitDokumenKunjungan(
     });
 
   /*
+   * Penukaran kunjungan ini, urut waktu pencatatan — urutan yang sama dengan urutan barang
+   * berpindah tangan, satu-satunya urutan yang bisa dicocokkan sales dengan ingatannya.
+   */
+  const swaps: VisitSwap[] = swapDocs
+    .filter((swap) => swap.activityId === activityId)
+    .sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? ""))
+    .map((swap) => {
+      const entry = outbox.find(
+        (row) => row.entity === "SWAP" && bacaTeks(row.payload, "id") === swap.id,
+      );
+      return {
+        swap,
+        // Entri yang TIDAK ADA berarti sudah terkirim dan dibersihkan dari antrean — bukan
+        // "belum terkirim"; aturan yang sama dengan kuitansi di atas.
+        pending: entry != null && entry.status !== "synced",
+        stuck: entry?.status === "needs_review",
+      };
+    });
+
+  /*
+   * Slip mana pun milik outlet ini — TERMASUK yang sudah ditutup, dan itu justru bentuk yang
+   * paling lazim: barang yang bisa ditukar adalah barang yang sudah tertagih.
+   */
+  const adaSlipUntukSwap =
+    outletId != null && quotations.some((row) => row.outletId === outletId);
+
+  /*
    * Server dulu. Balance yang sudah diakui kantor tak lagi bergantung pada perangkat yang
    * mencatatnya — itulah seluruh alasan muatan sync ini ditambahkan.
    */
@@ -130,6 +203,8 @@ export function rakitDokumenKunjungan(
     return {
       slipDibuat,
       payments,
+      swaps,
+      adaSlipUntukSwap,
       balance: {
         ...dariServer,
         slipYangDitutup: dariServer.slipYangDitutup
@@ -142,7 +217,7 @@ export function rakitDokumenKunjungan(
   const entri = outbox.find(
     (row) => row.entity === "BALANCE_STOCK" && bacaTeks(row.payload, "activityId") === activityId,
   );
-  if (!entri) return { slipDibuat, payments, balance: null };
+  if (!entri) return { slipDibuat, payments, swaps, adaSlipUntukSwap, balance: null };
 
   const payload = bacaPayload(entri.payload);
   const quotationId = typeof payload?.quotationId === "string" ? payload.quotationId : null;
@@ -150,6 +225,8 @@ export function rakitDokumenKunjungan(
   return {
     slipDibuat,
     payments,
+    swaps,
+    adaSlipUntukSwap,
     balance: {
       returnItems: bacaReturnItems(payload?.returnItems),
       notes: typeof payload?.notes === "string" ? payload.notes : null,

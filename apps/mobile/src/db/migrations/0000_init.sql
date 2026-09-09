@@ -45,7 +45,19 @@ CREATE TABLE `outlets` (
 	`latitude` real,
 	`longitude` real,
 	`status` text NOT NULL,
-	`synced` integer DEFAULT true NOT NULL
+	`synced` integer DEFAULT true NOT NULL,
+	`local_created_at` text
+);
+--> statement-breakpoint
+CREATE TABLE `provinces` (
+	`id` text PRIMARY KEY NOT NULL,
+	`name` text NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE `price_codes` (
+	`id` text PRIMARY KEY NOT NULL,
+	`code` text NOT NULL,
+	`name` text NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE `price_code_items` (
@@ -213,6 +225,7 @@ CREATE TABLE `quotations` (
 	`activity_id` text,
 	`outlet_id` text,
 	`trip_id` text,
+	`invoice_id` text,
 	`status` text NOT NULL,
 	`is_returned` integer DEFAULT false NOT NULL,
 	`subtotal` integer DEFAULT 0 NOT NULL,
@@ -259,6 +272,21 @@ CREATE TABLE `receipts` (
 	`status` text DEFAULT 'ACTIVE' NOT NULL,
 	`allocations` text,
 	`evidence_urls` text,
+	`synced` integer DEFAULT true NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE `swaps` (
+	`id` text PRIMARY KEY NOT NULL,
+	`quotation_id` text NOT NULL,
+	`quotation_doc_no` text,
+	`activity_id` text,
+	`outlet_id` text,
+	`trip_id` text,
+	`notes` text,
+	`created_at` text,
+	`created_tz` text NOT NULL,
+	`items` text,
+	`photo_urls` text,
 	`synced` integer DEFAULT true NOT NULL
 );
 --> statement-breakpoint

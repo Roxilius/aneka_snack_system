@@ -5,13 +5,11 @@ import { useRouter } from "next/navigation";
 import type { Outlet, PageMetadata } from "@anekasnack/types";
 import type { ComboboxOption } from "@/shared/lib/combobox";
 import { buildOutletPanelHref, type OutletPanel as PanelState, type OutletQuery } from "../params";
-import { OutletApproveDialog } from "./outlet-approve-dialog";
 import { OutletDeleteDialog } from "./outlet-delete-dialog";
 import { OutletPanel } from "./outlet-panel";
 import { OutletsPagination } from "./outlets-pagination";
 import { OutletsTable } from "./outlets-table";
 import { OutletsToolbar } from "./outlets-toolbar";
-import { PendingApprovalBanner } from "./pending-approval-banner";
 import type { OutletRowPermissions } from "./outlet-row-actions";
 
 export interface OutletsPermissions extends OutletRowPermissions {
@@ -38,7 +36,6 @@ export function OutletsView({
   query,
   panel,
   permissions,
-  pendingCount,
   selectedProvince,
 }: {
   outlets: Outlet[];
@@ -46,12 +43,9 @@ export function OutletsView({
   query: OutletQuery;
   panel: PanelState;
   permissions: OutletsPermissions;
-  /** `null` = pengguna tak punya `outlet:approve`, jadi antrean bukan urusannya. */
-  pendingCount: number | null;
   selectedProvince?: ComboboxOption;
 }) {
   const router = useRouter();
-  const [approveTarget, setApproveTarget] = useState<Outlet | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Outlet | null>(null);
 
   const closePanel = () =>
@@ -68,10 +62,6 @@ export function OutletsView({
 
   return (
     <div className="flex flex-col gap-4">
-      {pendingCount !== null ? (
-        <PendingApprovalBanner count={pendingCount} query={query} />
-      ) : null}
-
       <OutletsToolbar
         query={query}
         selectedProvince={selectedProvince}
@@ -84,7 +74,6 @@ export function OutletsView({
         query={query}
         permissions={permissions}
         canCreate={permissions.canCreate}
-        onApprove={setApproveTarget}
         onDelete={setDeleteTarget}
       />
 
@@ -96,12 +85,6 @@ export function OutletsView({
         canReadPriceCodes={permissions.canReadPriceCodes}
         onClose={closePanel}
         onSaved={closePanel}
-      />
-
-      <OutletApproveDialog
-        outlet={approveTarget}
-        onClose={() => setApproveTarget(null)}
-        onDone={() => setApproveTarget(null)}
       />
 
       <OutletDeleteDialog

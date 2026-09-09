@@ -15,6 +15,7 @@ import com.anekasnack.common.paging.PageResponses;
 import com.anekasnack.platform.client.ErrorCode;
 import com.anekasnack.common.web.PageResponse;
 import com.anekasnack.common.exception.ResourceNotFoundException;
+import com.anekasnack.sales.client.SalesTripClient;
 import com.anekasnack.trip.client.TripClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -55,6 +56,7 @@ public class RouteServiceImpl implements RouteService {
     private final RouteOutletRepository routeOutletRepository;
     private final OutletRepository outletRepository;
     private final TripClient tripClient;
+    private final SalesTripClient salesTripClient;
     private final MasterDataCache cache;
 
     @Override
@@ -212,6 +214,7 @@ public class RouteServiceImpl implements RouteService {
                 .ifPresent(missing -> {
                     throw new ResourceNotFoundException("Outlet " + missing + " tidak ditemukan");
                 });
+        ensureRemovableFromRoute(route, requestedIds);
         routeOutletRepository.deleteByRouteId(route.getId());
         List<RouteOutlet> assignments = items.stream().map(item -> {
             RouteOutlet ro = new RouteOutlet();
@@ -223,6 +226,67 @@ public class RouteServiceImpl implements RouteService {
         routeOutletRepository.saveAll(assignments);
         // Baca ulang dengan join fetch agar outletName terisi tanpa lazy-init.
         return routeOutletRepository.findByRouteIdOrderBySequenceOrder(route.getId());
+    }
+
+    /**
+     * Guard menyusun ulang rute: outlet yang DIKELUARKAN tidak boleh yang sudah dikunjungi
+     * pada trip yang masih berjalan di rute ini (2 Sep 2026).
+     *
+     * <p><b>Asimetris dengan sengaja — MENAMBAH outlet tetap bebas.</b> Menambah perhentian
+     * ke rute yang sedang dijalani justru jalur normal sejak sales boleh mendaftarkan outlet
+     * dari lapangan (UC-S-05): outlet barunya disisipkan ke rute trip berjalan supaya
+     * langsung muncul di Rencana kunjungan. Yang dijaga hanya pengeluaran.</p>
+     *
+     * <p><b>Yang dilindungi adalah ORANGNYA, bukan integritas data.</b> Dokumen yang sudah
+     * tercatat tak pernah rusak oleh perubahan susunan rute — activity, slip, tagihan, dan
+     * kuitansi menunjuk {@code outlet_id} + {@code trip_id}, sementara {@code trip.trips}
+     * menunjuk {@code route_id}; tak satu pun menunjuk {@code route_outlets.id}, dan
+     * {@code outletName} sudah ikut sebagai snapshot di muatan sinkron. Yang benar-benar
+     * berubah cuma sisa perhentian sales pada sinkron berikutnya — perhentian yang sudah
+     * dikunjunginya lenyap dari layar tanpa satu pun keterangan.</p>
+     *
+     * <p><b>Lingkupnya trip AKTIF, bukan sepanjang waktu.</b> Riwayat lama tidak mengunci
+     * apa pun: outlet yang dikunjungi tiga trip lalu tetap boleh dikeluarkan. Guard yang
+     * menghitung kunjungan sepanjang waktu akan membekukan susunan rute secara permanen —
+     * satu kunjungan saja sudah cukup — dan satu-satunya jalan keluar yang tersisa adalah
+     * menghapus rutenya lalu membuat yang baru. Arti "aktif" datang dari
+     * {@code countActiveByRouteIds} yang sudah dipakai kedua guard hapus, jadi ia tetap
+     * SATU di ketiganya.</p>
+     *
+     * <p>Berhenti lebih dulu di tiga keadaan tanpa menyentuh modul lain: tak ada yang
+     * dikeluarkan, rutenya tak punya trip aktif, atau — lewat penjaga di
+     * {@code SalesTripClient} — koleksinya kosong, sebab {@code in ()} kosong bukan SQL
+     * yang sah.</p>
+     *
+     * <p>Pesannya menyebut NAMA outlet penghalangnya: penyusunan ulang mengeluarkan
+     * beberapa outlet sekaligus, dan "ada outlet yang masih dikunjungi" memaksa owner
+     * mencoba satu per satu untuk menemukan mana.</p>
+     */
+    private void ensureRemovableFromRoute(Route route, Set<UUID> requestedIds) {
+        List<UUID> currentIds = routeOutletRepository
+                .findByRouteIdOrderBySequenceOrder(route.getId()).stream()
+                .map(ro -> ro.getOutlet().getId())
+                .toList();
+        Set<UUID> removed = currentIds.stream()
+                .filter(id -> !requestedIds.contains(id))
+                .collect(Collectors.toCollection(java.util.LinkedHashSet::new));
+        if (removed.isEmpty()) {
+            return;
+        }
+        Set<UUID> activeTripIds = tripClient.activeTripIdsByRouteId(route.getId());
+        if (activeTripIds.isEmpty()) {
+            return;
+        }
+        Set<UUID> blocked = salesTripClient.outletIdsWithActivityInTrips(removed, activeTripIds);
+        if (blocked.isEmpty()) {
+            return;
+        }
+        String names = outletRepository.findAllById(blocked).stream()
+                .map(outlet -> outlet.getName())
+                .collect(Collectors.joining(", "));
+        throw new BusinessException(ErrorCode.ROUTE_OUTLET_HAS_ACTIVITY,
+                "Outlet " + names + " sudah dikunjungi pada trip yang sedang berjalan, "
+                        + "tunggu tripnya ditutup sebelum mengeluarkannya dari rute");
     }
 
     /** outletIds saat create → sequenceOrder berjalan 1..n sesuai urutan kirim. */

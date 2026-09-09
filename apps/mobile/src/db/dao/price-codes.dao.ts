@@ -1,8 +1,13 @@
-import type { SyncPriceCodeItem } from "@anekasnack/types";
+import type { PriceCodeOption, SyncPriceCodeItem } from "@anekasnack/types";
 import { notInArray, sql } from "drizzle-orm";
 import { db } from "../client";
-import { priceCodeItems } from "../schema/price-codes";
-import { priceCodeItemToRow, priceCodeItemsToDomain } from "../mappers/price-codes.mapper";
+import { priceCodeItems, priceCodes } from "../schema/price-codes";
+import {
+  priceCodeItemToRow,
+  priceCodeItemsToDomain,
+  priceCodeToRow,
+  priceCodesToDomain,
+} from "../mappers/price-codes.mapper";
 
 /**
  * DAO cache isi price code (dari `/sync/pull` §15.1, model harga §4.6).
@@ -72,5 +77,45 @@ export const priceCodesDao = {
 
   count(): number {
     return this.itemsQuery().all().length;
+  },
+
+  // ── Golongan harga sebagai PILIHAN (UC-S-05) ───────────────────────────────
+  // Terpisah dari isi di atas: yang di bawah ini label untuk dipilih orang, yang di atas
+  // harga untuk dihitung mesin. Keduanya datang dari muatan sinkron yang sama.
+
+  /** Query golongan yang BELUM dieksekusi — bentuk yang dibutuhkan `useLiveQuery`. */
+  optionsQuery() {
+    return db.select().from(priceCodes).orderBy(priceCodes.code);
+  },
+
+  /** Row hasil `optionsQuery()` → domain. Dipakai hook reaktif. */
+  optionsToDomain: priceCodesToDomain,
+
+  listOptions(): PriceCodeOption[] {
+    return priceCodesToDomain(this.optionsQuery().all());
+  },
+
+  /**
+   * Potret golongan harga. Alasannya sama dengan `provincesDao.replaceAll`, termasuk
+   * penjagaan muatan kosong: golongan yang DICABUT owner memang harus lenyap dari pemilih,
+   * tetapi potret kosong jauh lebih mungkin berarti backend belum memasang bagian itu.
+   *
+   * Yang TIDAK ikut terhapus adalah `price_code_items` — harga outlet lama tetap dibutuhkan
+   * resolver meski golongannya tak lagi boleh dipilih pada outlet baru.
+   */
+  replaceOptions(items: PriceCodeOption[]): void {
+    if (items.length === 0) return;
+    for (const option of items) {
+      const row = priceCodeToRow(option);
+      db.insert(priceCodes).values(row).onConflictDoUpdate({ target: priceCodes.id, set: row }).run();
+    }
+    db.delete(priceCodes)
+      .where(
+        notInArray(
+          priceCodes.id,
+          items.map((o) => o.id),
+        ),
+      )
+      .run();
   },
 };

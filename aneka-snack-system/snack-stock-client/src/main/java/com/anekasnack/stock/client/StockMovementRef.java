@@ -21,5 +21,18 @@ public enum StockMovementRef {
     OPNAME_ADJUSTMENT,
     FOC,
     SWAP,
+    /**
+     * Gerakan yang MEMBALIK isi sebuah kunjungan yang dibatalkan (§7.4, UC-S-08).
+     *
+     * <p>{@code refId} menunjuk ACTIVITY-nya, bukan dokumen anak yang dibalik: satu
+     * pembatalan membalik slip, balance, FOC, dan swap sekaligus, dan yang dicari pembaca
+     * riwayat adalah kejadian pembatalannya — bukan potongan-potongannya.</p>
+     *
+     * <p><b>Sengaja bukan meminjam ref dokumen asalnya dengan arah dibalik.</b> Sepasang
+     * {@code QUOTATION} yang berlawanan arah terlihat persis seperti dua pengiriman biasa,
+     * dan gudang yang menelusuri selisih saat opname harus memeriksa waktunya satu per satu
+     * untuk menyadari bahwa yang kedua adalah pembatalan.</p>
+     */
+    ACTIVITY_CANCEL,
     MANUAL
 }

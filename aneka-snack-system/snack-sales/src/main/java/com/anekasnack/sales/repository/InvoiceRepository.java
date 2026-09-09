@@ -196,6 +196,49 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID> {
     List<Invoice> findByQuotationIdIn(@Param("quotationIds") Collection<UUID> quotationIds);
 
     /**
+     * Tagihan yang TERBIT di sebuah trip — muatan dokumen kunjungan
+     * ({@code VisitDocumentSlice.InvoiceSlice}, 1 Sep 2026).
+     *
+     * <p><b>Berbeda dari {@link #findOutstandingByTripIds}, dan bedanya adalah alasan query
+     * ini ada.</b> Yang di sana melayani PENAGIHAN, jadi ia membuang yang sudah lunas — sisanya
+     * nol dan tak ada yang bisa ditagih. Yang di sini melayani RIWAYAT: tagihan yang menghilang
+     * dari lini masa tepat pada saat ia dibayar menghapus kejadian yang paling ingin dilihat
+     * pembacanya, dan tak ada satu pun tanda bahwa ada yang hilang. Karena itu {@code PAID}
+     * IKUT.</p>
+     *
+     * <p><b>Hanya {@code VOID} yang dibuang</b> — aturan yang sama dengan {@link #sumBetween}
+     * dan seluruh jalur baca penjualan lain: tagihan yang dibatalkan bukan tagihan. Penyaring
+     * yang sama juga dipakai {@code QuotationRepository.findVisitDocumentsByTrip}, sehingga
+     * slip batal dan tagihan batal hilang bersamaan dari muatan yang sama — slip yang tinggal
+     * sementara tagihannya lenyap akan terbaca sebagai dokumen yang tak pernah menagih.</p>
+     *
+     * <p>Terurut {@code issuedAt} MENAIK, sama dengan slip: urutan penerbitan sebagaimana ia
+     * terjadi, ditetapkan server supaya pemanggil tidak melahirkan urutan keduanya sendiri.</p>
+     */
+    @Query("""
+            select i from Invoice i
+            where i.tripId = :tripId
+              and i.status <> com.anekasnack.sales.entity.InvoiceStatus.VOID
+            order by i.issuedAt asc
+            """)
+    List<Invoice> findVisitDocumentsByTrip(@Param("tripId") UUID tripId);
+
+    /**
+     * Tagihan yang DITERBITKAN sebuah kunjungan — bahan pembatalan (§7.4).
+     *
+     * <p>Berbeda dari {@link #findByQuotationIdIn}, dan justru selisih itulah alasan kolom
+     * {@code invoices.activity_id} ada. Balance stock di kunjungan B menerbitkan tagihan atas
+     * slip milik kunjungan A: lewat rantai quotation tagihan itu terbaca milik A, padahal yang
+     * melahirkannya B — dan pembatalan B harus mem-{@code VOID}-nya, sebab angkanya lahir dari
+     * perhitungan "laku = dikirim − diretur" yang barusan dibatalkan.</p>
+     *
+     * <p>Pemanggilnya menggabungkan hasil kedua method ini; irisannya (jalur direct sale,
+     * yang penerbit dan pemilik slipnya sama) dibuang dengan {@code Set}.</p>
+     */
+    @Query("select i from Invoice i where i.activityId = :activityId")
+    List<Invoice> findByActivityId(@Param("activityId") UUID activityId);
+
+    /**
      * Invoice BEREDAR pada sekumpulan trip — bahan
      * {@code SalesTripClient.outstandingInvoicesByTrips} untuk paket {@code /sync/pull}
      * (§15.1).
@@ -332,4 +375,91 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID> {
                                     @Param("from") LocalDateTime from,
                                     @Param("to") LocalDateTime to,
                                     Pageable pageable);
+
+    /**
+     * Σ sisa tagihan yang lahir dari satu kunjungan — penjaga penutupan walk-in
+     * (§10.A.1, 26 Agu 2026).
+     *
+     * <p>Ditanyakan lewat quotation, bukan kolom {@code activity_id} di invoice: invoice
+     * tidak punya kolom itu, dan tautannya memang lewat slip yang melahirkannya
+     * ({@code invoices.quotation_id} NOT NULL). Satu query agregat, bukan menarik seluruh
+     * invoice lalu menjumlahkannya di service — yang dibutuhkan pemanggil cuma satu angka,
+     * dan barisnya tidak pernah dipakai untuk apa pun.</p>
+     *
+     * <p>{@code VOID} dikecualikan: tagihan yang dibatalkan bukan uang yang masih ditunggu,
+     * dan menahan penutupan karenanya berarti penjualan yang koreksinya sudah benar tak
+     * pernah bisa ditutup. {@code coalesce} untuk kunjungan yang belum menerbitkan tagihan
+     * sama sekali — {@code SUM} atas himpunan kosong bernilai null, dan null yang dibalas ke
+     * {@code long} melempar NPE saat unboxing, persis pada checkout tanpa penjualan yang
+     * justru bentuk paling lazim.</p>
+     */
+    @Query("""
+            select coalesce(sum(i.totalAmount - i.paidAmount), 0L) from Invoice i
+            where i.quotation.activity.id = :activityId
+              and i.status <> com.anekasnack.sales.entity.InvoiceStatus.VOID
+            """)
+    long sumOutstandingByActivity(@Param("activityId") UUID activityId);
+
+    /**
+     * Invoice yang terbit pada {@code [from, to)} untuk ekspor Laporan Penjualan
+     * (UC-O-26 §19).
+     *
+     * <p><b>Terpisah dari {@link #search} walau saringannya mirip.</b> Tiga bedanya
+     * menentukan: batas atasnya EKSKLUSIF supaya dua periode berurutan tidak menghitung
+     * ganda invoice di perbatasan; urutannya MENAIK sebab berkas dibaca dari awal periode
+     * ke akhir; dan {@code statuses} adalah KUMPULAN, bukan satu nilai — laporan pajak
+     * kerap meminta beberapa status sekaligus.
+     *
+     * <p><b>{@code VOID} ikut bila diminta</b>, menyimpang dari {@code sumBetween} dan
+     * seluruh agregat modul ini yang selalu membuangnya. Sebabnya pembacanya berbeda:
+     * berkas ini diserahkan ke pemeriksa pajak, dan nomor dokumen yang BOLONG justru yang
+     * paling perlu bisa dijelaskan. Kolom {@code status} karena itu selalu ikut tercetak.
+     *
+     * <p>{@code statuses} kosong berarti SEMUA — dijaga {@code :#{#statuses == null}}, sebab
+     * {@code in ()} pada koleksi kosong adalah SQL yang tidak sah di PostgreSQL. Pemanggil
+     * mengirim {@code null}, bukan koleksi kosong.
+     *
+     * <p>Batasnya {@code LocalDateTime} berisi UTC dengan syarat yang sama seperti
+     * {@link #sumBetween}: parameter {@code Instant} ditolak Hibernate untuk kolom
+     * {@code timestamp without time zone}, dan pemanggil yang mengonversinya di satu tempat
+     * adalah satu-satunya bentuk yang tidak menggeser batas periode sejauh offset zona.
+     */
+    @Query("""
+            select i from Invoice i
+            where i.issuedAt >= :from
+              and i.issuedAt < :to
+              and (:outletId is null or i.outletId = :outletId)
+              and (:statuses is null or i.status in :statuses)
+            order by i.issuedAt asc
+            """)
+    List<Invoice> searchForExport(@Param("from") LocalDateTime from,
+                                  @Param("to") LocalDateTime to,
+                                  @Param("outletId") UUID outletId,
+                                  @Param("statuses") Collection<InvoiceStatus> statuses,
+                                  Pageable pageable);
+
+    /**
+     * Rekap invoice atas SELURUH hasil saringan — bukan atas baris yang terambil, yang
+     * dibatasi {@code maxRows}.
+     *
+     * <p>Penyaringnya WAJIB tetap identik dengan {@link #searchForExport}. Rekap yang
+     * penyaringnya menyimpang dari daftarnya adalah cacat yang paling sulit terlihat: kedua
+     * angka masuk akal sendiri-sendiri, dan hanya selisihnya yang salah — pada berkas yang
+     * sudah diserahkan ke akuntan.
+     */
+    @Query("""
+            select new com.anekasnack.sales.repository.InvoiceExportTotal(
+                       count(i),
+                       coalesce(sum(i.totalAmount), 0L),
+                       coalesce(sum(i.paidAmount), 0L))
+            from Invoice i
+            where i.issuedAt >= :from
+              and i.issuedAt < :to
+              and (:outletId is null or i.outletId = :outletId)
+              and (:statuses is null or i.status in :statuses)
+            """)
+    InvoiceExportTotal sumForExport(@Param("from") LocalDateTime from,
+                          @Param("to") LocalDateTime to,
+                          @Param("outletId") UUID outletId,
+                          @Param("statuses") Collection<InvoiceStatus> statuses);
 }

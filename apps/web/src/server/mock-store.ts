@@ -276,9 +276,15 @@ export function deleteSessionsOfUser(userId: string, exceptSid?: string): void {
 
 // ── Role & permission (§4.2, baca-saja) ──────────────────────────────────────
 /**
- * Tidak disalin ke `db()`: `PUT /roles/{id}/permissions` sengaja DI LUAR cakupan layar
- * Pengguna (matriks izin per peran adalah layar tersendiri), jadi tak ada yang bisa
- * mengubahnya — persis seperti provinsi di atas.
+ * Tidak disalin ke `db()`: tak ada satu pun route mock yang mengubahnya, jadi ia konstanta —
+ * persis seperti provinsi di atas.
+ *
+ * **Layarnya SUDAH ada sejak 9 Sep 2026** (`/owner/roles`, UC-O-14); yang sengaja tidak
+ * dibuat adalah mock `PUT /roles/{id}/permissions`, mengikuti aturan 13 Agu 2026 (fitur
+ * baru langsung ke backend nyata). Akibatnya yang diterima sadar: dengan `API_BASE_URL`
+ * kosong, daftar dan matriks izin tetap terbaca dari sini tetapi Simpan membalas 404.
+ * Bila mock itu suatu saat dibuat, `roleSummaryOf` di bawah adalah satu-satunya titik yang
+ * menjaga izin di `/users` dan `/auth/me` tetap sejalan dengannya.
  */
 export const listRoles = (): Role[] => mockRoles;
 export const findRole = (id: string): Role | undefined => mockRoles.find((r) => r.id === id);

@@ -22,6 +22,12 @@ import type { CreateTitipDeps } from "./create-titip";
  *    penolakan yang datang belakangan tak bisa diperbaiki dari mana pun;
  * 3. <b>van benar-benar punya barangnya</b> — potret saldo boleh basi, jadi ini menolak yang
  *    JELAS salah, bukan menjamin yang lolos pasti diterima.
+ *
+ * <b>Melayani penjualan WALK-IN juga</b> (26 Agu 2026), dan yang menandainya adalah
+ * `outletId` yang KOSONG — bukan bendera tersendiri. Tiga bedanya: pagar (2) diganti pagar
+ * "wajib langsung ditagihkan", identitas pembeli ikut di payload, dan barangnya keluar dari
+ * ledger alih-alih pindah ke rak sebuah toko. Harga tetap diresolusi LAYAR (lewat price code
+ * walk-in) lalu dicocokkan server, aturan yang sama dengan slip outlet.
  */
 
 /**
@@ -33,11 +39,22 @@ export type CreateQuotationDeps = CreateTitipDeps;
 
 export interface CreateQuotationInput {
   activityId: string;
-  outletId: string;
+  /**
+   * `null` = penjualan WALK-IN. Barangnya keluar dari ledger, bukan pindah ke rak siapa pun,
+   * dan tagihannya wajib terbit seketika — lihat pagar di bawah.
+   */
+  outletId: string | null;
   /** Harga per baris SUDAH diresolusi layar lewat `@anekasnack/calc`. */
   items: { productId: string; qty: number; unitPrice: number }[];
   /** `true` = direct sale (invoice langsung); `false` = konsinyasi. */
   confirmWithInvoice: boolean;
+  /**
+   * Identitas pembeli — hanya berarti pada WALK-IN, tempat ia satu-satunya identitas yang
+   * dipunyai dokumen. Pada slip outlet server mengabaikannya: yang tersimpan adalah potret
+   * nama toko dari master.
+   */
+  customerName?: string | null;
+  customerPhone?: string | null;
   notes?: string | null;
   /**
    * Foto bukti barang yang diserahkan — OPSIONAL (24 Agu 2026). Berisi URI berkas LOKAL;
@@ -73,10 +90,29 @@ export function createQuotation(
     );
   }
 
-  const open = cache.findOpenQuotation(input.outletId);
-  if (open) {
+  /*
+   * Invarian "satu slip terbuka per outlet" (J10) berlingkup OUTLET, jadi ia tak punya
+   * subjek pada walk-in: setiap penjualan di van berdiri sendiri dan tuntas di kunjungan
+   * yang sama. Menanyakannya dengan `outletId` null akan mencocokkan ke slip walk-in mana
+   * pun — dan menolak penjualan kedua hari itu tanpa sebab.
+   */
+  if (input.outletId) {
+    const open = cache.findOpenQuotation(input.outletId);
+    if (open) {
+      throw new FieldMutationError(
+        `Selesaikan balance stock ${open.docNo} dulu — satu outlet hanya boleh punya satu slip terbuka.`,
+      );
+    }
+  } else if (!input.confirmWithInvoice) {
+    /*
+     * Walk-in WAJIB langsung ditagihkan. Konsinyasi berarti barang ditinggal untuk dihitung
+     * pada kunjungan berikutnya kepada orang yang tidak akan dikunjungi lagi — barangnya
+     * keluar van menuju ketiadaan tanpa satu pun dokumen yang kelak menagihnya. Server
+     * menolaknya juga (`WALK_IN_REQUIRES_INVOICE`), tetapi penolakan yang datang lima
+     * percobaan kemudian tiba setelah barangnya diserahkan dan pembelinya pergi.
+     */
     throw new FieldMutationError(
-      `Selesaikan balance stock ${open.docNo} dulu — satu outlet hanya boleh punya satu slip terbuka.`,
+      "Penjualan di van wajib langsung ditagihkan — barang tidak bisa dititipkan kepada pembeli perorangan.",
     );
   }
 
@@ -112,6 +148,8 @@ export function createQuotation(
     tripId: current.id,
     items: input.items,
     confirmWithInvoice: input.confirmWithInvoice,
+    customerName: input.customerName ?? null,
+    customerPhone: input.customerPhone ?? null,
     notes: input.notes ?? null,
     photoUrls: input.photoUris ?? [],
     createdTz: clock.timeZone(),
@@ -172,7 +210,19 @@ export function createQuotation(
     outletId: input.outletId,
     tripId: current.id,
     status: input.confirmWithInvoice ? "SUCCESS" : "PENDING",
-    isReturned: false,
+    /*
+     * Walk-in lahir SUDAH ber-`isReturned = true`, mencerminkan aturan server: barangnya
+     * dibawa pulang pembeli dan sudah keluar dari ledger pada dokumen ini juga, jadi tak akan
+     * pernah ada balance atasnya. Slip yang selamanya "belum diretur" akan berdiri di menu
+     * Balance stock sebagai pekerjaan hantu.
+     */
+    isReturned: !input.outletId,
+    /*
+     * Tautan ke tagihannya, dan itulah yang membuat pembayaran walk-in menemukan tagihan
+     * penjualan INI — bukan tagihan penjualan van lain yang kebetulan juga tanpa outlet.
+     * Konsinyasi tak punya tagihan untuk ditunjuk; ia terbit belakangan lewat balance.
+     */
+    invoiceId: input.confirmWithInvoice ? payload.invoiceId : null,
     subtotal,
     notes: payload.notes,
     photoUrls: payload.photoUrls,

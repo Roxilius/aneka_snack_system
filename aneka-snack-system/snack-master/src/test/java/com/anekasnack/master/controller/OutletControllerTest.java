@@ -61,9 +61,7 @@ class OutletControllerTest extends ControllerTestSupport {
                 // Termin pembayaran (D3) — 60 hari, baku yang sama dengan DDL.
                 60,
                 null, null,
-                status, LocalDateTime.now(),
-                status == OutletStatus.ACTIVE ? LocalDateTime.now() : null,
-                status == OutletStatus.ACTIVE ? "Verifikasi lapangan OK" : null);
+                status, LocalDateTime.now());
     }
 
     /** Sumber halaman detail outlet — sebelum ini `GET /outlets/{id}` memang tak ada. */
@@ -88,7 +86,11 @@ class OutletControllerTest extends ControllerTestSupport {
                 .andExpect(jsonPath("$.errors.code").value("PERMISSION_DENIED"));
     }
 
-    /** FR-MD-04: authority ROLE_OWNER di token → service dipanggil isOwner=true. */
+    /**
+     * Authority ROLE_OWNER di token → service dipanggil {@code isOwner=true}. Sejak
+     * persetujuan dicabut (2 Sep 2026) flag itu tak lagi menentukan STATUS outlet, hanya
+     * apakah owner perlu dikabari — tapi controller tetap wajib meneruskannya dengan benar.
+     */
     @Test
     void createSebagaiOwnerLangsungActive() throws Exception {
         when(outletService.create(any(OutletRequest.class), eq(USER_ID), eq(true)))
@@ -104,17 +106,18 @@ class OutletControllerTest extends ControllerTestSupport {
         verify(outletService).create(any(OutletRequest.class), eq(USER_ID), eq(true));
     }
 
+    /** Outlet buatan SALES juga lahir ACTIVE — inti pencabutan persetujuan. */
     @Test
-    void createSebagaiSalesLahirPendingApproval() throws Exception {
+    void createSebagaiSalesJugaLangsungActive() throws Exception {
         when(outletService.create(any(OutletRequest.class), eq(USER_ID), eq(false)))
-                .thenReturn(sample(OutletStatus.PENDING_APPROVAL));
+                .thenReturn(sample(OutletStatus.ACTIVE));
 
         mockMvc.perform(post("/api/outlets")
                         .header("Authorization", "Bearer " + tokenDenganIzin("SALES_STAFF", "outlet:create"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(BODY))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.status").value("PENDING_APPROVAL"));
+                .andExpect(jsonPath("$.data.status").value("ACTIVE"));
 
         verify(outletService).create(any(OutletRequest.class), eq(USER_ID), eq(false));
     }
@@ -127,47 +130,6 @@ class OutletControllerTest extends ControllerTestSupport {
                         .content(BODY))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.errors.code").value("PERMISSION_DENIED"));
-    }
-
-    /** Body approve opsional — tanpa body notes=null; dengan body notes diteruskan. */
-    @Test
-    void approveDenganIzinBerhasil200() throws Exception {
-        UUID id = UUID.randomUUID();
-        when(outletService.approve(id, USER_ID, null)).thenReturn(sample(OutletStatus.ACTIVE));
-
-        mockMvc.perform(post("/api/outlets/{id}/approve", id)
-                        .header("Authorization", "Bearer " + tokenDenganIzin("OWNER", "outlet:approve")))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("ACTIVE"))
-                .andExpect(jsonPath("$.data.approvedAt").exists());
-    }
-
-    @Test
-    void approveDenganNotesDiteruskanDanTampilDiResponse() throws Exception {
-        UUID id = UUID.randomUUID();
-        when(outletService.approve(id, USER_ID, "Verifikasi lapangan OK"))
-                .thenReturn(sample(OutletStatus.ACTIVE));
-
-        mockMvc.perform(post("/api/outlets/{id}/approve", id)
-                        .header("Authorization", "Bearer " + tokenDenganIzin("OWNER", "outlet:approve"))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"notes\":\"Verifikasi lapangan OK\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.approvalNotes").value("Verifikasi lapangan OK"));
-
-        verify(outletService).approve(id, USER_ID, "Verifikasi lapangan OK");
-    }
-
-    @Test
-    void approveOutletNonPendingDipetakan422() throws Exception {
-        UUID id = UUID.randomUUID();
-        when(outletService.approve(id, USER_ID, null))
-                .thenThrow(new BusinessException(ErrorCode.OUTLET_NOT_PENDING));
-
-        mockMvc.perform(post("/api/outlets/{id}/approve", id)
-                        .header("Authorization", "Bearer " + tokenDenganIzin("OWNER", "outlet:approve")))
-                .andExpect(status().is(422))
-                .andExpect(jsonPath("$.errors.code").value("OUTLET_NOT_PENDING"));
     }
 
     /**
@@ -226,20 +188,4 @@ class OutletControllerTest extends ControllerTestSupport {
                 .andExpect(jsonPath("$.errors.fields.code").exists());
     }
 
-    /** Path literal /pending-approval tidak boleh tertelan pola /{id}. */
-    @Test
-    void pendingApprovalButuhIzinApprove() throws Exception {
-        when(outletService.pendingApproval(any())).thenReturn(new PageResponse<>(
-                List.of(sample(OutletStatus.PENDING_APPROVAL)),
-                new PageResponse.Metadata(0, 20, 1, 1, true, true, false)));
-
-        mockMvc.perform(get("/api/outlets/pending-approval")
-                        .header("Authorization", "Bearer " + tokenDenganIzin("OWNER", "outlet:approve")))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.content[0].status").value("PENDING_APPROVAL"));
-
-        mockMvc.perform(get("/api/outlets/pending-approval")
-                        .header("Authorization", "Bearer " + tokenDenganIzin("SALES_STAFF", "outlet:read")))
-                .andExpect(status().isForbidden());
-    }
 }

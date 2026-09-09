@@ -7,6 +7,7 @@ import type {
   ActivityKind,
   ActivityServiceType,
   ActivityStatus,
+  AuditAction,
   CargoStatus,
   ExpenseCategory,
   FocReason,
@@ -22,6 +23,11 @@ import type {
   ReceiptStatus,
   ReceivableAgingBucket,
   ReceivableAgingStatus,
+  ReportExportStatus,
+  ReportFormat,
+  ReportType,
+  SettingCategory,
+  SettingValueType,
   StockCondition,
   StockLocationType,
   TitipPlaceType,
@@ -31,7 +37,7 @@ import type {
   TripStatus,
 } from "@anekasnack/types";
 
-export const OUTLET_STATUSES: readonly OutletStatus[] = ["PENDING_APPROVAL", "ACTIVE", "INACTIVE"];
+export const OUTLET_STATUSES: readonly OutletStatus[] = ["ACTIVE", "INACTIVE"];
 export const STOCK_LOCATION_TYPES: readonly StockLocationType[] = [
   "WAREHOUSE",
   "VAN",
@@ -119,3 +125,78 @@ export const NOTIFICATION_TYPES: readonly NotificationType[] = [
 ];
 export const TREND_DIRECTIONS: readonly TrendDirection[] = ["UP", "DOWN", "FLAT"];
 export const PLATFORMS: readonly Platform[] = ["WEB", "MOBILE"];
+export const SETTING_VALUE_TYPES: readonly SettingValueType[] = [
+  "STRING",
+  "INTEGER",
+  "BOOLEAN",
+  "ENUM",
+  "URL",
+  "JSON",
+];
+/**
+ * Urutan di sini BUKAN urutan tampilan — urutan grup ditetapkan server lewat
+ * `GET /system-settings` supaya setiap klien memajangnya sama. Yang dipakai klien
+ * hanya keanggotaannya (validasi boundary) dan pemetaan judul grup.
+ */
+export const SETTING_CATEGORIES: readonly SettingCategory[] = [
+  "UMKM_INFO",
+  "DEFAULT_VALUES",
+  "OPERATIONAL",
+  "GENERAL",
+];
+
+/**
+ * Jenis laporan yang bisa diekspor (UC-O-26 §19) — MIRROR CHECK constraint
+ * `reporting.report_exports.report_type`.
+ *
+ * Urutan di sini ADALAH urutan pilihan di layar: yang paling sering diminta lebih dulu.
+ * Berbeda dari `SETTING_CATEGORIES` yang urutan tampilannya ditetapkan server, daftar ini
+ * memang tak punya sisi server yang mengurutkannya — jenisnya tetap dan diketahui klien.
+ */
+export const REPORT_TYPES: readonly ReportType[] = [
+  "SALES",
+  "RECEIVABLE_AGING",
+  "STOCK",
+  "OPERATIONAL_ACTIVITY",
+  "FOC",
+  "SALES_PERFORMANCE",
+  "TRIP_CLOSURE",
+];
+
+export const REPORT_FORMATS: readonly ReportFormat[] = ["XLSX", "PDF"];
+
+export const REPORT_EXPORT_STATUSES: readonly ReportExportStatus[] = [
+  "PENDING",
+  "RUNNING",
+  "SUCCEEDED",
+  "FAILED",
+];
+
+export const AUDIT_ACTIONS: readonly AuditAction[] = [
+  "CREATE",
+  "UPDATE",
+  "DELETE",
+  "APPROVE",
+  "REJECT",
+];
+
+/**
+ * Nilai `entityType` yang PUNYA penulis hari ini — dipakai untuk label & dropdown saringan,
+ * BUKAN untuk memvalidasi respons.
+ *
+ * Isinya nama TABEL, bukan nama kelas, sebab itulah yang ditulis backend. Daftar ini boleh
+ * tertinggal dari kenyataan: penulis baru bisa lahir kapan saja, dan layar yang menolak
+ * nilai di luar daftar akan jatuh seluruhnya pada entitas keenam. Nilai tak dikenal
+ * ditampilkan apa adanya.
+ */
+export const AUDIT_ENTITY_TYPES: readonly string[] = [
+  "outlets",
+  "price_codes",
+  "products",
+  "users",
+  "receipts",
+  "system_settings",
+  // Nama tabel JOIN, bukan "roles": yang berubah memang barisnya di role_permissions,
+  // sedangkan baris `roles` tak tersentuh sama sekali oleh PUT /roles/{id}/permissions.
+  "role_permissions",
+];

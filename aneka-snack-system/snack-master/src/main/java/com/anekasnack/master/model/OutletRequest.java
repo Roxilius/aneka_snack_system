@@ -14,7 +14,7 @@ import java.util.UUID;
 
 /**
  * Request POST/PUT /outlets (API_CONTRACT §4.5).
- * Status tidak dikirim klien: sales → PENDING_APPROVAL, owner → ACTIVE.
+ * Status tidak dikirim klien — server selalu menetapkan {@code ACTIVE}.
  *
  * <p>Batas panjang MENGIKUTI DDL V001 dan sebelumnya tidak ada sama sekali. Tanpanya
  * nilai kelewat panjang lolos Bean Validation lalu menabrak constraint kolom di
@@ -26,6 +26,29 @@ import java.util.UUID;
  * presisi hanya akan dibulatkan diam-diam oleh DB.</p>
  */
 public record OutletRequest(
+        /**
+         * Id dari KLIEN (pola J8) — OPSIONAL, hanya dihormati pada POST; PUT mengabaikannya.
+         *
+         * <p>Perangkat sales menyuplai UUID v4-nya sendiri supaya outlet yang baru
+         * didaftarkan offline bisa langsung dikunjungi di menit berikutnya: dokumen
+         * kunjungan harus menunjuk sebuah id, dan id yang baru lahir di server belum ada di
+         * perangkat yang sedang tanpa sinyal. Bentrok dibalas 409 {@code DUPLICATE_RESOURCE}.</p>
+         *
+         * <p>Berbeda dari {@code docNo} pada dokumen penjualan, yang tetap milik server:
+         * nomor dokumen adalah deret berurut yang akan bertabrakan bila dua perangkat
+         * offline bersamaan. Id acak tidak punya masalah itu.</p>
+         */
+        UUID id,
+        /**
+         * Trip yang sedang berjalan saat outlet ini didaftarkan — OPSIONAL, hanya dari
+         * mobile, dan hanya berarti pada POST.
+         *
+         * <p>Bila terisi dan tripnya benar-benar {@code IN_PROGRESS}, outlet disisipkan
+         * sebagai perhentian TERAKHIR pada rute trip itu sehingga langsung muncul di
+         * Rencana kunjungan. Trip yang tidak ditemukan atau belum berjalan diabaikan
+         * diam-diam — outletnya tetap sah tercatat.</p>
+         */
+        UUID tripId,
         @Size(max = 20) String code,
         @NotBlank @Size(max = 200) String name,
         @NotBlank String address,

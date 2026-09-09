@@ -72,12 +72,20 @@ INSERT INTO master.routes (name, description) VALUES
   ('Rute Sumbar', 'Padang - Bukittinggi - Payakumbuh, ~5 hari');
 
 -- Price codes di-seed SEBELUM outlets: outlet menunjuk price code, bukan sebaliknya.
+--
+-- 'Walk-In' (26 Agu 2026) BUKAN golongan pelanggan seperti dua di atasnya: ia dikenali
+-- SERVER dari kodenya untuk menghargai penjualan langsung di depan van, yang tak punya
+-- outlet sama sekali sehingga tak punya price code untuk ditanyakan. Sengaja tanpa kolom
+-- penanda — konsekuensinya diterima sadar: ia ikut muncul sebagai pilihan biasa di layar
+-- price code dan di dropdown outlet, dan bila owner menghapus/menonaktifkannya penjualan
+-- van jatuh ke products.base_price (dicatat log WARN, bukan menggagalkan penjualan).
 INSERT INTO master.price_codes (code, name, description) VALUES
   ('A', 'Harga Grosir', 'Toko yang mengambil dalam jumlah besar — di bawah harga dasar'),
-  ('B', 'Harga Eceran', 'Kios & warung yang menjual satuan — di atas harga dasar');
+  ('B', 'Harga Eceran', 'Kios & warung yang menjual satuan — di atas harga dasar'),
+  ('Walk-In', 'Harga Walk-in', 'Penjualan langsung ke pembeli perorangan di depan van');
 
-INSERT INTO master.outlets (name, address, city, province_id, price_code_id, status, created_by_user_id, approved_at, approved_by_user_id)
-SELECT v.name, v.address, v.city, p.id, pc.id, 'ACTIVE', u.id, NOW(), u.id
+INSERT INTO master.outlets (name, address, city, province_id, price_code_id, status, created_by_user_id)
+SELECT v.name, v.address, v.city, p.id, pc.id, 'ACTIVE', u.id
 FROM (VALUES
   ('Toko Sumber Rejeki',   'Jl. Cut Nyak Dien No. 12',  'Banda Aceh',    'Aceh',           'A'),
   ('Toko Berkah Jaya',     'Jl. Merdeka No. 45',        'Lhokseumawe',   'Aceh',           'B'),
@@ -113,6 +121,10 @@ WHERE r.name = 'Rute Aceh';
 -- products.base_price benar-benar terlihat begitu database di-seed:
 --   A (grosir, di bawah dasar) : KSB-100G, KKL-100G   → RDK-100G pakai dasar
 --   B (eceran, di atas dasar)  : KKL-100G, RDK-100G   → KSB-100G pakai dasar
+--   Walk-In (paling mahal)     : KSB-100G, KKL-100G   → RDK-100G pakai dasar
+--
+-- Walk-In pun sengaja tidak lengkap dengan alasan yang sama: jalur fallback §4.6 aturan 2
+-- berlaku untuk penjualan di van juga, dan yang tak pernah terlihat tak pernah teruji.
 -- ---------------------------------------------------------------------
 INSERT INTO master.price_code_items (price_code_id, product_id, price)
 SELECT pc.id, p.id, v.price
@@ -120,7 +132,9 @@ FROM (VALUES
   ('A', 'KSB-100G', 11000::BIGINT),
   ('A', 'KKL-100G',  9000::BIGINT),
   ('B', 'KKL-100G', 11500::BIGINT),
-  ('B', 'RDK-100G', 27500::BIGINT)
+  ('B', 'RDK-100G', 27500::BIGINT),
+  ('Walk-In', 'KSB-100G', 13000::BIGINT),
+  ('Walk-In', 'KKL-100G', 12500::BIGINT)
 ) AS v(code, sku, price)
 JOIN master.price_codes pc ON pc.code = v.code
 JOIN master.products p ON p.sku = v.sku;

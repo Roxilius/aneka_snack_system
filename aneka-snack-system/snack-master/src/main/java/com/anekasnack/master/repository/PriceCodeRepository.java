@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -36,4 +37,18 @@ public interface PriceCodeRepository extends JpaRepository<PriceCode, UUID> {
                    or lower(pc.name) like :pattern)
             """)
     Page<PriceCode> search(@Param("pattern") String pattern, Pageable pageable);
+
+    /**
+     * Seluruh golongan harga AKTIF, terurut kode — bahan {@code PriceClient} untuk muatan
+     * {@code /sync/pull} (dropdown form outlet baru, UC-S-05).
+     *
+     * <p>Tanpa paginasi: jumlahnya segelintir, dan perangkat lapangan membutuhkan seluruh
+     * pilihannya sekaligus supaya form bisa diisi tanpa jaringan. Urutan ditetapkan di sini
+     * agar dua perangkat memajang daftar yang sama.</p>
+     *
+     * <p>{@code @SQLRestriction} pada entity sudah menyaring yang ter-soft-delete; yang
+     * perlu ditulis di sini hanya {@code isActive}.</p>
+     */
+    @Query("select pc from PriceCode pc where pc.active = true order by pc.code asc")
+    List<PriceCode> findAllActive();
 }

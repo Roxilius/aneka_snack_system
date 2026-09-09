@@ -21,11 +21,12 @@ import java.util.UUID;
 /**
  * Penutup kunjungan + pencatat barang gratis (API_CONTRACT §10.A.1).
  *
- * <p><b>Izinnya BERCABANG menurut konteks</b>, dan anotasi hanya bisa menyatakan
- * gabungannya: {@code activity:create} untuk kunjungan outlet, {@code walk_in_sale:create}
- * untuk walk-in. Pembatasan yang sebenarnya berdiri di service — pemegang salah satu izin
- * saja tetap tidak bisa menutup kunjungan yang bukan miliknya, sebab kunjungan dan trip
- * milik orang lain tidak diakui ada ({@code VisitGuard}).</p>
+ * <p><b>Izinnya TUNGGAL sejak 26 Agu 2026</b>: {@code activity:create}. Sebelumnya ia
+ * bercabang menurut {@code context} — {@code walk_in_sale:create} untuk walk-in — dan cabang
+ * itu ikut hilang bersama field-nya: yang ditutup endpoint ini selalu sebuah KUNJUNGAN, dan
+ * penjualan di depan van kini salah satu bentuknya. Pembatasan yang sebenarnya tetap berdiri
+ * di service — pemegang izin itu pun tidak bisa menutup kunjungan yang bukan miliknya, sebab
+ * kunjungan dan trip milik orang lain tidak diakui ada ({@code VisitGuard}).</p>
  *
  * <p><b>Tidak ada POST untuk {@code /foc-transactions}.</b> FOC hanya lahir dari sini, dan
  * itu disengaja: barang gratis selalu berasal dari sebuah kunjungan, jadi pintu masuk yang
@@ -51,13 +52,13 @@ public class CheckoutController {
      */
     @PostMapping
     @Idempotent
-    @PreAuthorize("hasAuthority('activity:create') or hasAuthority('walk_in_sale:create')")
+    @PreAuthorize("hasAuthority('activity:create')")
     public ApiResponse<CheckoutResponse> checkout(@Valid @RequestBody CheckoutRequest request,
                                                   Authentication authentication,
                                                   HttpServletRequest http) {
         UUID salesUserId = UUID.fromString(authentication.getName());
-        log.info("Checkout request: context={}, activity={}, foc={}",
-                request.context(), request.activityId(),
+        log.info("Checkout request: activity={}, foc={}",
+                request.activityId(),
                 request.foc() == null || request.foc().items() == null
                         ? 0 : request.foc().items().size());
         return ApiResponse.ok(checkoutService.checkout(request, salesUserId),

@@ -8,6 +8,7 @@ import type {
   Invoice,
   Outlet,
   PriceCodeItem,
+  PriceCodeOption,
   Product,
   Receivable,
 } from "./domain";
@@ -44,6 +45,18 @@ export type SyncPriceCodeItem = Pick<PriceCodeItem, "priceCodeId" | "productId" 
 export type SyncInvoice = Omit<Invoice, "outletName" | "items"> &
   Required<Pick<Invoice, "paidAmount" | "outstandingAmount">>;
 
+/**
+ * Provinsi di muatan sinkron — id dan NAMA saja.
+ *
+ * Sengaja lebih ramping dari `Province` (yang membawa kode wilayah BPS): tak satu pun
+ * layar mobile membaca kodenya, dan field yang dikirim tanpa ada yang membacanya hanya
+ * memperbesar paket di jaringan lapangan. Pola yang sama dengan `SyncPriceCodeItem`.
+ */
+export interface SyncProvince {
+  id: UUID;
+  name: string;
+}
+
 export interface SyncActiveTrip {
   id: UUID;
   routeId: UUID;
@@ -56,6 +69,34 @@ export interface SyncPullResponse {
   /** `priceCodeId` di tiap outlet adalah kunci masuk ke `priceCodeItems` (§4.6). */
   outletsAssigned: Outlet[];
   priceCodeItems: SyncPriceCodeItem[];
+  /**
+   * Price code yang menghargai penjualan WALK-IN; `null` bila memang tak ada (26 Agu 2026).
+   *
+   * Perangkat meresolusi harga sendiri saat offline (`createPriceResolver`), dan resolver itu
+   * bertanya memakai `priceCodeId`. Penanda price code walk-in di server adalah KODE-nya, dan
+   * kode tidak ikut terkirim — jadi tanpa field ini perangkat memegang harganya tetapi tidak
+   * tahu yang mana miliknya. `null` diterjemahkan sebagai `product.basePrice`, jawaban yang
+   * sama dengan yang diberikan server (§4.6 aturan 3).
+   */
+  walkInPriceCodeId: UUID | null;
+  /**
+   * Seluruh provinsi aktif — isian WAJIB form outlet baru (UC-S-05, 2 Sep 2026).
+   *
+   * Ikut muatan sinkron dan bukan endpoint tersendiri karena `provinceId` NOT NULL di
+   * master maupun di cache SQLite, sementara form itu dipakai justru di daerah tanpa
+   * jaringan. Daftar yang hanya bisa diambil online membuat satu-satunya isian yang tak
+   * bisa ditebak sales menjadi isian yang mengunci seluruh formnya.
+   */
+  provinces: SyncProvince[];
+  /**
+   * Golongan harga aktif beserta NAMANYA — pilihan opsional pada form outlet baru.
+   *
+   * Namanya sengaja bukan `priceCodes`: `priceCodeItems` di atas adalah daftar HARGA yang
+   * sudah diratakan per (golongan, produk), yang ini daftar LABEL untuk dipilih orang. Dua
+   * field bernama mirip di satu payload pasti tertukar suatu hari, dan yang tertukar di
+   * sini adalah harga.
+   */
+  priceCodeOptions: PriceCodeOption[];
   activeTrip: SyncActiveTrip | null;
   outstandingInvoices: SyncInvoice[];
   receivables: Receivable[];
@@ -87,6 +128,58 @@ export interface SyncVisitDocuments {
    * akan menagihnya lagi ke toko yang sudah membayar.
    */
   receipts: SyncVisitReceipt[];
+  /**
+   * Barang gratis yang diserahkan pada trip berjalan (24 Agu 2026, bersama `POST /checkout`).
+   *
+   * Sempat TERTINGGAL dari tipe ini walau skema zod-nya sudah memuatnya sejak hari itu, dan
+   * gejalanya cuma satu: fixture mock tak bisa mengisinya, sehingga `mock/sync.test.ts` merah
+   * sejak saat itu. Ia ikut dengan alasan yang sama seperti slip & kuitansi — riwayat
+   * kunjungan di perangkat harus selamat dari ganti HP; yang hilang bila ia absen bukan angka
+   * melainkan JAWABAN atas "contoh yang kemarin itu berapa", dan pemberian kedua atas hal
+   * yang sama tak punya penahan.
+   */
+  foc: SyncVisitFoc[];
+  /**
+   * Tukar barang pada trip berjalan (29 Agu 2026, bersama `POST /swaps`).
+   *
+   * Ikut dengan alasan yang sama seperti keempat saudaranya — riwayat kunjungan di perangkat
+   * harus selamat dari ganti HP. Yang hilang bila ia absen bukan angka (swap tak menggeser
+   * satu rupiah pun) melainkan BUKTI: pemilik toko yang bertanya "yang rusak minggu lalu jadi
+   * diganti tidak" hanya bisa dijawab dari perangkat yang kebetulan mencatatnya, dan fotonya
+   * ikut hilang bersamanya.
+   */
+  swaps: SyncVisitSwap[];
+}
+
+/**
+ * Satu penukaran barang sebagaimana KANTOR mengetahuinya.
+ *
+ * <b>Tanpa `docNo` dan tanpa field keadaan.</b> Swap tak masuk deret nomor mana pun (§10.B) —
+ * yang menamainya di layar adalah slip asalnya — dan ia TUNTAS SEKETIKA: barangnya sudah
+ * dibayar, jadi begitu ditukar ia milik outlet.
+ */
+export interface SyncVisitSwap {
+  id: UUID;
+  quotationId: UUID;
+  /** `null` bila slipnya sudah tak ada — nomor karangan tak cocok dengan apa pun di kantor. */
+  quotationDocNo?: string | null;
+  activityId?: UUID | null;
+  outletId?: UUID | null;
+  tripId?: UUID | null;
+  notes?: string | null;
+  createdAt?: ISODateString | null;
+  createdTz: string;
+  items: SyncVisitSwapLine[];
+  /** Selalu berisi minimal satu — foto wajib sejak endpointnya lahir. */
+  photoUrls: string[];
+}
+
+/** Baris tukar: satu produk, dua arah. Yang keluar van selalu `GOOD`. */
+export interface SyncVisitSwapLine {
+  productId: UUID;
+  qty: number;
+  /** Kondisi barang yang MASUK van — teks, seperti status slip. */
+  returnedCondition: string;
 }
 
 /**
@@ -101,6 +194,13 @@ export interface SyncVisitQuotation {
   activityId?: UUID | null;
   outletId?: UUID | null;
   tripId?: UUID | null;
+  /**
+   * Tagihan yang lahir dari slip ini; `null` pada konsinyasi yang belum di-balance.
+   *
+   * Dipakai pembayaran WALK-IN untuk menemukan tagihan penjualan INI — tagihan walk-in
+   * ber-`outletId` null, jadi tak ada sisi kedua yang bisa mencocokkannya.
+   */
+  invoiceId?: UUID | null;
   status: string;
   isReturned: boolean;
   subtotal: Rupiah;
@@ -171,7 +271,34 @@ export interface SyncVisitReceipt {
 
 export interface SyncVisitReceiptAllocation {
   invoiceId: UUID;
+  /** Nomor tagihannya; `null` bila tagihan itu sudah tak ada untuk disebut. */
+  invoiceDocNo?: string | null;
   allocatedAmount: Rupiah;
+}
+
+/**
+ * Barang gratis yang diserahkan pada trip berjalan (§10.A.1).
+ *
+ * `totalValue` adalah nilai INFORMASI, bukan pendapatan (§8.4b, §14.1) — layar mobile memang
+ * tidak memajangnya sama sekali. Ia dikirim supaya pembaca lain tak menghitungnya ulang dari
+ * harga katalog HARI INI: harga dasar berubah, dokumen yang sudah terbit tidak.
+ */
+export interface SyncVisitFoc {
+  id: UUID;
+  /** Kosong pada FOC yang lahir offline — deret nomornya milik server. */
+  docNo: string;
+  activityId?: UUID | null;
+  /** `null` pada FOC walk-in — dipaksa CHECK `foc_walk_in_or_outlet`. */
+  outletId?: UUID | null;
+  tripId?: UUID | null;
+  isWalkIn: boolean;
+  reason: string;
+  totalValue: Rupiah;
+  notes?: string | null;
+  givenAt?: ISODateString | null;
+  createdTz: string;
+  items: SyncVisitLine[];
+  photoUrls: string[];
 }
 
 /** Query incremental sync (opsional). */

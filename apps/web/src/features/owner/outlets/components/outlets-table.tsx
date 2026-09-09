@@ -39,14 +39,12 @@ export function OutletsTable({
   query,
   permissions,
   canCreate,
-  onApprove,
   onDelete,
 }: {
   outlets: Outlet[];
   query: OutletQuery;
   permissions: OutletRowPermissions;
   canCreate: boolean;
-  onApprove: (outlet: Outlet) => void;
   onDelete: (outlet: Outlet) => void;
 }) {
   if (outlets.length === 0) return <EmptyState query={query} canCreate={canCreate} />;
@@ -56,7 +54,6 @@ export function OutletsTable({
       outlet={outlet}
       query={query}
       permissions={permissions}
-      onApprove={onApprove}
       onDelete={onDelete}
     />
   );
@@ -201,13 +198,11 @@ function PriceCodeLabel({ outlet }: { outlet: Outlet }) {
 }
 
 const STATUS_LABEL: Record<OutletStatus, string> = {
-  PENDING_APPROVAL: "Menunggu",
   ACTIVE: "Aktif",
   INACTIVE: "Nonaktif",
 };
 
 const STATUS_VARIANT = {
-  PENDING_APPROVAL: "warning",
   ACTIVE: "success",
   INACTIVE: "muted",
 } as const;
@@ -238,9 +233,7 @@ function EmptyState({ query, canCreate }: { query: OutletQuery; canCreate: boole
         <>
           <p className="text-sm font-medium">Tidak ada outlet yang cocok</p>
           <p className="max-w-sm text-sm text-muted-foreground">
-            {query.status === "pending"
-              ? "Tidak ada outlet yang menunggu persetujuan saat ini."
-              : "Coba ubah kata kunci, pilih provinsi lain, atau lihat tab Semua."}
+            Coba ubah kata kunci, pilih provinsi lain, atau lihat tab Semua.
           </p>
           <Button variant="outline" size="sm" asChild>
             <Link href="/owner/outlets">Bersihkan filter</Link>

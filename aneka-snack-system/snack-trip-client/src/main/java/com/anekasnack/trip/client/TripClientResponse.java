@@ -26,6 +26,17 @@ import java.util.UUID;
  *                      {@code LocalDateTime}: kolomnya menyimpan jam dinding UTC, dan
  *                      bentuk yang membawa momennya sendiri tidak bisa salah ditafsirkan
  *                      pemanggil yang menghitung batas harinya di WIB.
+ * @param actualEndAt   momen trip BENAR-BENAR ditutup — {@code null} selama ia belum
+ *                      {@code CLOSED}. Ditambahkan 1 Sep 2026 untuk monitor trip (UC-O-18b,
+ *                      §14.6): layar itu melayani KETIGA status, dan pada trip yang sudah
+ *                      selesai pertanyaannya berubah dari "di mana sales sekarang" menjadi
+ *                      "sampai kapan perjalanan ini berlangsung". Tanpa pasangan untuk
+ *                      {@code actualStartAt}, monitor hanya bisa menyebut jam berangkat lalu
+ *                      diam — dan diamnya terbaca sebagai trip yang masih berjalan, persis
+ *                      kebalikan dari keadaannya. Sengaja BUKAN disimpulkan dari
+ *                      {@code status = CLOSED}: status menyebut BAHWA ia selesai, bukan
+ *                      KAPAN, dan jam penutupan yang dikarang dari waktu baca adalah angka
+ *                      yang berubah setiap kali halaman disegarkan.
  */
 public record TripClientResponse(
         UUID id,
@@ -35,6 +46,7 @@ public record TripClientResponse(
         String status,
         LocalDate plannedStartDate,
         LocalDate plannedEndDate,
-        Instant actualStartAt
+        Instant actualStartAt,
+        Instant actualEndAt
 ) {
 }

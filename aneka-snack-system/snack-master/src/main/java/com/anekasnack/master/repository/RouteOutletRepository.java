@@ -8,6 +8,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface RouteOutletRepository extends JpaRepository<RouteOutlet, UUID> {
@@ -79,6 +80,31 @@ public interface RouteOutletRepository extends JpaRepository<RouteOutlet, UUID> 
             where ro.outlet.id = :outletId and ro.route.deletedAt is null
             """)
     List<UUID> findRouteIdsByOutletId(@Param("outletId") UUID outletId);
+
+    /**
+     * Urutan perhentian TERAKHIR sebuah rute — dipakai saat outlet yang baru didaftarkan
+     * sales disisipkan ke rute trip yang sedang berjalan (UC-S-05).
+     *
+     * <p>{@code Optional} kosong berarti rutenya belum punya perhentian sama sekali; yang
+     * memutuskan bahwa itu berarti mulai dari 1 adalah pemanggilnya. {@code max()} atas
+     * himpunan kosong mengembalikan {@code null}, bukan nol — dan nol yang disimpulkan di
+     * dalam query ini akan menyembunyikan perbedaan antara "rute kosong" dan "rute yang
+     * perhentian pertamanya bernomor 0".</p>
+     */
+    @Query("select max(ro.sequenceOrder) from RouteOutlet ro where ro.route.id = :routeId")
+    Optional<Integer> maxSequenceOrderByRouteId(@Param("routeId") UUID routeId);
+
+    /**
+     * Outlet mana saja dari sekelompok id yang masih jadi anggota sebuah rute — bahan guard
+     * "outlet yang sedang dikunjungi tak boleh dikeluarkan dari rute"
+     * ({@code RouteServiceImpl.replaceAssignments}).
+     */
+    @Query("""
+            select ro.outlet.id from RouteOutlet ro
+            where ro.route.id = :routeId and ro.outlet.id in :outletIds
+            """)
+    List<UUID> findOutletIdsByRouteIdAndOutletIdIn(@Param("routeId") UUID routeId,
+                                                   @Param("outletIds") Collection<UUID> outletIds);
 
     /** Bulk delete satu statement — dipakai pola replace saat assign ulang. */
     @Modifying

@@ -12,10 +12,11 @@ import type { OutletFormValues } from "./types";
 /**
  * Hasil Server Action outlet.
  *
- * `code` ikut dibawa — bukan hanya pesan — karena dialog Setujui perlu MEMBEDAKAN
- * "outlet ini sudah pernah disetujui" (`OUTLET_NOT_PENDING`, 422; owner cukup menutup
- * dialog dan menyegarkan daftar) dari kegagalan lain yang layak dicoba ulang.
- * Mencocokkan string pesan untuk itu akan pecah begitu backend memperhalus kalimatnya.
+ * `code` ikut dibawa — bukan hanya pesan — karena dialog Hapus perlu MEMBEDAKAN penolakan
+ * yang bisa diselesaikan pengguna (`OUTLET_HAS_OUTSTANDING_RECEIVABLE` menuntut tagihan
+ * dilunasi, `OUTLET_HAS_ACTIVE_TRIP` menunggu tripnya ditutup) dari kegagalan lain yang
+ * layak dicoba ulang. Mencocokkan string pesan untuk itu akan pecah begitu backend
+ * memperhalus kalimatnya.
  */
 export type ActionResult =
   | { ok: true; outlet?: Outlet }
@@ -49,22 +50,6 @@ export async function updateOutletAction(
   values: OutletFormValues,
 ): Promise<ActionResult> {
   const res = await serverApiSend<Outlet>(`/api/outlets/${id}`, "PUT", toSubmitValues(values));
-  if (!res.success) return failureOf(res);
-  revalidate();
-  return { ok: true, outlet: res.data ?? undefined };
-}
-
-/**
- * Setujui outlet. `notes` opsional — backend menyimpannya ke `approval_notes` TANPA
- * syarat, jadi menyetujui tanpa catatan memang mengosongkan catatan lama.
- */
-export async function approveOutletAction(id: string, notes: string): Promise<ActionResult> {
-  const trimmed = notes.trim();
-  const res = await serverApiSend<Outlet>(
-    `/api/outlets/${id}/approve`,
-    "POST",
-    trimmed ? { notes: trimmed } : {},
-  );
   if (!res.success) return failureOf(res);
   revalidate();
   return { ok: true, outlet: res.data ?? undefined };

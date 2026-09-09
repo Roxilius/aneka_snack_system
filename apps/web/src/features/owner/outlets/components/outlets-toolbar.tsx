@@ -18,12 +18,11 @@ import {
 } from "../params";
 
 /**
- * "Menunggu" ditaruh tepat setelah "Semua" — bukan di ujung — karena itulah tab yang
- * paling sering dituju owner, dan di ponsel deretan ini bisa tergulir mendatar.
+ * Tab "Menunggu" DICABUT 2 Sep 2026 bersama alur persetujuan outlet — ia dulu tab yang
+ * paling sering dituju owner, dan sekarang antreannya selamanya kosong.
  */
 const STATUS_TABS: { value: OutletStatusFilter; label: string }[] = [
   { value: "all", label: "Semua" },
-  { value: "pending", label: "Menunggu" },
   { value: "active", label: "Aktif" },
   { value: "inactive", label: "Nonaktif" },
 ];

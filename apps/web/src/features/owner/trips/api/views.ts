@@ -17,6 +17,7 @@ import type {
   StockTitip,
   Trip,
   TripDetail,
+  TripMonitor,
   User,
   VanLoading,
 } from "@anekasnack/types";
@@ -35,6 +36,7 @@ import {
   stockLocationListSchema,
   stockTitipSchema,
   tripDetailSchema,
+  tripMonitorSchema,
   tripSchema,
   userSchema,
   vanLoadingSchema,
@@ -70,6 +72,24 @@ export async function listTripsView(query: TripQuery): Promise<ApiResult<PageRes
 /** Satu trip BESERTA ringkasan berjalannya — sumber header & kartu KPI detail. */
 export async function getTripView(id: string): Promise<ApiResult<TripDetail>> {
   return serverApiGet<TripDetail>(`/api/trips/${id}`, tripDetailSchema);
+}
+
+/**
+ * Bundel pemantauan satu trip berjalan (UC-O-18b) — SATU round-trip.
+ *
+ * **Path-nya `/api/monitoring/trips/{id}`, BUKAN `/api/trips/{id}/...`**, dan itu bukan
+ * salah ketik: controllernya hidup di `snack-reporting` (modul yang merakit peta, lini
+ * masa, dan rekapnya dari beberapa modul sekaligus), bukan di `snack-trip`. Pembaca
+ * berikutnya akan mencarinya di bawah `/trips` dan tidak menemukannya — karena itu
+ * catatan ini ada di sini.
+ *
+ * Satu panggilan, bukan enam slot ber-Suspense seperti halaman detail: layar ini
+ * menyegar SENDIRI tiap 30 detik, dan enam sumber yang disegarkan terpisah akan
+ * memajang peta, rekap, dan lini masa dari tiga potret waktu yang berbeda — persis
+ * kegagalan yang `serverTime` dipasang untuk mencegahnya.
+ */
+export async function getTripMonitorView(tripId: string): Promise<ApiResult<TripMonitor>> {
+  return serverApiGet<TripMonitor>(`/api/monitoring/trips/${tripId}`, tripMonitorSchema);
 }
 
 /**

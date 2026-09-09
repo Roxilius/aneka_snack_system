@@ -32,6 +32,16 @@ export const fileKindSchema = z.enum([
    */
   "QUOTATION",
   "BALANCE",
+  /*
+   * Logo UMKM (§18, UC-O-25, 3 Sep 2026) — satu-satunya jenis yang BUKAN bukti lapangan,
+   * dan satu-satunya yang key-nya tanpa segmen trip.
+   *
+   * Ia lahir karena tanpanya `umkm_logo_url` tak punya sumber sama sekali: seluruh jalur
+   * unggah berlingkup trip, sehingga owner hanya bisa menempelkan alamat dari server di
+   * luar sistem — yang isinya bisa berubah kapan saja, tersimpan permanen, dan TERCETAK di
+   * kepala struk.
+   */
+  "BRANDING",
 ]);
 export type FileKind = z.infer<typeof fileKindSchema>;
 
@@ -40,8 +50,12 @@ export const filePresignRequestSchema = z.object({
   /**
    * Ikut ke dalam key DAN dicocokkan server saat URL-nya dikirim balik bersama dokumen —
    * itulah yang membuat bukti milik trip lain tidak bisa ditempelkan ke dokumen ini.
+   *
+   * **Wajib KOSONG untuk `BRANDING`**, dan wajib ADA untuk yang lain. Server menolak
+   * keduanya bila terbalik: satu jenis dengan dua bentuk key akan menerbitkan berkas yang
+   * kemudian ditolak validasinya sendiri.
    */
-  tripId: uuidSchema,
+  tripId: uuidSchema.optional(),
   /**
    * Satu entri per berkas; jumlahnya menentukan berapa izin yang terbit. Batas 10 adalah
    * pagar kewajaran, bukan batas teknis: satu dokumen bukti lapangan tak pernah membawa

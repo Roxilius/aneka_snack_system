@@ -56,6 +56,17 @@ public class ActivityStockReturn {
     @Column(name = "notes")
     private String notes;
 
+    /**
+     * Dibatalkan bersama kunjungannya (§7.4). Barisnya TIDAK dihapus: gerakan stok
+     * pembaliknya menunjuk kejadian yang harus tetap bisa dibaca kembali, dan riwayat yang
+     * barisnya lenyap membuat opname menemukan selisih tanpa dokumen yang menjelaskannya.
+     */
+    @Column(name = "canceled_at")
+    private LocalDateTime canceledAt;
+
+    @Column(name = "cancel_reason")
+    private String cancelReason;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

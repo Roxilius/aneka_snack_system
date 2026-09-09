@@ -7,6 +7,7 @@ import {
   outboxDao,
   quotationsDao,
   receiptsDao,
+  swapsDao,
   visitBalancesDao,
   stockBalancesDao,
   syncMetaDao,
@@ -359,7 +360,11 @@ function bacaReturnItems(nilai: unknown): BalanceTerkirim["returnItems"] {
  * slip yang lahir di kunjungan lain — kerap dari trip berbeda — dan slip itu sudah ditandai
  * diretur sehingga `openQuery()` tak memuatnya.
  */
-export function useVisitDocs(activityId: string): DokumenKunjungan {
+export function useVisitDocs(
+  activityId: string,
+  /** Outlet pemilik kunjungan — penentu `adaSlipUntukSwap`; `null` pada rantai walk-in. */
+  outletId: string | null = null,
+): DokumenKunjungan {
   const sejak = useMemo(
     () => new Date(Date.now() - UMUR_ENTRI_HARI * 24 * 60 * 60 * 1000).toISOString(),
     [],
@@ -378,6 +383,12 @@ export function useVisitDocs(activityId: string): DokumenKunjungan {
    */
   const { data: receiptRows } = useLiveQuery(receiptsDao.allQuery());
   // `deps: [sejak]` WAJIB — lihat catatan di `outboxDao.sinceQuery`.
+  /*
+   * Penukaran kunjungan ini — yang lahir di perangkat maupun yang datang dari server;
+   * tabelnya satu, dan keduanya berbagi id (J8). Keadaan antreannya dibaca dari outbox
+   * di dalam perakit, bukan dari barisnya.
+   */
+  const { data: swapRows } = useLiveQuery(swapsDao.allQuery());
   const { data: outboxRows } = useLiveQuery(outboxDao.sinceQuery(sejak), [sejak]);
 
   return useMemo(
@@ -397,8 +408,10 @@ export function useVisitDocs(activityId: string): DokumenKunjungan {
           macet: false,
         })),
         receiptsDao.toDomain(receiptRows),
+        swapsDao.toDomain(swapRows),
+        outletId,
       ),
-    [activityId, quotationRows, outboxRows, balanceRows, receiptRows],
+    [activityId, quotationRows, outboxRows, balanceRows, receiptRows, swapRows, outletId],
   );
 }
 

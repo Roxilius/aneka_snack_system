@@ -37,7 +37,8 @@ export type CheckoutDeps = CreateQuotationDeps;
 
 export interface CheckoutInput {
   activityId: string;
-  outletId: string;
+  /** `null` = menutup penjualan WALK-IN, yang memang tak menempel pada toko mana pun. */
+  outletId: string | null;
   /** Kosong / tak disebut = checkout tanpa barang gratis, dan itu bentuk yang paling lazim. */
   focItems?: { productId: string; qty: number }[];
   focReason?: FocReason;
@@ -49,7 +50,6 @@ export interface CheckoutInput {
 /** Nama Indonesia tiap field payload — lihat `core/validation.ts`. */
 const LABEL_FIELD: PetaLabelField = {
   activityId: "Kunjungan",
-  walkInTripId: "Trip berjalan",
   "foc.id": "Barang gratis",
   "foc.items": "Barang gratis",
   "foc.items.qty": "Jumlah barang gratis",
@@ -75,11 +75,33 @@ export function checkout(deps: CheckoutDeps, input: CheckoutInput): FocTransacti
   if (!visit) {
     throw new FieldMutationError("Kunjungan tidak ditemukan di perangkat ini.");
   }
-  if (visit.outletId !== input.outletId) {
+  /*
+   * `?? null` di kedua sisi: kunjungan walk-in ber-`outletId` null, dan pembandingan
+   * `undefined !== null` akan menolak justru bentuk yang benar.
+   */
+  if ((visit.outletId ?? null) !== (input.outletId ?? null)) {
     throw new FieldMutationError("Kunjungan ini bukan milik outlet yang disebut.");
   }
   if (visit.status !== "STARTED" || visit.serviceType !== "NORMAL") {
     throw new FieldMutationError("Kunjungan ini sudah ditutup.");
+  }
+  /*
+   * Penjualan WALK-IN tidak boleh ditutup selagi tagihannya belum lunas (W8).
+   *
+   * Pagar di `create-receipt` menuntut setiap kuitansi walk-in melunasi sekaligus — tetapi ia
+   * hanya berlaku pada kuitansi yang BENAR-BENAR dicatat. Yang tak dijaganya adalah penjualan
+   * yang tak pernah dibayar sama sekali: slipnya terbit, barangnya keluar van, lalu sales
+   * menutupnya begitu saja. Yang tertinggal adalah tagihan tanpa outlet — piutang yang
+   * melekat pada TIDAK SIAPA-SIAPA.
+   */
+  if (visit.kind === "WALK_IN") {
+    const belumLunas = cache.listOutstandingWalkInInvoices(input.activityId);
+    const sisa = belumLunas.reduce((total, invoice) => total + (invoice.outstandingAmount ?? 0), 0);
+    if (sisa > 0) {
+      throw new FieldMutationError(
+        "Penjualan di van belum lunas. Terima dulu sisa pembayarannya, baru tutup penjualannya.",
+      );
+    }
   }
 
   const items = input.focItems ?? [];
@@ -129,7 +151,6 @@ export function checkout(deps: CheckoutDeps, input: CheckoutInput): FocTransacti
   const focItems = [...merged].map(([productId, qty]) => ({ productId, qty }));
 
   const payload = {
-    context: "ACTIVITY" as const,
     activityId: input.activityId,
     foc:
       focItems.length === 0
@@ -191,7 +212,9 @@ export function checkout(deps: CheckoutDeps, input: CheckoutInput): FocTransacti
     outletId: input.outletId,
     outletName: null,
     tripId: current.id,
-    isWalkIn: false,
+    // Diturunkan dari kunjungannya, bukan diterima dari layar — aturan yang sama dengan
+    // server, yang membacanya dari `activity.kind` alih-alih dari klaim di badan permintaan.
+    isWalkIn: visit.kind === "WALK_IN",
     recipientName: null,
     reason: payload.foc?.reason ?? "OTHER",
     /*

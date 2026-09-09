@@ -22,6 +22,7 @@ import { Text } from "@/src/shared/ui/Text";
 import {
   useActivity,
   useHasOutstandingInvoice,
+  useHasOutstandingWalkInInvoice,
   useDraft,
   useOpenQuotation,
   useQuotationOfActivity,
@@ -36,6 +37,7 @@ import {
   langkah,
   langkahBerikutnya,
   paramLangkah,
+  ruteHub,
   type VisitState,
   type VisitStepId,
 } from "@/src/shared/lib/visit-flow";
@@ -86,7 +88,15 @@ export function SlipScreen({
   ringkas,
   penyegaran,
 }: {
-  outletId: string;
+  /**
+   * `null` = PENJUALAN di depan van (walk-in, 26 Agu 2026).
+   *
+   * Tiga hal berubah karenanya, dan ketiganya diturunkan dari nilai ini saja: harga datang
+   * dari price code walk-in, pilihan "titipkan / tagihkan" HILANG (walk-in wajib langsung
+   * ditagihkan — barang tak bisa dititipkan kepada orang yang tak akan dikunjungi lagi), dan
+   * identitas pembeli ikut dikirim sebab ia satu-satunya identitas yang dipunyai dokumennya.
+   */
+  outletId: string | null;
   activityId: string;
   /**
    * `true` = langkah RINGKASAN (`?ringkas=1` di URL), bukan state di dalam layar ini.
@@ -134,9 +144,23 @@ export function SlipScreen({
   const riwayat = kunjungan != null && isVisitLocked(kunjungan);
   const openQuotation = riwayat ? slipKunjungan : (slipKunjungan ?? slipTerbukaOutlet);
 
+  const walkIn = !outletId;
   const [qty, setQty] = useState<Record<string, string>>({});
-  const [withInvoice, setWithInvoice] = useState(false);
+  /*
+   * Walk-in lahir SUDAH ber-`withInvoice`, dan pilihannya tidak ditawarkan sama sekali:
+   * barang tak bisa dititipkan kepada pembeli perorangan yang tak akan dikunjungi lagi.
+   * Bakunya di sini, bukan hanya di layar, supaya draf lama yang kebetulan menyimpan `false`
+   * tak menghidupkan kembali bentuk yang ditolak server (`WALK_IN_REQUIRES_INVOICE`).
+   */
+  const [withInvoice, setWithInvoice] = useState(walkIn);
   const [notes, setNotes] = useState("");
+  /**
+   * Identitas pembeli — hanya pada walk-in, tempat ia SATU-SATUNYA identitas yang dipunyai
+   * dokumen. Opsional: pembeli yang lewat sering tak ingin menyebut namanya, dan menahan
+   * penjualan karenanya berarti kehilangan transaksi demi kolom yang tak menagih apa pun.
+   */
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
   /*
    * Foto bukti barang yang diserahkan — OPSIONAL (keputusan pemilik proyek, 24 Agu 2026),
    * dan diambil di langkah RINGKASAN bersama catatannya. Alasannya sama: yang difoto adalah
@@ -156,24 +180,36 @@ export function SlipScreen({
    * paling perlu bisa dibuang pemiliknya.
    */
   const draf = useMemo(
-    () => ({ qty, withInvoice, notes, photoUris }),
-    [qty, withInvoice, notes, photoUris],
+    () => ({ qty, withInvoice, notes, photoUris, customerName, customerPhone }),
+    [qty, withInvoice, notes, photoUris, customerName, customerPhone],
   );
-  const pulihkan = useCallback((payload: unknown) => {
-    if (typeof payload !== "object" || payload === null) return;
-    const isi = payload as {
-      qty?: unknown;
-      withInvoice?: unknown;
-      notes?: unknown;
-      photoUris?: unknown;
-    };
-    if (isi.qty && typeof isi.qty === "object") setQty(isi.qty as Record<string, string>);
-    if (typeof isi.withInvoice === "boolean") setWithInvoice(isi.withInvoice);
-    if (typeof isi.notes === "string") setNotes(isi.notes);
-    if (Array.isArray(isi.photoUris)) {
-      setPhotoUris(isi.photoUris.filter((uri): uri is string => typeof uri === "string"));
-    }
-  }, []);
+  const pulihkan = useCallback(
+    (payload: unknown) => {
+      if (typeof payload !== "object" || payload === null) return;
+      const isi = payload as {
+        qty?: unknown;
+        withInvoice?: unknown;
+        notes?: unknown;
+        photoUris?: unknown;
+        customerName?: unknown;
+        customerPhone?: unknown;
+      };
+      if (isi.qty && typeof isi.qty === "object") setQty(isi.qty as Record<string, string>);
+      /*
+       * Walk-in TIDAK memulihkan `withInvoice` — nilainya dikunci `true`. Draf yang lahir
+       * sebelum penguncian itu (atau dari layar outlet) akan menghidupkan kembali bentuk yang
+       * pasti ditolak server, dan sales tak punya pemilih apa pun untuk membetulkannya.
+       */
+      if (!walkIn && typeof isi.withInvoice === "boolean") setWithInvoice(isi.withInvoice);
+      if (typeof isi.notes === "string") setNotes(isi.notes);
+      if (typeof isi.customerName === "string") setCustomerName(isi.customerName);
+      if (typeof isi.customerPhone === "string") setCustomerPhone(isi.customerPhone);
+      if (Array.isArray(isi.photoUris)) {
+        setPhotoUris(isi.photoUris.filter((uri): uri is string => typeof uri === "string"));
+      }
+    },
+    [walkIn],
+  );
   /*
    * `catatLangkah` mati begitu slip kunjungan ini SUDAH ada.
    *
@@ -202,7 +238,7 @@ export function SlipScreen({
    * dipegang layar ini (`slipKunjungan`) akan menghilangkan pil "Balance stock" pada kunjungan
    * yang memang menghitung sisa titipan — dan sales tak punya jalan lain menuju hitungan itu.
    */
-  const dokumen = useVisitDocs(activityId);
+  const dokumen = useVisitDocs(activityId, outletId);
   /*
    * Tagihan beredar dibaca DI SINI, walau layar ini tak menagih apa pun (25 Agu 2026).
    *
@@ -211,22 +247,33 @@ export function SlipScreen({
    * pembacaan ini, "Lanjut" dari ringkasan slip melompati Pembayaran langsung ke Checkout,
    * tepat pada slip DIRECT SALE yang baru saja menerbitkan tagihannya sendiri.
    */
-  const adaTagihanBeredar = useHasOutstandingInvoice(outletId);
+  /*
+   * Dua pembacaan, dan yang dipakai ditentukan ada-tidaknya outlet. Walk-in tak bisa memakai
+   * yang pertama: tagihannya ber-`outletId` null, jadi jawabannya akan selalu `false` dan
+   * langkah Pembayaran hilang tepat pada penjualan yang PASTI menagih.
+   */
+  const adaTagihanOutlet = useHasOutstandingInvoice(outletId);
+  const adaTagihanWalkIn = useHasOutstandingWalkInInvoice(outletId ? null : activityId);
+  const adaTagihanBeredar = outletId ? adaTagihanOutlet : adaTagihanWalkIn;
 
   const keadaanKunjungan: VisitState = useMemo(
     () =>
       riwayat
         ? {
+            isWalkIn: walkIn,
             hasOtherOpenQuotation: false,
             hasBalanceContent: dokumen.balance != null,
             hasQuotationContent: dokumen.slipDibuat != null,
             hasReceiptContent: dokumen.payments.length > 0,
+            hasSwappableQuotation: dokumen.adaSlipUntukSwap,
+            hasSwapContent: dokumen.swaps.length > 0,
             /* Jejak checkout — alasannya di `CheckInScreen`. */
             hasCheckoutContent:
               kunjungan?.status === "COMPLETED" && kunjungan.serviceType === "NORMAL",
             isHistory: true,
           }
         : {
+            isWalkIn: walkIn,
             hasOtherOpenQuotation: openQuotation != null && !slipKunjunganIni,
             /*
              * Balance kunjungan INI, bukan ada-tidaknya slip terbuka: hitungan yang sudah
@@ -237,8 +284,25 @@ export function SlipScreen({
             hasQuotationContent: slipKunjunganIni || chosenAda,
             hasOutstandingInvoice: adaTagihanBeredar,
             hasReceiptContent: dokumen.payments.length > 0,
+            /*
+             * Langkah Swap berdiri di ANTARA slip dan pembayaran, jadi ia harus disebut di
+             * sini juga — bukan hanya demi bilahnya: langkah yang tak disebut keadaan ini
+             * DILEWATI `langkahBerikutnya`, dan "Lanjut" dari ringkasan slip akan melompati
+             * penukaran yang justru sedang dibicarakan pemilik toko.
+             */
+            hasSwappableQuotation: dokumen.adaSlipUntukSwap,
+            hasSwapContent: dokumen.swaps.length > 0,
           },
-    [riwayat, dokumen, openQuotation, slipKunjunganIni, chosenAda, adaTagihanBeredar, kunjungan],
+    [
+      riwayat,
+      walkIn,
+      dokumen,
+      openQuotation,
+      slipKunjunganIni,
+      chosenAda,
+      adaTagihanBeredar,
+      kunjungan,
+    ],
   );
   const { buang: buangDraf } = useDraft(activityId, "stock-in-slip", draf, pulihkan, {
     catatLangkah: !slipKunjunganIni,
@@ -318,7 +382,7 @@ export function SlipScreen({
        * ke sana membuang seluruh langkah di atasnya sekaligus bergerak kiri→kanan — arah
        * yang benar untuk "kembali ke ringkasan kunjungan".
        */
-      router.dismissTo({ pathname: "/trip/activity/[outletId]", params: { outletId } });
+      router.dismissTo(ruteHub(outletId));
     },
     [router, outletId, activityId, keadaanKunjungan, riwayat],
   );
@@ -522,6 +586,13 @@ export function SlipScreen({
           unitPrice: row.item.price,
         })),
         confirmWithInvoice: pilihJualLangsung,
+        /*
+         * Identitas pembeli hanya ikut pada walk-in. Pada slip outlet server MENGABAIKANNYA —
+         * yang tersimpan adalah potret nama toko dari master — jadi mengirimnya di sana cuma
+         * menaruh nilai yang tak pernah dibaca ke dalam payload yang mengantre.
+         */
+        customerName: walkIn ? customerName.trim() || null : null,
+        customerPhone: walkIn ? customerPhone.trim() || null : null,
         notes: notes.trim() || null,
         photoUris,
       });
@@ -552,6 +623,7 @@ export function SlipScreen({
         total={total}
         totalPcs={totalPcs}
         outletName={outlet?.name}
+        walkIn={walkIn}
         error={error}
         saving={saving}
         onSubmit={submit}
@@ -635,9 +707,41 @@ export function SlipScreen({
       {penyegaran.error ? <Banner tone="warning" message={penyegaran.error} /> : null}
 
       <SectionTitle
-        judul="Serahkan barang"
-        keterangan={outlet ? `${outlet.name} · harga mengikuti daftar harga outlet ini` : undefined}
+        judul={walkIn ? "Jual dari van" : "Serahkan barang"}
+        keterangan={
+          walkIn
+            ? "Pembeli perorangan · harga mengikuti daftar harga walk-in"
+            : outlet
+              ? `${outlet.name} · harga mengikuti daftar harga outlet ini`
+              : undefined
+        }
       />
+
+      {/*
+        Identitas pembeli hanya ada pada walk-in, dan hanya di langkah ISIAN — di ringkasan ia
+        sudah tak bisa diubah lagi bersama barangnya. Ia OPSIONAL: pembeli yang lewat sering
+        tak ingin menyebut namanya, dan menahan penjualan demi kolom yang tak menagih apa pun
+        berarti kehilangan transaksi yang sudah di depan mata.
+      */}
+      {walkIn ? (
+        <Card>
+          <Input
+            label="Nama pembeli (opsional)"
+            icon="user"
+            placeholder="mis. Ibu Sari"
+            value={customerName}
+            onChangeText={setCustomerName}
+          />
+          <Input
+            label="Nomor telepon (opsional)"
+            icon="phone"
+            keyboardType="phone-pad"
+            placeholder="mis. 0811-2233-4455"
+            value={customerPhone}
+            onChangeText={setCustomerPhone}
+          />
+        </Card>
+      ) : null}
 
       {vanEmpty ? (
         <Banner
@@ -761,6 +865,7 @@ function SlipReview({
   total,
   totalPcs,
   outletName,
+  walkIn,
   error,
   saving,
   onSubmit,
@@ -775,6 +880,15 @@ function SlipReview({
   total: number;
   totalPcs: number;
   outletName?: string;
+  /**
+   * Penjualan di depan van (26 Agu 2026) — pilihan "titip dulu" HILANG di sini.
+   *
+   * Bukan dimatikan: konsinyasi kepada pembeli perorangan berarti barang ditinggal untuk
+   * dihitung pada kunjungan berikutnya kepada orang yang tak akan dikunjungi lagi, dan
+   * pilihan mati yang tak pernah bisa dipilih hanya membuat sales mencari sebabnya. Yang
+   * tersisa satu tombol, jadi lembarnya pun tak perlu bertanya apa-apa.
+   */
+  walkIn: boolean;
   /** Catatan diketik DI SINI, bukan di langkah isian — lihat catatan di bawah. */
   notesValue: string;
   onNotesChange: (nilai: string) => void;
@@ -801,10 +915,16 @@ function SlipReview({
       aksi={
         <>
           <Button
-            label="Kirim slip"
-            iconLeft="send"
+            /*
+             * Walk-in melewati lembar pilihan sama sekali: hanya ada SATU cara menyerahkan
+             * barang di depan van, dan lembar yang menawarkan satu tombol cuma menambah satu
+             * ketukan di depan pembeli yang sedang menunggu. Labelnya menyebut apa yang
+             * benar-benar terjadi — tagihan terbit seketika.
+             */
+            label={walkIn ? "Jual & terbitkan tagihan" : "Kirim slip"}
+            iconLeft={walkIn ? "file-text" : "send"}
             loading={saving}
-            onPress={() => setPilihMode(true)}
+            onPress={() => (walkIn ? onSubmit(true) : setPilihMode(true))}
           />
           {/* Jalan mundur DITARUH di layar, bukan diserahkan pada tombol kembali perangkat:
               hanya yang terlihat yang memberi tahu bahwa mundur memang aman di sini. */}
@@ -858,7 +978,9 @@ function SlipReview({
         keterangan={
           outletName
             ? `${outletName} · belum ada yang terkirim, isian masih bisa diubah`
-            : "Belum ada yang terkirim, isian masih bisa diubah"
+            : walkIn
+              ? "Penjualan di van · tagihannya terbit seketika dan wajib dibayar lunas"
+              : "Belum ada yang terkirim, isian masih bisa diubah"
         }
       />
 

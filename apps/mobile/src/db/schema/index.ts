@@ -1,5 +1,6 @@
 export * from "./catalog";
 export * from "./outlets";
+export * from "./provinces";
 export * from "./price-codes";
 export * from "./trips";
 export * from "./activities";
@@ -7,6 +8,7 @@ export * from "./field-docs";
 export * from "./invoices";
 export * from "./quotations";
 export * from "./receipts";
+export * from "./swaps";
 export * from "./foc";
 export * from "./receivables";
 export * from "./stock-balances";

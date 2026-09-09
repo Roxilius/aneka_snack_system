@@ -48,6 +48,19 @@ export async function pullDelta(deps: PullDeltaDeps): Promise<PullDeltaResult> {
   cache.replaceProducts(data.products);
   cache.replaceOutlets(data.outletsAssigned);
   cache.replacePriceCodeItems(data.priceCodeItems);
+  /*
+   * Penunjuknya ditulis SESUDAH isinya, bukan sebelum: yang menunjuk daftar harga yang belum
+   * tersimpan akan meresolusi ke harga dasar selama satu jenak — dan jenak itu cukup bila
+   * aplikasi mati di tengah sinkron.
+   */
+  cache.setWalkInPriceCodeId(data.walkInPriceCodeId);
+  /*
+   * Bahan pemilih form outlet baru (UC-S-05). Ditulis SEBELUM outlet-outlet di bawah tak
+   * jadi soal — tak ada yang menunjuk keduanya — tapi ditulis di sini, bukan di ujung,
+   * supaya sinkron yang mati di tengah tetap meninggalkan form yang bisa diisi.
+   */
+  cache.replaceProvinces(data.provinces);
+  cache.replacePriceCodeOptions(data.priceCodeOptions);
   cache.setActiveTrip(data.activeTrip);
   cache.replaceInvoices(data.outstandingInvoices);
   cache.replaceReceivables(data.receivables);

@@ -17,7 +17,10 @@ INSERT INTO auth.permissions (resource, action, description) VALUES
   ('outlet', 'create', 'Membuat outlet'),
   ('outlet', 'read', 'Melihat outlet'),
   ('outlet', 'update', 'Mengubah outlet'),
-  ('outlet', 'approve', 'Approve outlet baru'),
+  -- ('outlet', 'approve', …) DICABUT 2 Sep 2026 bersama seluruh alur persetujuan outlet:
+  -- outlet buatan sales lahir ACTIVE. Koordinasi dengan owner sudah terjadi di luar sistem
+  -- (telepon/WA) sebelum form dibuka, dan gerbang persetujuan hanya menahan sales di daerah
+  -- yang justru tak punya sinyal untuk memintanya.
   ('outlet', 'delete', 'Menghapus outlet'),
   ('route', 'create', 'Membuat route'),
   ('route', 'read', 'Melihat route'),
@@ -55,12 +58,18 @@ INSERT INTO auth.permissions (resource, action, description) VALUES
   -- pertanyaan berbeda. Endpoint itu ada karena riwayat balance hanya hidup di perangkat
   -- yang mencatatnya -- hilang permanen begitu sales ganti HP atau menghapus data lokal.
   ('balance_stock', 'read', 'Melihat balance stock yang sudah tercatat'),
+  -- Tukar barang (29 Agu 2026, API_CONTRACT §11.5). Keluarga izinnya SENDIRI, dengan alasan
+  -- yang sama seperti `balance_stock` di atas — dan bukan `quotation:create` seperti yang
+  -- sempat ditulis kontrak lama: mengeluarkan barang jualan dari van (slip) dan menukar
+  -- barang yang uangnya sudah masuk (swap) bukan wewenang yang sama, dan izin yang dipakai
+  -- bersama membuat pencabutan salah satunya mustahil tanpa mencabut keduanya.
+  ('swap', 'create', 'Catat tukar barang'),
+  ('swap', 'read', 'Melihat tukar barang yang sudah tercatat'),
   ('receipt', 'create', 'Catat pembayaran'),
   -- Membatalkan penerimaan uang yang salah dicatat (12 Agu 2026). Keluarga yang sama
   -- dengan receipt:create tapi TIDAK ikut tersapu ke SALES_STAFF di aturan bawah:
-  -- klausanya menyaring `p.action <> 'approve'`, bukan resource, jadi izin ini
-  -- dikecualikan eksplisit di sana. Yang mencatat dan yang membatalkan bukan orang
-  -- yang sama.
+  -- sapuannya memakai nama RESOURCE, jadi izin ini dikecualikan eksplisit di sana.
+  -- Yang mencatat dan yang membatalkan bukan orang yang sama.
   ('receipt', 'void',   'Batalkan pembayaran yang salah dicatat'),
   -- Mencatat pembayaran yang masuk REKENING OWNER, bukan yang ditagih di lapangan
   -- (15 Agu 2026, API_CONTRACT §8.5a). Izin TERSENDIRI dari `receipt:create`, dan
@@ -74,7 +83,12 @@ INSERT INTO auth.permissions (resource, action, description) VALUES
   -- barang, yang tak menyentuh uang. Izin yang dibiarkan berdiri tanpa endpoint bukan
   -- sisa yang tak berbahaya: ia tetap muncul di layar Hak Akses sebagai kemampuan yang
   -- bisa dicentang, sehingga owner mengira ada fitur yang bisa dinyalakan.
-  ('walk_in_sale', 'create', 'Walk-in sale'),
+  -- `walk_in_sale:create` DIHAPUS 26 Agu 2026, dengan alasan yang PERSIS sama dengan
+  -- refund di atas. Penjualan walk-in tak lagi punya endpoint sendiri: ia kunjungan biasa
+  -- ber-`kind = WALK_IN` yang memakai `POST /activities` → `/quotations` → `/receipts` →
+  -- `/checkout`, seluruhnya berizin `activity:create` & `receipt:create`. Izin yang
+  -- dibiarkan berdiri tanpa endpoint tetap muncul di layar Hak Akses sebagai kemampuan yang
+  -- bisa dicentang — kendali yang berbohong, dan owner mengira sudah mencabut sesuatu.
   ('expense', 'create', 'Catat expense trip'),
   ('dashboard', 'view_owner', 'Lihat owner dashboard'),
   ('dashboard', 'view_warehouse', 'Lihat warehouse dashboard'),
@@ -111,42 +125,49 @@ INSERT INTO auth.role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM auth.roles r CROSS JOIN auth.permissions p
 WHERE r.name = 'WAREHOUSE_STAFF'
   AND (p.resource = 'stock' OR p.action IN ('view_warehouse', 'read'))
-  AND p.action NOT IN ('approve', 'delete')
+  -- Dulu `NOT IN ('approve','delete')`. `approve` dilepas 2 Sep 2026 karena
+  -- `outlet:approve` satu-satunya pemakainya dan izin itu dicabut — penyaring yang tak
+  -- lagi menyaring apa pun hanya menjanjikan keluarga izin yang sudah tidak ada.
+  AND p.action <> 'delete'
   -- DIKECUALIKAN eksplisit: klausa `p.action IN (…,'read')` di atas akan menyapu
   -- ketiganya ikut masuk. Penetapan harga jual & angka penjualan/piutang adalah
   -- wewenang Owner; gudang tak punya satu pun layar yang membutuhkannya.
   -- `balance_stock` menyusul 23 Agu 2026 begitu `balance_stock:read` lahir: ia angka
   -- PENJUALAN (berapa yang laku di tiap outlet), sekeluarga dengan `invoice` di atas, dan
   -- tanpa baris ini klausa `p.action IN (…, 'read')` menyapunya masuk diam-diam.
-  AND p.resource NOT IN ('price_code', 'invoice', 'activity', 'balance_stock');
+  -- `swap` menyusul 29 Agu 2026 lewat lubang yang PERSIS sama: `swap:read` adalah riwayat
+  -- kunjungan sebuah outlet, bukan pekerjaan gudang, dan gudang tak punya satu pun layar
+  -- yang membacanya.
+  AND p.resource NOT IN ('price_code', 'invoice', 'activity', 'balance_stock', 'swap');
 
 -- SALES_STAFF: alur penjualan lapangan + dashboard sales.
--- Koreksi API_CONTRACT §4.5 / FR-MD-04: sales BOLEH outlet:create —
--- outlet buatannya lahir PENDING_APPROVAL menunggu approve Owner.
+-- Koreksi API_CONTRACT §4.5 / FR-MD-04: sales BOLEH outlet:create — dan sejak 2 Sep 2026
+-- outlet buatannya lahir langsung ACTIVE, tanpa menunggu siapa pun (persetujuan dicabut).
 INSERT INTO auth.role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM auth.roles r CROSS JOIN auth.permissions p
 WHERE r.name = 'SALES_STAFF'
-  AND (p.resource IN ('activity', 'quotation', 'balance_stock', 'receipt', 'walk_in_sale', 'expense')
+  AND (p.resource IN ('activity', 'quotation', 'balance_stock', 'receipt', 'expense', 'swap')
        OR p.action IN ('view_sales', 'read')
        OR (p.resource = 'outlet' AND p.action = 'create'))
-  AND p.action <> 'approve'
-  -- DIKECUALIKAN: `receipt:void` tersapu klausa `p.resource IN (…, 'receipt')` di atas
-  -- karena penyaringnya `action <> 'approve'`, bukan nama resource. Membatalkan
-  -- penerimaan uang adalah wewenang Owner: void TIDAK menggerakkan stok, sehingga
-  -- penyalahgunaannya tak tertangkap opname van, dan rekonsiliasi setoran pun buta —
-  -- setoran-seharusnya ikut turun sebesar receipt yang di-void.
+  -- DIKECUALIKAN: `receipt:void` tersapu klausa `p.resource IN (…, 'receipt')` di atas —
+  -- penyaring keluarga ini memang RESOURCE, jadi setiap action baru pada `receipt` ikut
+  -- masuk sampai dikecualikan satu per satu di sini. Membatalkan penerimaan uang adalah
+  -- wewenang Owner: void TIDAK menggerakkan stok, sehingga penyalahgunaannya tak
+  -- tertangkap opname van, dan rekonsiliasi setoran pun buta — setoran-seharusnya ikut
+  -- turun sebesar receipt yang di-void.
   AND NOT (p.resource = 'receipt' AND p.action = 'void')
   -- DIKECUALIKAN dengan sebab yang sama, dan lewat klausa yang sama pula:
-  -- `receipt:create_office` tersapu `p.resource IN (…, 'receipt')` karena penyaringnya
-  -- `action <> 'approve'`. Sales tidak boleh mencatat uang yang masuk REKENING OWNER —
-  -- uang itu tak pernah lewat tangannya dan tak masuk rekonsiliasi setorannya, sehingga
-  -- pencatatan yang keliru (atau dikarang) tidak akan pernah muncul sebagai selisih di
-  -- penutupan tripnya. Yang menagih di lapangan dan yang mengakui uang sampai di
-  -- rekening bukan orang yang sama.
+  -- `receipt:create_office` tersapu `p.resource IN (…, 'receipt')`. Sales tidak boleh
+  -- mencatat uang yang masuk REKENING OWNER — uang itu tak pernah lewat tangannya dan tak
+  -- masuk rekonsiliasi setorannya, sehingga pencatatan yang keliru (atau dikarang) tidak
+  -- akan pernah muncul sebagai selisih di penutupan tripnya. Yang menagih di lapangan dan
+  -- yang mengakui uang sampai di rekening bukan orang yang sama.
   AND NOT (p.resource = 'receipt' AND p.action = 'create_office')
   -- price_code tersapu `p.action IN (…,'read')` kalau tidak dikecualikan. Sales tidak
-  -- pernah membaca price code — /sync/pull mengirim harga yang SUDAH diratakan server
-  -- per (outlet, produk), bukan daftar harga beserta aturannya.
+  -- pernah MEMANGGIL endpoint price code — /sync/pull mengirim harga yang SUDAH diratakan
+  -- server per (outlet, produk), bukan daftar harga beserta aturannya. Sejak 2 Sep 2026
+  -- perangkat memang menerima DAFTAR NAMA golongan (form outlet baru boleh mengusulkan
+  -- satu), tapi ia ikut muatan /sync/pull yang tak ber-@PreAuthorize — bukan lewat izin ini.
   -- `invoice:read` & `activity:read` SENGAJA dibiarkan masuk lewat klausa itu: sales
   -- memang perlu membaca invoice dan riwayat kunjungannya sendiri.
   AND p.resource <> 'price_code';

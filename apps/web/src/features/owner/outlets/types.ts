@@ -8,9 +8,9 @@
  * termasuk koordinat — `<input type="number">` pun memberi `""` saat dikosongkan, dan
  * memaksanya jadi `number` di sini akan mengubah "belum diisi" menjadi `0`.
  *
- * `status` sengaja TIDAK ada. Backend yang menentukannya saat outlet dibuat (owner →
- * ACTIVE, selain itu → PENDING_APPROVAL) dan ia hanya berubah lewat aksi Setujui;
- * menampilkannya sebagai isian akan menjanjikan kendali yang tidak ada.
+ * `status` sengaja TIDAK ada. Outlet baru selalu lahir `ACTIVE` (persetujuan dicabut
+ * 2 Sep 2026) dan hanya berpindah lewat aksi Nonaktifkan; menampilkannya sebagai isian
+ * akan menjanjikan kendali yang tidak ada di form ini.
  */
 export interface OutletFormValues {
   /** Kosong = belum punya kode. Outlet buatan sales memang begitu. */

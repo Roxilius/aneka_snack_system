@@ -103,7 +103,7 @@ describe("outletToForm", () => {
     city: "Medan",
     provinceId: "p-sumut",
     provinceName: "Sumatera Utara",
-    status: "PENDING_APPROVAL",
+    status: "ACTIVE",
   };
 
   /** Outlet buatan sales belum punya kode — layar & form tidak boleh rusak karenanya. */

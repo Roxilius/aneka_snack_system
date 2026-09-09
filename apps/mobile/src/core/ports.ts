@@ -7,10 +7,12 @@ import type {
   FocTransaction,
   Invoice,
   LoginResult,
+  Outlet,
   Quotation,
   Receipt,
   StockCondition,
   StockTitip,
+  Swap,
   TopupRequest,
   TripStatus,
   User,
@@ -157,6 +159,28 @@ export interface SyncCachePort {
    * keduanya adalah resolver di `@anekasnack/calc`.
    */
   replacePriceCodeItems(items: SyncPullData["priceCodeItems"]): void;
+  /**
+   * Provinsi & golongan harga — bahan pemilih pada form outlet baru (UC-S-05).
+   *
+   * Keduanya berbeda dari koleksi lain di port ini: isinya sama untuk SEMUA sales, bukan
+   * potret yang dilingkupi trip atau tagihan seseorang. Karena itu implementasinya
+   * menolak muatan KOSONG alih-alih mengosongkan tabelnya — potret kosong pada data yang
+   * tak berlingkup jauh lebih mungkin berarti backend belum memasang bagiannya daripada
+   * berarti daftarnya benar-benar habis, dan pemilih provinsi yang kosong mengunci
+   * seluruh form.
+   */
+  replaceProvinces(items: SyncPullData["provinces"]): void;
+  replacePriceCodeOptions(items: SyncPullData["priceCodeOptions"]): void;
+  /**
+   * Price code yang menghargai penjualan WALK-IN; `null` bila server tak punya satu.
+   *
+   * Terpisah dari {@link replacePriceCodeItems} walau datang bersamanya: yang itu ISI harga,
+   * yang ini PENUNJUK ke salah satunya. Perangkat meresolusi harga sendiri saat offline
+   * (`createPriceResolver`) dan bertanya memakai `priceCodeId` — penandanya di server adalah
+   * KODE, yang tidak ikut terkirim, jadi tanpa penunjuk ini perangkat memegang harganya
+   * tetapi tak tahu yang mana miliknya.
+   */
+  setWalkInPriceCodeId(value: SyncPullData["walkInPriceCodeId"]): void;
   setActiveTrip(trip: SyncPullData["activeTrip"]): void;
   replaceInvoices(items: SyncPullData["outstandingInvoices"]): void;
   replaceReceivables(items: SyncPullData["receivables"]): void;
@@ -309,6 +333,19 @@ export interface FieldDocsCachePort {
    * menawarkannya berarti mengantre kiriman yang pasti ditolak server.
    */
   listOutstandingInvoices(outletId: string): Invoice[];
+  /**
+   * Tagihan BEREDAR milik satu penjualan WALK-IN (26 Agu 2026).
+   *
+   * <b>Terpisah dari {@link listOutstandingInvoices}, dan tidak bisa menumpang padanya.</b>
+   * Tagihan walk-in ber-`outletId` null, jadi tak ada outlet yang bisa ditanyakan; sedangkan
+   * "semua tagihan tanpa outlet" akan MENGGABUNGKAN dua penjualan van yang terbuka bersamaan
+   * di perangkat yang sama — dan uang yang diterima untuk yang satu lalu menutup yang lain,
+   * meninggalkan penjualan kedua menunggak kepada pembeli yang sudah pergi.
+   *
+   * Rantainya `activity → slip → tagihan`: slip menyimpan `invoiceId`-nya, dan tautan itu
+   * ikut di muatan sync sehingga selamat dari penyegaran.
+   */
+  listOutstandingWalkInInvoices(activityId: string): Invoice[];
   insertPendingQuotation(quotation: Quotation): void;
   /** Slip menurut id — bahan pagar balance (isi slip menentukan batas retur). */
   findQuotation(id: string): Quotation | null;
@@ -372,6 +409,35 @@ export interface FieldDocsCachePort {
   findReceipt(id: string): Receipt | null;
   /** Buang kuitansi optimistic yang entri antreannya DIBATALKAN. */
   removePendingReceipt(id: string): void;
+  /**
+   * Tukar barang yang baru dicatat di lapangan (§11.5) — langsung terlihat, bertanda belum
+   * terkirim.
+   *
+   * Berbagi id dengan versi servernya (J8), jadi tak ada yang perlu ditautkan: jawaban server
+   * menimpanya pada penyegaran berikutnya.
+   */
+  insertPendingSwap(swap: Swap): void;
+  /** Buang penukaran optimistic yang entri antreannya DIBATALKAN. */
+  removePendingSwap(id: string): void;
+  /**
+   * Outlet yang baru DIDAFTARKAN sales dari lapangan (UC-S-05).
+   *
+   * Ia bukan dokumen kunjungan seperti tetangganya di port ini, tetapi semantiknya sama
+   * persis — baris yang BELUM diketahui server, ditandai "belum tersinkron" di layar — dan
+   * port kedua yang isinya satu pasang method hanya menambah tautan tanpa menambah
+   * jaminan.
+   *
+   * Idnya datang dari klien (pola J8), jadi baris ini berbagi id dengan versi servernya:
+   * jawaban `/sync/pull` menimpanya, dan tak ada yang perlu ditautkan lewat `clientId`.
+   * Itu pula yang membuat kunjungan ke outlet ini bisa dicatat di menit berikutnya, masih
+   * offline, sebelum pendaftarannya sempat terkirim.
+   */
+  insertPendingOutlet(outlet: Outlet, sekarang: string): void;
+  /**
+   * Buang outlet lokal yang entri antreannya DIBATALKAN — beserta keanggotaannya di rencana
+   * kunjungan trip berjalan, yang ikut ditambahkan saat mendaftarkannya.
+   */
+  removePendingOutlet(id: string): void;
   /**
    * Geser sisa tagihan sebesar alokasi sebuah kuitansi — OPTIMISTIC, saat kuitansi mengantre.
    *

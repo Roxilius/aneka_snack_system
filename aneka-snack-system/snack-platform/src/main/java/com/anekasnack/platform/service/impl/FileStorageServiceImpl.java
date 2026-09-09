@@ -35,6 +35,14 @@ import java.util.regex.Pattern;
  * {@link #validateUrls}; tanggal membuat isi bucket bisa disusuri manusia di konsol tanpa
  * membuka database.</p>
  *
+ * <p><b>Satu pengecualian: {@link FileKind#BRANDING} (3 Sep 2026)</b> berbentuk
+ * {@code branding/{YYYY-MM-DD}/{uuid}.{ext}} — TANPA segmen trip, sebab logo UMKM tidak
+ * lahir dari perjalanan mana pun. Pagar yang hilang bersama segmen itu tidak digantikan
+ * apa pun, dan memang tidak perlu: yang dijaga {@code tripId} adalah "bukti milik kunjungan
+ * tetangga", sedangkan logo bukan bukti atas apa pun. Yang tetap berlaku penuh adalah dua
+ * pagar lain — berada di bucket kita, dan berawalan {@code branding/} — sehingga sebuah
+ * logo tak pernah bisa dipakai sebagai bukti FOC, dan sebaliknya.</p>
+ *
  * <p><b>Tanggal di key memakai jam SERVER (UTC), bukan {@code createdTz} dokumen.</b> Izin
  * unggah terbit SEBELUM dokumennya ada, jadi zona pembuatannya belum diketahui saat key
  * disusun. Akibatnya foto yang diambil menjelang tengah malam WIB bisa mendarat di folder
@@ -123,6 +131,30 @@ public class FileStorageServiceImpl implements FileStorageClient {
      * {@link FileKind} bertambah.</p>
      */
     private String keyPrefix(FileKind kind, UUID tripId) {
-        return "%s/%s/".formatted(kind.prefix(), tripId);
+        requireTripConsistency(kind, tripId);
+        return kind.tripScoped()
+                ? "%s/%s/".formatted(kind.prefix(), tripId)
+                : "%s/".formatted(kind.prefix());
+    }
+
+    /**
+     * {@code tripId} wajib ada untuk jenis ber-trip dan wajib TIDAK ada untuk yang bukan.
+     *
+     * <p>Arah keduanya sama pentingnya. Yang pertama menahan key berbunyi
+     * {@code foc/null/…}, yang akan lolos {@link #validateUrls} bagi siapa pun yang juga
+     * mengirim trip kosong. Yang kedua menahan satu jenis punya DUA bentuk key —
+     * {@code branding/…} dan {@code branding/{tripId}/…} — sebab pemeriksaan di
+     * {@link #validateUrls} menyusun awalan dari satu bentuk saja, dan berkas yang lahir
+     * dengan bentuk yang lain akan ditolak belakangan tanpa penjelasan yang masuk akal.
+     */
+    private void requireTripConsistency(FileKind kind, UUID tripId) {
+        if (kind.tripScoped() && tripId == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "tripId wajib diisi untuk berkas jenis %s".formatted(kind));
+        }
+        if (!kind.tripScoped() && tripId != null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Berkas jenis %s tidak terikat trip; jangan kirim tripId".formatted(kind));
+        }
     }
 }

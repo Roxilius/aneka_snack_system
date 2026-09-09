@@ -53,25 +53,6 @@ export async function listOutletsView(
   return serverApiGet<PageResponse<Outlet>>(path, pageResponseSchema(outletSchema));
 }
 
-/**
- * Jumlah outlet yang menunggu persetujuan — sumber angka di banner antrean.
- *
- * `size=1` karena yang dipakai hanya `metadata.totalElements`: banner memberi TAHU ada
- * pekerjaan, bukan menampilkan pekerjaannya. Angkanya dari backend, bukan dihitung dari
- * daftar di layar — daftar itu hanya satu halaman, dan `content.length` akan berhenti
- * di 20 sementara antreannya bisa lebih panjang.
- *
- * Endpoint-nya dijaga `outlet:approve`, jadi hanya dipanggil bila pengguna memegangnya
- * (page yang memutuskan) — memanggilnya tanpa izin hanya menghasilkan 403 yang berisik.
- */
-export async function countPendingOutletsView(): Promise<ApiResult<number>> {
-  const res = await serverApiGet<PageResponse<Outlet>>(
-    "/api/outlets/pending-approval?page=0&size=1",
-    pageResponseSchema(outletSchema),
-  );
-  return res.ok ? { ok: true, data: res.data.metadata.totalElements } : res;
-}
-
 /** Satu halaman provinsi untuk dropdown — dipakai Server Action pemasok combobox. */
 export async function searchProvincesView(
   search: string,

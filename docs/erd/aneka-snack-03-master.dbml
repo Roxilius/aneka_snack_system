@@ -1,0 +1,190 @@
+// =====================================================================
+// aneka-snack-03-master.dbml — ERD schema `master` (Master data)
+// Modul Maven: snack-master  ·  diagram 3 dari 8
+//
+// Salin SELURUH isi berkas ini ke https://dbdiagram.io/d, lalu
+// Export -> PNG/PDF untuk ditempel ke dokumen Word.
+//
+// Isinya HANYA 8 tabel milik schema `master`.
+// 2 relasi ke modul lain TIDAK digambar di sini. Kolomnya tetap
+// menyebut tujuannya di catatan masing-masing; garisnya ada di
+// aneka-snack.dbml. Modul yang ditunjuk: auth.users.
+//
+// Relasi yang tergambar semuanya [FK] atau [virtual] DALAM schema ini:
+//   [FK]      punya constraint REFERENCES di DDL PostgreSQL.
+//   [virtual] tanpa constraint — relasi lintas modul sengaja dilepas (V001)
+//             supaya modul bisa dipindah ke database sendiri; integritasnya
+//             dijaga service lewat interface *-client.
+//
+// DI-GENERATE dari aneka-snack.dbml oleh build-per-schema.py — jangan
+// disunting langsung; sunting berkas induknya lalu jalankan ulang.
+// =====================================================================
+
+Project aneka_snack_master {
+  database_type: 'PostgreSQL'
+  Note: 'Schema master — Master data (snack-master). 8 tabel, 7 relasi internal. ERD lengkap 56 tabel beserta relasi lintas modul ada di aneka-snack.dbml.'
+}
+
+
+// ---------------------------------------------------------------------
+// ENUM (asalnya CHECK constraint di DDL)
+// ---------------------------------------------------------------------
+
+Enum outlet_status {
+  PENDING_APPROVAL
+  ACTIVE
+  INACTIVE
+}
+
+
+// ---------------------------------------------------------------------
+// TABEL — schema master
+// ---------------------------------------------------------------------
+
+Table master.categories {
+  id          uuid        [pk, default: `gen_random_uuid()`]
+  name        varchar(100) [not null]
+  sku_prefix  varchar(5)  [not null, note: 'awalan SKU otomatis, mis. KRP -> KRP-0019']
+  description text
+  created_at  timestamp   [not null, default: `now()`]
+  updated_at  timestamp   [not null, default: `now()`]
+  deleted_at  timestamp   [note: 'soft delete']
+
+  indexes {
+    name       [unique, name: 'uq_categories_name_active', note: 'partial: WHERE deleted_at IS NULL']
+    sku_prefix [unique, name: 'uq_categories_sku_prefix_active', note: 'partial: WHERE deleted_at IS NULL']
+  }
+}
+
+Table master.products {
+  id                  uuid         [pk, default: `gen_random_uuid()`]
+  sku                 varchar(50)  [not null, unique]
+  name                varchar(200) [not null]
+  category_id         uuid         [not null]
+  base_price          bigint       [not null, note: 'integer Rupiah; dipakai bila outlet tak punya price code']
+  unit                varchar(20)  [not null, default: 'pcs', note: 'pcs, kg, dus']
+  description         text
+  low_stock_threshold integer      [not null, default: 0]
+  is_active           boolean      [not null, default: true]
+  created_at          timestamp    [not null, default: `now()`]
+  updated_at          timestamp    [not null, default: `now()`]
+  deleted_at          timestamp    [note: 'soft delete']
+}
+
+Table master.provinces {
+  id         uuid         [pk, default: `gen_random_uuid()`]
+  code       varchar(2)   [not null, unique, note: 'kode wilayah BPS, mis. 11 = Aceh']
+  name       varchar(100) [not null, unique]
+  is_active  boolean      [not null, default: true]
+  created_at timestamp    [not null, default: `now()`]
+  updated_at timestamp    [not null, default: `now()`]
+  Note: 'Data referensi murni — tanpa soft delete; yang berhenti dipakai cukup is_active = false.'
+}
+
+Table master.price_codes {
+  id          uuid         [pk, default: `gen_random_uuid()`]
+  code        varchar(10)  [not null, note: 'mis. A, GROSIR']
+  name        varchar(100) [not null]
+  description text
+  is_active   boolean      [not null, default: true]
+  created_at  timestamp    [not null, default: `now()`]
+  updated_at  timestamp    [not null, default: `now()`]
+  deleted_at  timestamp    [note: 'soft delete']
+
+  indexes {
+    code [unique, name: 'uq_price_codes_code_active', note: 'partial lower(code) WHERE deleted_at IS NULL']
+  }
+  Note: 'Daftar harga BERNAMA per golongan pelanggan, bukan per toko.'
+}
+
+Table master.price_code_items {
+  id            uuid      [pk, default: `gen_random_uuid()`]
+  price_code_id uuid      [not null]
+  product_id    uuid      [not null]
+  price         bigint    [not null, note: 'integer Rupiah']
+  created_at    timestamp [not null, default: `now()`]
+  updated_at    timestamp [not null, default: `now()`]
+
+  indexes {
+    (price_code_id, product_id) [unique]
+  }
+  Note: 'SEBAGIAN produk saja. Produk tanpa baris di sini memakai products.base_price.'
+}
+
+Table master.outlets {
+  id                  uuid          [pk, default: `gen_random_uuid()`]
+  code                varchar(20)   [unique, note: 'nullable — outlet daftaran sales lahir tanpa code']
+  name                varchar(200)  [not null]
+  address             text          [not null]
+  city                varchar(100)  [not null]
+  province_id         uuid          [not null]
+  price_code_id       uuid          [note: 'nullable: kosong = seluruh produk memakai harga dasar']
+  contact_person      varchar(100)
+  contact_phone       varchar(20)
+  payment_term_days   integer       [not null, default: 60, note: 'sumber due_date invoice; 0 = tunai']
+  latitude            "decimal(10,7)"
+  longitude           "decimal(10,7)"
+  status              outlet_status [not null, default: 'PENDING_APPROVAL']
+  created_by_user_id  uuid          [not null, note: 'virtual -> auth.users']
+  approved_by_user_id uuid          [note: 'virtual -> auth.users']
+  approved_at         timestamp
+  approval_notes      text
+  created_at          timestamp     [not null, default: `now()`]
+  updated_at          timestamp     [not null, default: `now()`]
+  deleted_at          timestamp     [note: 'soft delete']
+}
+
+Table master.routes {
+  id          uuid         [pk, default: `gen_random_uuid()`]
+  name        varchar(100) [not null, note: 'mis. Rute Aceh, Rute Sumbar']
+  description text
+  is_active   boolean      [not null, default: true]
+  created_at  timestamp    [not null, default: `now()`]
+  updated_at  timestamp    [not null, default: `now()`]
+  deleted_at  timestamp    [note: 'soft delete']
+
+  indexes {
+    name [unique, name: 'uq_routes_name_active', note: 'partial lower(name) WHERE deleted_at IS NULL']
+  }
+}
+
+Table master.route_outlets {
+  id             uuid      [pk, default: `gen_random_uuid()`]
+  route_id       uuid      [not null]
+  outlet_id      uuid      [not null]
+  sequence_order integer   [not null, default: 0]
+  created_at     timestamp [not null, default: `now()`]
+
+  indexes {
+    (route_id, outlet_id) [unique]
+  }
+}
+
+
+// ---------------------------------------------------------------------
+// RELASI dalam schema ini
+// ---------------------------------------------------------------------
+
+Ref: master.products.category_id > master.categories.id
+Ref: master.price_code_items.price_code_id > master.price_codes.id [delete: cascade]
+Ref: master.price_code_items.product_id > master.products.id    [delete: cascade]
+Ref: master.outlets.province_id > master.provinces.id
+Ref: master.outlets.price_code_id > master.price_codes.id
+Ref: master.route_outlets.route_id > master.routes.id      [delete: cascade]
+Ref: master.route_outlets.outlet_id > master.outlets.id     [delete: cascade]
+
+
+// ---------------------------------------------------------------------
+// TABLE GROUP
+// ---------------------------------------------------------------------
+
+TableGroup master [note: 'Modul snack-master — Master data'] {
+  master.categories
+  master.products
+  master.provinces
+  master.price_codes
+  master.price_code_items
+  master.outlets
+  master.routes
+  master.route_outlets
+}

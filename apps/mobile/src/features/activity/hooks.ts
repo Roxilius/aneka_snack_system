@@ -1,16 +1,27 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { useFocusEffect } from "expo-router";
 import type { Activity, Outlet, Quotation, UUID } from "@anekasnack/types";
 import {
   activitiesDao,
+  invoicesDao,
   outboxDao,
   outletsDao,
   quotationsDao,
   receiptsDao,
+  swapsDao,
+  syncMetaDao,
   tripsDao,
   visitBalancesDao,
 } from "@/src/db/dao";
 import { useLiveQuery } from "@/src/db/reactive";
 import { rakitDokumenKunjungan, type DokumenKunjungan } from "@/src/db/read/visit-docs";
+import {
+  rakitPiutangOutlet,
+  tanggalLokal,
+  type PiutangOutlet,
+} from "@/src/db/read/receivables";
+import { systemClock } from "@/src/adapters/system";
+import { pendingEntriesOfVisit } from "@/src/shared/lib/visit-outbox";
 
 /**
  * Screen → hook → DAO. Seluruh bacaan REAKTIF terhadap SQLite, jadi layar terisi sendiri
@@ -111,8 +122,77 @@ export function useOpenQuotation(outletId: UUID | null): { data: Quotation | nul
   };
 }
 
+/**
+ * Piutang outlet ini menurut cache perangkat — kartu penagihan di hub (UC-S-22).
+ *
+ * <b>Hook TIPIS di atas `rakitPiutangOutlet`</b> (`db/read/receivables.ts`), persis seperti
+ * `useVisitDocs` di atas `rakitDokumenKunjungan`. Angkanya wajib sama persis dengan yang
+ * dipajang menu Pembayaran (`features/payment`), dan kedua fitur dilarang saling impor —
+ * yang dipakai bersama adalah perakit di `db/`, bukan hook-nya. Menulis hitungan kedua di
+ * sini berarti dua angka untuk satu pertanyaan, dan yang salah tak akan terlihat salah.
+ *
+ * `null` = outlet ini TIDAK punya tagihan beredar. Layar menghilangkan kartunya alih-alih
+ * memajang Rp 0 — aturan yang sama dengan hilangnya langkah Pembayaran dari roadmap pada
+ * outlet tanpa tunggakan: tak ada pekerjaan menagih di sini, dan nol yang terpajang menarik
+ * mata ke tempat yang tidak membutuhkannya.
+ */
+export function useOutletReceivable(outletId: UUID | null): PiutangOutlet | null {
+  const { data } = useLiveQuery(invoicesDao.invoicesQuery());
+  const hariIni = useMemo(() => tanggalLokal(systemClock.now()), []);
+  return useMemo(() => {
+    if (!outletId) return null;
+    return rakitPiutangOutlet(invoicesDao.toDomain(data), hariIni).get(outletId) ?? null;
+  }, [data, outletId, hariIni]);
+}
+
+/**
+ * Waktu sinkron terakhir yang BERHASIL — umur potret piutang yang dipajang kartu di atas
+ * (UC-S-22 A1).
+ *
+ * KEMBAR dengan milik `features/payment`, `features/profile`, dan `features/sync`; impor
+ * lintas-fitur dilarang, dan yang dipakai bersama adalah DAO-nya. Dibaca ulang saat layar
+ * mendapat FOKUS, bukan lewat langganan reaktif: `sync_meta` satu baris kunci-nilai yang
+ * berubah sekali di akhir siklus pull, dan yang perlu dijamin justru nilainya tidak basi
+ * saat sales kembali ke hub setelah menarik sinkron.
+ */
+export function useLastSyncedAt(): string | null {
+  const [value, setValue] = useState<string | null>(() => syncMetaDao.getSyncedAt());
+  useFocusEffect(
+    useCallback(() => {
+      setValue(syncMetaDao.getSyncedAt());
+    }, []),
+  );
+  return value;
+}
+
 /** Umur pencarian entri antrean. Balance kunjungan mana pun di trip ini jauh lebih baru. */
 const UMUR_ENTRI_HARI = 30;
+
+/**
+ * Berapa entri antrean kunjungan ini yang BELUM sampai ke server.
+ *
+ * Penentu boleh-tidaknya kunjungan dibatalkan dari layar ini. Pembatalan ONLINE-ONLY dan
+ * bekerja atas dokumen yang sudah dikenal server; entri yang masih mengantre akan terkirim
+ * SESUDAH pembatalannya dan menempel pada kunjungan yang sudah `CANCELED` — ditolak server,
+ * lalu berdiri di tab Sinkron sebagai entri macet yang sales tak bisa jelaskan.
+ *
+ * Aturan penautan entri→kunjungan dibaca dari `shared/lib/visit-outbox`, bukan disalin dari
+ * `features/sync`: `features/*` dilarang saling impor, dan yang menyimpang bila disalin justru
+ * bentuk keduanya — entri `ACTIVITY` menaruh id kunjungan di `id`, bukan di `activityId`.
+ */
+export function usePendingVisitEntries(activityId: UUID | null): number {
+  const sejak = useMemo(
+    () => new Date(Date.now() - UMUR_ENTRI_HARI * 24 * 60 * 60 * 1000).toISOString(),
+    [],
+  );
+  // `deps: [sejak]` WAJIB — lihat catatan di `outboxDao.sinceQuery`.
+  const { data } = useLiveQuery(outboxDao.sinceQuery(sejak), [sejak]);
+  return useMemo(
+    () =>
+      activityId ? pendingEntriesOfVisit(outboxDao.toDomain(data), activityId).length : 0,
+    [data, activityId],
+  );
+}
 
 /**
  * Dokumen milik satu kunjungan — slip yang dibuatnya, dan balance yang dikerjakannya.
@@ -124,7 +204,11 @@ const UMUR_ENTRI_HARI = 30;
  * slip yang lahir di kunjungan lain — kerap dari trip berbeda — dan slip itu sudah ditandai
  * diretur sehingga `openQuery()` tak memuatnya.
  */
-export function useVisitDocs(activityId: string): DokumenKunjungan {
+export function useVisitDocs(
+  activityId: string,
+  /** Outlet pemilik kunjungan — penentu `adaSlipUntukSwap`; `null` pada rantai walk-in. */
+  outletId: string | null = null,
+): DokumenKunjungan {
   const sejak = useMemo(
     () => new Date(Date.now() - UMUR_ENTRI_HARI * 24 * 60 * 60 * 1000).toISOString(),
     [],
@@ -143,6 +227,12 @@ export function useVisitDocs(activityId: string): DokumenKunjungan {
    */
   const { data: receiptRows } = useLiveQuery(receiptsDao.allQuery());
   // `deps: [sejak]` WAJIB — lihat catatan di `outboxDao.sinceQuery`.
+  /*
+   * Penukaran kunjungan ini — yang lahir di perangkat maupun yang datang dari server;
+   * tabelnya satu, dan keduanya berbagi id (J8). Keadaan antreannya dibaca dari outbox
+   * di dalam perakit, bukan dari barisnya.
+   */
+  const { data: swapRows } = useLiveQuery(swapsDao.allQuery());
   const { data: outboxRows } = useLiveQuery(outboxDao.sinceQuery(sejak), [sejak]);
 
   return useMemo(
@@ -162,7 +252,9 @@ export function useVisitDocs(activityId: string): DokumenKunjungan {
           macet: false,
         })),
         receiptsDao.toDomain(receiptRows),
+        swapsDao.toDomain(swapRows),
+        outletId,
       ),
-    [activityId, quotationRows, outboxRows, balanceRows, receiptRows],
+    [activityId, quotationRows, outboxRows, balanceRows, receiptRows, swapRows, outletId],
   );
 }

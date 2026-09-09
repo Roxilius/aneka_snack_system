@@ -1,6 +1,5 @@
 import { ExternalLink } from "lucide-react";
 import type { Outlet } from "@anekasnack/types";
-import { formatDateTime } from "@anekasnack/format";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { mapsHref } from "../../form";
 
@@ -55,21 +54,6 @@ export function OutletInfoCard({ outlet }: { outlet: Outlet }) {
             )}
           </Row>
 
-          {/*
-            Persetujuan hanya ditampilkan bila memang pernah terjadi. Outlet yang
-            dibuat owner langsung ACTIVE tanpa melewati antrean — memajang baris
-            kosong di sana menyiratkan ada yang hilang.
-          */}
-          {outlet.approvedAt ? (
-            <Row label="Disetujui">
-              <span className="tabular">{formatDateTime(outlet.approvedAt)}</span>
-              {outlet.approvalNotes?.trim() ? (
-                <p className="mt-1 text-xs italic text-muted-foreground">
-                  &ldquo;{outlet.approvalNotes}&rdquo;
-                </p>
-              ) : null}
-            </Row>
-          ) : null}
         </dl>
       </CardContent>
     </Card>

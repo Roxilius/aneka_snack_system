@@ -9,6 +9,7 @@ import com.anekasnack.auth.repository.PermissionRepository;
 import com.anekasnack.auth.repository.RolePermissionRepository;
 import com.anekasnack.auth.repository.RoleRepository;
 import com.anekasnack.auth.security.authorization.RolePermissionCache;
+import com.anekasnack.common.event.AuditLogPublisher;
 import com.anekasnack.common.exception.ResourceNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,6 +45,8 @@ class RoleServiceTest {
     private RolePermissionRepository rolePermissionRepository;
     @Mock
     private RolePermissionCache rolePermissionCache;
+    @Mock
+    private AuditLogPublisher auditLogPublisher;
 
     @InjectMocks
     private RoleServiceImpl roleService;

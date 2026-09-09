@@ -23,6 +23,7 @@ export type NavIcon =
   | "performance"
   | "forecast"
   | "user"
+  | "role"
   | "audit"
   | "settings"
   | "master"
@@ -122,6 +123,13 @@ export const OWNER_NAV: NavSection[] = [
       { label: "Performance", href: "/owner/performance", icon: "performance", permission: PERMISSIONS.PERFORMANCE_VIEW },
       { label: "Forecast", href: "/owner/forecast", icon: "forecast", permission: PERMISSIONS.FORECAST_VIEW },
       { label: "Pengguna", href: "/owner/users", icon: "user", permission: PERMISSIONS.USER_MANAGE },
+      /**
+       * Izinnya SAMA dengan Pengguna (`user:manage`, §4.2) — data izin adalah bagian
+       * manajemen user, dan ketiga endpoint §4.2 dijaga izin itu. Entri terpisah
+       * meski izinnya sama karena isinya memang layar lain: 70-an izin per peran yang
+       * disunting sebagai satu draf (TECH_DEBT T-8), bukan panel di daftar pengguna.
+       */
+      { label: "Peran & Izin", href: "/owner/roles", icon: "role", permission: PERMISSIONS.USER_MANAGE },
       { label: "Audit Log", href: "/owner/audit-logs", icon: "audit", permission: PERMISSIONS.AUDIT_LOG_VIEW },
       { label: "Pengaturan", href: "/owner/settings", icon: "settings", permission: PERMISSIONS.SETTINGS_READ },
     ],

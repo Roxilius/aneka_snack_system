@@ -92,7 +92,14 @@ CREATE TABLE sales.activity_stock_returns (
     qty_obbf        INTEGER NOT NULL DEFAULT 0 CHECK (qty_obbf >= 0),
     qty_spoiled     INTEGER NOT NULL DEFAULT 0 CHECK (qty_spoiled >= 0),
     notes           TEXT,
-    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+    -- Dibatalkan bersama kunjungannya (§7.4, 1 Sep 2026). Barisnya TIDAK dihapus: gerakan
+    -- stok pembaliknya menunjuk kejadian yang harus tetap bisa dibaca kembali, dan riwayat
+    -- yang barisnya lenyap membuat opname menemukan selisih tanpa dokumen yang menjelaskannya.
+    canceled_at     TIMESTAMP,
+    cancel_reason   TEXT,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    -- Keduanya terisi bersama atau tidak sama sekali — pola yang sama dengan `receipts`.
+    CHECK ((canceled_at IS NULL) = (cancel_reason IS NULL))
     -- CHECK jumlah-harus-positif DICABUT 23 Agu 2026.
     --
     -- Service menulis SATU baris untuk setiap produk di slip, termasuk produk yang laku
@@ -178,10 +185,26 @@ CREATE TABLE sales.quotations (
     created_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
     -- Zona pembuatan (lihat catatan di activities).
     created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
+    -- Kapan & oleh siapa dokumen ini di-VOID (ditambahkan 5 Sep 2026 bersama aging as-of,
+    -- UC-O-26). Sebelumnya hanya `status` yang menandainya, sehingga KAPAN sebuah tagihan
+    -- dibatalkan tak tersimpan di mana pun — `updated_at` bergerak untuk perubahan apa saja.
+    -- Akibatnya laporan umur piutang PADA TANGGAL LAMPAU harus membuang seluruh dokumen yang
+    -- kini VOID, termasuk yang saat itu masih terutang: piutang yang benar-benar ada pada
+    -- Agustus lenyap dari laporan Agustus hanya karena dibatalkan Oktober.
+    --
+    -- Nama kolomnya mengikuti kosakata statusnya (VOID → `voided_*`), sejajar
+    -- `sales.receipts`, bukan `canceled_*` seperti swaps/focs yang statusnya memang
+    -- "canceled". CHECK di bawah membuat VOID tanpa jejak waktu MUSTAHIL — tanpa itu kolom
+    -- ini akan kosong tepat pada baris yang membuatnya dibutuhkan.
+    voided_at       TIMESTAMP,
+    voided_by_user_id UUID /* -> auth.users (FK lintas modul dilepas) */,
+    void_reason     TEXT,
     created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
     CONSTRAINT quotations_walk_in_or_outlet
-        CHECK ((is_walk_in = TRUE AND outlet_id IS NULL) OR (is_walk_in = FALSE AND outlet_id IS NOT NULL))
+        CHECK ((is_walk_in = TRUE AND outlet_id IS NULL) OR (is_walk_in = FALSE AND outlet_id IS NOT NULL)),
+    CONSTRAINT quotations_void_is_dated
+        CHECK (status <> 'VOID' OR (voided_at IS NOT NULL AND voided_by_user_id IS NOT NULL))
 );
 
 CREATE INDEX idx_quotations_outlet_status ON sales.quotations(outlet_id, status);
@@ -220,6 +243,18 @@ CREATE TABLE sales.invoices (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     doc_no          VARCHAR(20) NOT NULL UNIQUE,                 -- IN-MMyy-NNNNNN
     quotation_id    UUID NOT NULL UNIQUE REFERENCES sales.quotations(id),
+    -- Kunjungan yang MENERBITKAN tagihan ini — belum tentu kunjungan pemilik slipnya.
+    --
+    -- Ditambahkan 1 Sep 2026 untuk §7.4 (UC-S-08). Slip konsinyasi terbit di kunjungan A lalu
+    -- ditagih saat di-balance di kunjungan B, dan sesudah itu `quotations.status` kedua jenis
+    -- slip sama-sama `SUCCESS` dengan `is_returned = true`. Fakta "siapa yang menerbitkan
+    -- tagihan ini" karena itu HILANG, dan pembatalan kunjungan B tak punya cara membedakan
+    -- tagihan yang lahir dari balance-nya sendiri (harus di-VOID) dari tagihan direct sale
+    -- yang sudah berdiri sejak slipnya dibuat di kunjungan A (tak boleh disentuh). Menebaknya
+    -- dari `issued_at` berarti menebak tagihan mana yang dibatalkan.
+    --
+    -- Nullable: tagihan boleh lahir di luar kunjungan mana pun.
+    activity_id     UUID REFERENCES sales.activities(id),
     outlet_id       UUID /* -> master.outlets (FK lintas modul dilepas) */,                  -- nullable jika walk-in
     trip_id         UUID NOT NULL /* -> trip.trips (FK lintas modul dilepas) */,
     total_amount    BIGINT NOT NULL CHECK (total_amount >= 0),
@@ -233,11 +268,31 @@ CREATE TABLE sales.invoices (
     -- Zona pembuatan (lihat catatan di activities) — menerangkan `issued_at` juga,
     -- yang dipajang di layar owner dan tercetak di struk pelanggan.
     created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
+    -- Kapan & oleh siapa dokumen ini di-VOID (ditambahkan 5 Sep 2026 bersama aging as-of,
+    -- UC-O-26). Sebelumnya hanya `status` yang menandainya, sehingga KAPAN sebuah tagihan
+    -- dibatalkan tak tersimpan di mana pun — `updated_at` bergerak untuk perubahan apa saja.
+    -- Akibatnya laporan umur piutang PADA TANGGAL LAMPAU harus membuang seluruh dokumen yang
+    -- kini VOID, termasuk yang saat itu masih terutang: piutang yang benar-benar ada pada
+    -- Agustus lenyap dari laporan Agustus hanya karena dibatalkan Oktober.
+    --
+    -- Nama kolomnya mengikuti kosakata statusnya (VOID → `voided_*`), sejajar
+    -- `sales.receipts`, bukan `canceled_*` seperti swaps/focs yang statusnya memang
+    -- "canceled". CHECK di bawah membuat VOID tanpa jejak waktu MUSTAHIL — tanpa itu kolom
+    -- ini akan kosong tepat pada baris yang membuatnya dibutuhkan.
+    voided_at       TIMESTAMP,
+    voided_by_user_id UUID /* -> auth.users (FK lintas modul dilepas) */,
+    void_reason     TEXT,
     created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
-    CHECK (paid_amount <= total_amount)
+    CHECK (paid_amount <= total_amount),
+    CONSTRAINT invoices_void_is_dated
+        CHECK (status <> 'VOID' OR (voided_at IS NOT NULL AND voided_by_user_id IS NOT NULL))
 );
 
+-- Aging PADA TANGGAL LAMPAU menyaring `voided_at`, bukan `status`.
+CREATE INDEX idx_invoices_voided_at ON sales.invoices(voided_at) WHERE voided_at IS NOT NULL;
+
+CREATE INDEX idx_invoices_activity ON sales.invoices(activity_id);
 CREATE INDEX idx_invoices_outlet_status ON sales.invoices(outlet_id, status);
 CREATE INDEX idx_invoices_trip ON sales.invoices(trip_id);
 CREATE INDEX idx_invoices_due_date ON sales.invoices(due_date) WHERE status IN ('UNPAID', 'PARTIAL');
@@ -360,8 +415,15 @@ CREATE TABLE sales.foc_transactions (
     given_at        TIMESTAMP NOT NULL DEFAULT NOW(),
     -- Zona pembuatan (lihat catatan di activities) — menerangkan `given_at` juga.
     created_tz      VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
+    -- Dibatalkan bersama kunjungannya (§7.4, 1 Sep 2026) — "barangnya diberikan dalam rangka
+    -- transaksi yang ternyata tidak jadi". Nomor dokumennya TETAP terpakai: `doc_no` adalah
+    -- deret berurut tanpa lompatan, dan mendaur ulang nomor yang pernah dibacakan ke pemilik
+    -- toko lebih buruk daripada satu nomor yang berakhir sebagai dokumen batal.
+    canceled_at     TIMESTAMP,
+    cancel_reason   TEXT,
     created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    CHECK ((canceled_at IS NULL) = (cancel_reason IS NULL)),
     CONSTRAINT foc_walk_in_or_outlet
         CHECK ((is_walk_in = TRUE AND outlet_id IS NULL) OR (is_walk_in = FALSE AND outlet_id IS NOT NULL))
 );
@@ -423,19 +485,50 @@ CREATE INDEX idx_foc_photos_foc ON sales.foc_photos(foc_transaction_id);
 --  agregat di sistem ini sejak 10 Agu 2026)
 -- =====================================================================
 
--- Swap (tukar barang) atas retur direct-sale yang sudah dibayar — 1:1, nol uang, foto wajib.
+-- Swap (tukar barang) atas barang yang SUDAH TERTAGIH — 1:1, nol uang, foto wajib.
+--
+-- Dua sumbernya (29 Agu 2026): retur penjualan langsung, dan KELEBIHAN retur konsinyasi —
+-- barang yang di kunjungan lalu tak terlihat di rak lalu terlanjur dihitung laku, dan karena
+-- itu ditolak `RETURN_EXCEEDS_QUOTATION` oleh balance stock (J16). Keduanya barang yang
+-- uangnya sudah masuk, jadi jalan keluarnya menukar barang, bukan mengurangi tagihan.
+--
+-- `quotation_id`, BUKAN `invoice_id` (J20). Yang ditukar selalu barang dari sebuah slip, dan
+-- quotation adalah dokumen BARANGNYA; invoice hanya dokumen uangnya. Menunjuk invoice akan
+-- membuat swap atas slip konsinyasi yang belum menerbitkan tagihan mustahil dicatat.
+--
+-- Slip yang ditunjuk BOLEH yang sudah `is_returned` — swap tidak menuntut slip terbuka, dan
+-- tidak menuntut balance mendahuluinya. Justru slip yang sudah ditutup yang paling lazim:
+-- barang yang tertagih adalah barang yang perhitungannya sudah selesai.
 CREATE TABLE sales.swaps (
     id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    invoice_id         UUID NOT NULL REFERENCES sales.invoices(id),         -- invoice direct-sale asal
+    quotation_id       UUID NOT NULL REFERENCES sales.quotations(id),       -- slip asal barangnya
     outlet_id          UUID NOT NULL /* -> master.outlets (FK lintas modul dilepas) */,
     trip_id            UUID NOT NULL /* -> trip.trips (FK lintas modul dilepas) */,
     activity_id        UUID REFERENCES sales.activities(id),
     notes              TEXT,
+    -- Ditambahkan 29 Agu 2026: sebelumnya swaps satu-satunya dokumen sales tanpa zona, padahal
+    -- movement yang lahir darinya harus MEWARISI zona dokumennya (server berjalan UTC).
+    created_tz         VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
     created_by_user_id UUID NOT NULL /* -> auth.users (FK lintas modul dilepas) */,
-    created_at         TIMESTAMP NOT NULL DEFAULT NOW()
+    -- Dibatalkan bersama kunjungannya (§7.4, 1 Sep 2026).
+    --
+    -- Ini TIDAK membatalkan keputusan 29 Agu bahwa swap tuntas seketika dan karena itu tak
+    -- punya kolom keadaan: `settled_at` dicabut karena ia menjanjikan keadaan "belum tuntas"
+    -- yang tak pernah ada. Kolom ini beda jenisnya — ia tidak menerangkan kemajuan swap,
+    -- melainkan mencatat bahwa KUNJUNGAN yang melahirkannya dinyatakan keliru, dan itu
+    -- keadaan yang memang bisa terjadi pada dokumen apa pun.
+    canceled_at        TIMESTAMP,
+    cancel_reason      TEXT,
+    created_at         TIMESTAMP NOT NULL DEFAULT NOW(),
+    CHECK ((canceled_at IS NULL) = (cancel_reason IS NULL))
 );
 
-CREATE INDEX idx_swaps_invoice ON sales.swaps(invoice_id);
+-- Keempatnya mengikuti penyaring `GET /swaps` (§11.5); tanpa indeksnya, riwayat swap sebuah
+-- outlet menyisir seluruh tabel.
+CREATE INDEX idx_swaps_quotation ON sales.swaps(quotation_id);
+CREATE INDEX idx_swaps_outlet    ON sales.swaps(outlet_id);
+CREATE INDEX idx_swaps_trip      ON sales.swaps(trip_id);
+CREATE INDEX idx_swaps_activity  ON sales.swaps(activity_id);
 
 CREATE TABLE sales.swap_items (
     id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -32,6 +32,18 @@ const box = cva("flex-row items-center justify-center gap-2.5 rounded-xl px-5", 
        * patah di tema gelap, tempat `danger` justru salmon TERANG.
        */
       danger: "bg-danger",
+      /**
+       * Aksi merusak yang BUKAN aksi utama layar — pembatalan kunjungan (§7.4) yang
+       * berdampingan dengan "Lanjutkan kunjungan".
+       *
+       * Ada karena dua bentuk yang sudah ada sama-sama salah di tempat itu: `danger` yang
+       * berlatar penuh berdiri sebesar tombol yang paling sering ditekan, sedangkan `ghost`
+       * biasa memakai warna primer sehingga tak ada satu pun tanda bahwa yang ditekan tidak
+       * bisa dikembalikan. Varian tersendiri, bukan `className="text-danger"` di pemanggil:
+       * `className` menempel pada KOTAKNYA, sementara warna label dan ikon datang dari
+       * {@link tint} — tambalan itu tak akan mengubah apa pun yang terlihat.
+       */
+      ghostDanger: "bg-transparent",
       outline: "border-[1.5px] border-primary bg-transparent",
       ghost: "bg-transparent",
       muted: "bg-muted",
@@ -56,6 +68,9 @@ const tint = cva("", {
     variant: {
       default: "text-primary-foreground",
       danger: "text-danger-foreground",
+      // Warna BAHAYA itu sendiri, bukan `danger-foreground`: yang di belakangnya latar layar,
+      // bukan bidang merah.
+      ghostDanger: "text-danger",
       outline: "text-primary",
       ghost: "text-primary",
       muted: "text-muted-foreground",

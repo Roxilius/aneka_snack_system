@@ -10,7 +10,8 @@ export const PERMISSIONS = {
   OUTLET_CREATE: "outlet:create",
   OUTLET_READ: "outlet:read",
   OUTLET_UPDATE: "outlet:update",
-  OUTLET_APPROVE: "outlet:approve",
+  // OUTLET_APPROVE DICABUT 2 Sep 2026 bersama alur persetujuan outlet (V003 ikut
+  // membuang izinnya). Outlet keliru dibereskan lewat Ubah/Nonaktifkan/Hapus.
   OUTLET_DELETE: "outlet:delete",
   ROUTE_CREATE: "route:create",
   ROUTE_READ: "route:read",
@@ -126,6 +127,18 @@ export const PERMISSIONS = {
    * invoice, padahal keduanya menjawab pertanyaan yang berbeda.
    */
   BALANCE_STOCK_READ: "balance_stock:read",
+  /**
+   * Tukar barang (§11.5), 29 Agu 2026 — keluarga SENDIRI, dan sengaja BUKAN
+   * `quotation:create` seperti yang sempat ditulis kontrak lama.
+   *
+   * Slip mengeluarkan barang jualan dari van untuk DITAGIHKAN; swap menukar barang yang
+   * uangnya sudah masuk dan tidak menyentuh tagihan sama sekali. Izin yang dipakai bersama
+   * membuat pencabutan salah satunya mustahil tanpa mencabut keduanya — dan yang lebih
+   * mungkin dicabut owner justru swap, sebab ia satu-satunya jalur yang mengeluarkan barang
+   * tanpa menerbitkan angka penjualan.
+   */
+  SWAP_CREATE: "swap:create",
+  SWAP_READ: "swap:read",
   RECEIPT_CREATE: "receipt:create",
   /**
    * Mencatat pembayaran outlet yang masuk LANGSUNG ke rekening owner (`POST /receipts/office`),
@@ -148,7 +161,13 @@ export const PERMISSIONS = {
    * yang seharusnya ikut turun sebesar receipt yang di-void.
    */
   RECEIPT_VOID: "receipt:void",
-  WALK_IN_SALE_CREATE: "walk_in_sale:create",
+  /*
+   * `WALK_IN_SALE_CREATE` DIHAPUS 26 Agu 2026. Penjualan walk-in tak lagi punya endpoint
+   * sendiri: ia kunjungan ber-`kind = WALK_IN` yang memakai rantai `POST /activities` →
+   * `/quotations` → `/receipts` → `/checkout`, seluruhnya berizin `activity:create` dan
+   * `receipt:create` yang sudah dipegang sales. Izin tanpa endpoint tetap muncul di layar
+   * Peran & Izin sebagai kemampuan yang bisa dicentang — kendali yang berbohong.
+   */
   EXPENSE_CREATE: "expense:create",
   /**
    * Sisi BACA biaya trip. Dulu `GET /expenses` dijaga `expense:create`, yaitu izin

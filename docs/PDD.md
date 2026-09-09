@@ -356,7 +356,7 @@ graph LR
     Dashboard([Lihat Dashboard])
 
     ManageMaster([Kelola Master Data])
-    ApproveOutlet([Approve Outlet Baru])
+    KelolaOutlet([Kelola Outlet])
     SetPrice([Set Harga Outlet-Product])
     ViewForecast([Lihat Forecasting])
 
@@ -414,7 +414,7 @@ graph LR
 
 ### 3.2 Daftar Use Case
 
-> ⚠ **Katalog ini TIDAK LENGKAP — pakai [USE_CASES.md](USE_CASES.md).**
+> ⚠ **Katalog ini TIDAK LENGKAP — pakai [USE_CASE_MODEL.md](USE_CASE_MODEL.md).**
 > Dua puluh tiga baris di bawah melewatkan ±40 kapabilitas yang sudah dirancang di
 > PRD §10 dan API_CONTRACT: manajemen pengguna & permission role, price code,
 > permintaan top-up, titip barang, swap, checkout + FOC, piutang, audit log, system
@@ -422,14 +422,14 @@ graph LR
 > baris ini pun hanya tiga yang punya spesifikasi penuh (§3.3).
 >
 > Daftar ini **tetap dipertahankan** karena diagram §3.1 dan bab-bab berikutnya
-> merujuknya, dan karena `USE_CASES.md` memetakan nomor barunya kembali ke sini.
+> merujuknya, dan karena `USE_CASE_MODEL.md` memetakan nomor barunya kembali ke sini.
 > Untuk daftar yang lengkap beserta spesifikasi tiap use case, mulai dari sana.
 
 | ID | Nama Use Case | Aktor Utama | Deskripsi Singkat |
 |---|---|---|---|
 | UC-01 | Login | Semua | Autentikasi via email + password, terima JWT |
 | UC-02 | Lihat Dashboard | Semua (role-specific) | Tampilkan KPI sesuai role |
-| UC-03 | Approve Outlet Baru | Owner | Setujui/tolak outlet yang dibuat sales |
+| UC-03 | Kelola Outlet | Owner | Ubah, nonaktifkan, atau hapus outlet — termasuk yang didaftarkan sales |
 | UC-04 | Set Harga Outlet-Product | Owner | Atur harga unik per (outlet, product) |
 | ~~UC-05~~ | ~~Approve/Reject Refund~~ | — | **DICABUT 14 Agu 2026** (PRD §10.15). Kebutuhan mengoreksi uang dijawab void receipt (`receipt:void`, owner) |
 | UC-06 | Lihat Forecasting | Owner | Lihat moving average + reorder suggestion |
@@ -483,7 +483,7 @@ graph LR
 | **Post-condition** | (1) Stock return tercatat (movement IN ke van per kondisi). (2) Bila last quotation `PENDING` → invoice tergenerate, quotation status `SUCCESS` + `is_returned=true`. (3) Bila last quotation `SUCCESS` → hanya stock return; **tidak ada jalur uang** (refund dicabut 14 Agu 2026). |
 | **Main Flow (Quotation PENDING)** | 1. Sales buka menu Balance Stock dari activity.<br/>2. Sistem tampilkan last quotation outlet ini + daftar items (product, qty awal).<br/>3. Sales input return per item: `qty_good`, `qty_obbf`, `qty_spoiled`.<br/>4. Sistem hitung qty laku = qty_quotation − sum return.<br/>5. Sales klik submit.<br/>6. Mobile `POST /balance-stock` dengan idempotency key.<br/>7. Server transaction: create `activity_stock_returns`, stock movements IN per kondisi, create Invoice + invoice_items snapshot (untuk qty laku), update quotation status.<br/>8. Server return response detail invoice baru.<br/>9. Mobile tampil ringkasan + opsi cetak invoice. |
 | **Main Flow (Quotation SUCCESS)** | Step 7 hanya create stock returns + movements. Tidak ada invoice baru, dan tidak ada jalur uang — barang yang sudah dibayar dan diretur diselesaikan lewat **swap**. |
-| **Exception E1 — Sum return > qty quotation per item** | Server return 422 `VALIDATION_FAILED`. |
+| **Exception E1 — Sum return > qty quotation per item** | Server return 422 `RETURN_EXCEEDS_QUOTATION`, dan layar mengarahkan kelebihannya ke menu **Swap** (UC-S-12) — bukan sekadar menolak angkanya. Kelebihan itu berasal dari barang yang sudah TERTAGIH di kunjungan sebelumnya, dan memperlakukannya sebagai retur akan mengurangi tagihan atas uang yang sudah masuk. |
 
 #### UC-17: Walk-in Sale
 
@@ -492,18 +492,20 @@ graph LR
 | **ID** | UC-17 |
 | **Nama** | Walk-in Sale |
 | **Aktor Primer** | Sales Staff |
-| **Tujuan** | Melayani pelanggan walk-in (end user) yang datang ke van; 1-klik auto-create Quotation+Invoice+Receipt; wajib full payment. |
+| **Tujuan** | Melayani pelanggan walk-in (end user) yang datang ke van; wajib full payment. **Bentuk 1-klik dicabut 26 Agu 2026** — ia KUNJUNGAN ber-`kind = WALK_IN` yang memakai rantai dokumen yang sama dengan kunjungan outlet. |
 | **Pre-condition** | Trip status `IN_PROGRESS`. |
-| **Post-condition** | (1) Quotation, Invoice, Receipt tercatat dengan 3 `doc_no` berbeda. (2) Stock movement OUT van. (3) Bila ada transfer/QRIS, receipt evidence ter-upload. (4) Struk thermal tercetak. |
-| **Main Flow** | 1. Sales buka menu Walk-in.<br/>2. Input opsional: nama customer + HP.<br/>3. Pilih produk + qty (harga default dari `products.base_price`, sales bisa ubah).<br/>4. Pilih payment: cash, transfer/QRIS, atau kombinasi.<br/>5. Bila transfer > 0: input transfer_ref + upload foto bukti (gallery atau camera).<br/>6. Validasi mobile: cash + transfer == invoice total.<br/>7. Klik submit, mobile `POST /walk-in-sales` dengan idempotency key.<br/>8. Server validasi business rule, dalam 1 transaction: generate 3 doc_no, create entity-entity, stock movement, evidences.<br/>9. Server return response 3 dokumen.<br/>10. Mobile prompt cetak struk (UC-21). |
-| **Exception E1 — Partial payment** | Mobile validasi sebelum kirim. Server backup validasi: 400 `WALK_IN_PAYMENT_MISMATCH`. |
+| **Post-condition** | (1) Activity `WALK_IN`, Quotation (`is_returned = true`), Invoice (`due_date` null), dan Receipt tercatat dengan `doc_no` masing-masing. (2) Stock movement **OUT van, keluar ledger**. (3) Bila ada transfer/QRIS, receipt evidence ter-upload. (4) Kunjungannya `COMPLETED` lewat checkout. (5) Struk thermal tercetak. |
+| **Main Flow** | 1. Sales membuka Rencana kunjungan → tombol lengket "Jual ke pembeli di van" → "Mulai penjualan baru" (`POST /activities`, `kind = WALK_IN`).<br/>2. Pilih produk + qty — harga dari price code ber-`code` `Walk-In`, fallback `products.base_price`; input opsional nama customer + HP. Pilihan "titip dulu" tidak ditawarkan.<br/>3. Kirim slip (`POST /quotations`, `confirmWithInvoice` wajib `true`): barang keluar van, tagihan terbit.<br/>4. Pilih payment: cash, transfer/QRIS, atau kombinasi — jumlahnya wajib PERSIS sisa tagihan.<br/>5. Bila transfer > 0: input transfer_ref + foto bukti; `POST /receipts`.<br/>6. Tutup penjualan lewat `POST /checkout` (FOC opsional).<br/>7. Mobile prompt cetak struk (UC-21). |
+| **Exception E1 — Partial payment** | Ditolak layar, usecase, DAN server: 400 `WALK_IN_PAYMENT_MISMATCH`. |
 | **Exception E2 — Transfer tanpa evidence** | 400 `RECEIPT_EVIDENCE_REQUIRED`. |
+| **Exception E3 — Dikirim sebagai konsinyasi** | 422 `WALK_IN_REQUIRES_INVOICE`. |
+| **Exception E4 — Ditutup sebelum lunas** | 422 `WALK_IN_NOT_SETTLED`. |
 
 ---
 
 ## 4. Activity Diagram
 
-### 4.1 Owner — Approve Outlet & Lihat Dashboard
+### 4.1 Owner — Kelola Outlet & Lihat Dashboard
 
 **Gambar 4.1** Activity Diagram Owner
 
@@ -514,12 +516,12 @@ flowchart TD
     Login -- Ya --> Dashboard[Tampil Dashboard Owner]
     Dashboard --> Choice{Pilih aksi}
     Choice -- Lihat KPI --> ViewKPI[Total sales, top product, low stock]
-    Choice -- Approve Outlet --> ListPending[Tampil list outlet PENDING_APPROVAL]
-    ListPending --> SelectOutlet[Pilih outlet]
-    SelectOutlet --> ApproveDecision{Approve / Reject?}
-    ApproveDecision -- Approve --> POSTApprove[POST /outlets id approve]
-    POSTApprove --> StatusActive[Outlet status = ACTIVE]
-    ApproveDecision -- Reject --> StatusInactive[Outlet status = INACTIVE]
+    Choice -- Kelola Outlet --> ListOutlet[Tampil daftar outlet]
+    ListOutlet --> SelectOutlet[Pilih outlet]
+    SelectOutlet --> EditDecision{Ubah / Nonaktifkan?}
+    EditDecision -- Ubah --> PUTOutlet[PUT /outlets id]
+    PUTOutlet --> StatusActive[Outlet status = ACTIVE]
+    EditDecision -- Nonaktifkan --> StatusInactive[Outlet status = INACTIVE]
     StatusActive --> Dashboard
     StatusInactive --> Dashboard
     Choice -- Logout --> Logout[POST /auth/logout] --> End([Selesai])
@@ -607,9 +609,10 @@ flowchart TD
     CreateReceipt --> Print[Cetak struk thermal]
     Print --> CheckoutPage
 
-    InOutletAction -- Walk-in --> WalkInForm[Form walk-in: items + payment + evidence]
-    WalkInForm --> CreateWalkIn[POST /walk-in-sales]
-    CreateWalkIn --> Print
+    InOutletAction -- Walk-in --> WalkInStart[POST /activities kind WALK_IN]
+    WalkInStart --> WalkInSlip[POST /quotations confirmWithInvoice true]
+    WalkInSlip --> InputAmount
+    InputAmount --> Print
 
     CheckoutPage[Checkout Page: review ringkasan]
     CheckoutPage --> FocDecision{Beri FOC?}
@@ -1113,11 +1116,11 @@ Opname van di akhir trip dilakukan gudang saat van kembali, bukan sales. Urutan 
 
 Konsinyasi diselesaikan pada trip berikutnya, jadi quotation yang masih menunggu bisa melintasi batas trip: dibuat di satu trip, invoicenya terbit di trip lain saat balance stock. Trip yang ditutup tidak memaksa quotation menunggu ini ikut selesai. Titip barang (parkir stok) berbeda dari konsinyasi: barang keluar dari van ke lokasi titip yang bebas (loket, outlet, atau tempat lain), boleh diambil sebagian, dan bisa lintas trip.
 
-Pembayaran berdiri sendiri dan tidak menahan penyelesaian kunjungan — sebuah kunjungan boleh selesai walau invoicenya belum lunas. Urutan kegiatan di outlet: check-in, balance stock, stock in slip, cetak dokumen penjualan, lalu checkout (FOC dan catatan).
+Pembayaran tidak menahan penyelesaian kunjungan — sebuah kunjungan boleh selesai walau invoicenya belum lunas — tetapi ia PUNYA tempatnya di dalam urutan, dan sekaligus punya pintu di luarnya (menu pembayaran tingkat trip, untuk menyapu piutang lama). Urutan kegiatan di outlet ada ENAM langkah: check-in, balance stock, stock in slip, **swap**, pembayaran, lalu checkout (FOC dan catatan). Urutannya bukan selera — barang dibereskan lebih dulu, uang ditagih belakangan; menagih sebelum swap berarti menghitung uang atas keadaan barang yang masih akan berubah di langkah berikutnya. Langkah yang tak punya pekerjaan HILANG dari rantainya, bukan dipajang mati: balance stock absen bila outlet tak punya slip terbuka, swap absen bila outlet belum pernah menerima satu pun slip, dan pembayaran absen bila tak ada tagihan beredar.
 
 Ada beberapa alur baru yang model datanya dirinci di [DB_SCHEMA.md](DB_SCHEMA.md) §3.12: permintaan top-up dari sales ke gudang, swap (tukar barang), dan pencatatan packing list per kardus/plastik. Cakupan MVP juga bertambah dengan cargo, titip, biaya trip, serta tutup trip dan opname.
 
-Beberapa penyederhanaan state: kunjungan tidak lagi memakai status "sedang berjalan" (cukup dimulai, selesai, atau batal); cargo tidak lagi punya status "tiba" tersendiri; invoice hanya bisa dibatalkan lewat pembatalan kunjungan; penolakan outlet dilakukan lewat `POST /outlets/{id}/reject`; dan refund **dicabut seluruhnya** 14 Agu 2026 sehingga tak ada lagi jalur uang keluar di lapangan.
+Beberapa penyederhanaan state: kunjungan tidak lagi memakai status "sedang berjalan" (cukup dimulai, selesai, atau batal); cargo tidak lagi punya status "tiba" tersendiri; invoice hanya bisa dibatalkan lewat pembatalan kunjungan; persetujuan outlet DICABUT 2 Sep 2026 sehingga outlet buatan sales lahir langsung `ACTIVE`; dan refund **dicabut seluruhnya** 14 Agu 2026 sehingga tak ada lagi jalur uang keluar di lapangan.
 
 ### 7.1 Trip Status
 
@@ -1138,7 +1141,7 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
     [*] --> STARTED : check-in serviceType NORMAL
-    [*] --> STARTED : WALK_IN — implisit dari POST /walk-in-sales
+    [*] --> STARTED : POST /activities kind WALK_IN
     [*] --> COMPLETED : check-in serviceType CLOSED (outlet tutup)
     STARTED --> COMPLETED : Checkout
     STARTED --> CANCELED : Catatan keliru (salah outlet / salah input)
@@ -1218,10 +1221,7 @@ dicatat memakai **void receipt**, yang lifecycle-nya sudah tergambar di §7.4
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING_APPROVAL : Created by sales
-    [*] --> ACTIVE : Created by owner
-    PENDING_APPROVAL --> ACTIVE : Owner approve
-    PENDING_APPROVAL --> INACTIVE : Owner reject
+    [*] --> ACTIVE : Created by sales or owner
     ACTIVE --> INACTIVE : Owner deactivate
     INACTIVE --> ACTIVE : Owner reactivate
 ```
@@ -1330,7 +1330,7 @@ sequenceDiagram
 
 ### 9.2 RBAC Enforcement
 
-- **Backend**: Spring Security filter cek JWT, extract `role` + `permissions` claims. Setiap endpoint annotated `@PreAuthorize("hasAuthority('outlet:approve')")` atau cek manual di service. **Ini satu-satunya penegakan yang menentukan** — guard di frontend hanya UX, bukan keamanan.
+- **Backend**: Spring Security filter cek JWT, extract `role` + `permissions` claims. Setiap endpoint annotated `@PreAuthorize("hasAuthority('outlet:delete')")` atau cek manual di service. **Ini satu-satunya penegakan yang menentukan** — guard di frontend hanya UX, bukan keamanan.
 - **Web (Next.js)**: `middleware.ts` membaca cookie sesi dan melakukan redirect berdasarkan role **di sisi server**, sebelum halaman dikirim ke browser. Sales mencoba akses `/owner/...` → redirect ke `/sales/dashboard`. Karena berjalan di server, guard ini tidak dapat di-*bypass* dengan mengubah state di DevTools.
 - **Mobile (React Native)**: route group `expo-router` per role (`(sales)/`); navigasi di luar grup di-*redirect* ke dashboard sales.
 

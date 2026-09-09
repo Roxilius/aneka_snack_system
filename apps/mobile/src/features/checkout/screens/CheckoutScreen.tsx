@@ -9,7 +9,12 @@ import type { PenyegaranLapangan } from "@/src/shared/lib/field-refresh";
 import { cn } from "@/src/shared/lib/cn";
 import { failureMessage } from "@/src/shared/lib/failure-message";
 import { PRODUK_TANPA_NAMA } from "@/src/shared/lib/product-label";
-import { isVisitLocked, type VisitState, type VisitStepId } from "@/src/shared/lib/visit-flow";
+import {
+  isVisitLocked,
+  ruteHub,
+  type VisitState,
+  type VisitStepId,
+} from "@/src/shared/lib/visit-flow";
 import { Banner } from "@/src/shared/ui/Banner";
 import { BilahLangkah } from "@/src/shared/ui/BilahLangkah";
 import { Button } from "@/src/shared/ui/Button";
@@ -62,7 +67,14 @@ export function CheckoutScreen({
   activityId,
   penyegaran,
 }: {
-  outletId: string;
+  /**
+   * `null` = menutup penjualan WALK-IN (26 Agu 2026).
+   *
+   * Aturan FOC-nya identik — barang gratis di depan van tetap barang gratis. Yang berbeda
+   * satu: penjualan yang tagihannya belum lunas TIDAK BISA ditutup, sebab tak ada outlet yang
+   * bisa ditagih sisanya.
+   */
+  outletId: string | null;
   activityId: string;
   penyegaran: PenyegaranLapangan;
 }) {
@@ -136,6 +148,17 @@ export function CheckoutScreen({
 
   const hasFoc = filledRows.length > 0;
   const totalPcs = filledRows.reduce((sum, row) => sum + row.qty, 0);
+  /**
+   * Penjualan WALK-IN yang tagihannya belum lunas TIDAK BISA ditutup (W8, 26 Agu 2026).
+   *
+   * Server menolaknya (`WALK_IN_NOT_SETTLED`) dan usecase menolaknya sebelum mengantre; yang
+   * dilakukan layar adalah MENGATAKANNYA — tombol yang mati tanpa sebab adalah tombol yang
+   * dicoba berkali-kali, dan sales tak akan menebak bahwa yang menahannya adalah uang.
+   *
+   * Kunjungan OUTLET tidak dijaga begini: tagihan toko memang boleh menunggak, dan itulah
+   * gunanya piutang.
+   */
+  const belumLunas = !outletId && roadmap.hasOutstandingInvoice;
   const draftTouched =
     draft.items.length > 0 || draft.notes.trim().length > 0 || draft.photoUris.length > 0;
 
@@ -143,23 +166,29 @@ export function CheckoutScreen({
     () =>
       history
         ? {
+            isWalkIn: !outletId,
             hasOtherOpenQuotation: false,
             hasBalanceContent: roadmap.hasBalanceContent,
             hasQuotationContent: roadmap.hasQuotationContent,
             hasOutstandingInvoice: false,
             hasReceiptContent: roadmap.hasReceiptContent,
+            hasSwappableQuotation: roadmap.hasSwappableQuotation,
+            hasSwapContent: roadmap.hasSwapContent,
             hasCheckoutContent: true,
             isHistory: true,
           }
         : {
+            isWalkIn: !outletId,
             hasOtherOpenQuotation: roadmap.hasOtherOpenQuotation,
             hasBalanceContent: roadmap.hasBalanceContent,
             hasQuotationContent: roadmap.hasQuotationContent,
             hasOutstandingInvoice: roadmap.hasOutstandingInvoice,
             hasReceiptContent: roadmap.hasReceiptContent,
+            hasSwappableQuotation: roadmap.hasSwappableQuotation,
+            hasSwapContent: roadmap.hasSwapContent,
             hasCheckoutContent: focList.length > 0,
           },
-    [history, roadmap, focList.length],
+    [history, outletId, roadmap, focList.length],
   );
 
   const completedSteps: VisitStepId[] = history ? ["check-in", "checkout"] : ["check-in"];
@@ -176,7 +205,7 @@ export function CheckoutScreen({
 
   /** Kembali ke hub kunjungan — rantainya memang habis di sini. */
   const kembaliKeHub = useCallback(() => {
-    router.dismissTo({ pathname: "/trip/activity/[outletId]", params: { outletId } });
+    router.dismissTo(ruteHub(outletId));
   }, [router, outletId]);
 
   function toggleProduct(productId: string, dipilih: boolean) {
@@ -273,9 +302,26 @@ export function CheckoutScreen({
       lekat={bilah}
       aksi={
         <>
+          {/*
+            Sebabnya berdiri TEPAT DI ATAS tombolnya, ikut lengket: keterangan yang tinggal di
+            tengah layar tak pernah terbaca orang yang sedang menekan tombol di dasar.
+          */}
+          {belumLunas ? (
+            <Text size="xs" className="text-danger-strong">
+              Penjualan di van ini belum lunas. Terima dulu sisa pembayarannya lewat langkah
+              Pembayaran — sesudah ditutup, tak ada lagi yang bisa ditagih.
+            </Text>
+          ) : null}
           <Button
-            label={hasFoc ? `Tutup kunjungan & catat ${formatNumber(totalPcs)} pcs gratis` : "Tutup kunjungan"}
+            label={
+              belumLunas
+                ? "Belum bisa ditutup"
+                : hasFoc
+                  ? `Tutup ${outletId ? "kunjungan" : "penjualan"} & catat ${formatNumber(totalPcs)} pcs gratis`
+                  : `Tutup ${outletId ? "kunjungan" : "penjualan"}`
+            }
             iconLeft="check"
+            disabled={belumLunas}
             loading={saving}
             loadingLabel="Menyimpan…"
             onPress={() => {

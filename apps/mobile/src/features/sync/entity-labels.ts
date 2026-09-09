@@ -18,6 +18,7 @@ export const LABEL_ENTITAS: Record<OutboxEntity, string> = {
   CARGO_PICKUP: "Pengambilan cargo",
   ACTIVITY: "Kunjungan outlet",
   BALANCE_STOCK: "Hitung sisa titipan",
+  SWAP: "Tukar barang",
   QUOTATION: "Stock in ke outlet",
   RECEIPT: "Penerimaan pembayaran",
   EXPENSE: "Biaya trip",

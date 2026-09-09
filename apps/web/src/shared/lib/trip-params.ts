@@ -51,7 +51,19 @@ type RawParam = string | string[] | undefined;
 const firstOf = (raw: RawParam): string =>
   (Array.isArray(raw) ? (raw[0] ?? "") : (raw ?? "")).trim();
 
+/**
+ * Parameter URL → tab layar.
+ *
+ * `ALL` ikut sejak 26 Agu 2026, dan ia BUKAN status backend — ia satu-satunya cara URL
+ * menyatakan "tanpa penyaringan". Sebelumnya "Semua" tak pernah ditulis ke URL, sehingga
+ * href tab itu menjadi `/warehouse/trips` polos — dan layar gudang, yang bakunya
+ * `planned`, membacanya kembali sebagai "Direncanakan". Akibatnya tab "Semua" di sana
+ * MUSTAHIL dipilih: mengekliknya mendarat di tab yang sedang aktif, dan daftar yang tetap
+ * kosong terbaca sebagai data yang hilang. `/owner/trips` luput dari gejalanya hanya
+ * karena bakunya kebetulan `all`.
+ */
 const STATUS_BY_PARAM: Record<string, TripStatusFilter> = {
+  ALL: "all",
   PLANNED: "planned",
   IN_PROGRESS: "in_progress",
   CLOSED: "closed",
@@ -77,12 +89,31 @@ export function parseTripQuery(
   };
 }
 
-/** Tab layar → parameter `status` backend (`all` berarti filter tidak dikirim). */
+/**
+ * Tab layar → parameter `status` BACKEND. `all` menjadi `undefined`: penyaringnya memang
+ * tidak dikirim.
+ *
+ * Sengaja TERPISAH dari {@link urlStatusParam} yang menulis URL layar. Keduanya sempat
+ * satu fungsi, dan itulah asal bugnya: "tanpa penyaringan" adalah keadaan yang sah untuk
+ * DIKATAKAN sebuah URL, tetapi bukan nilai yang bisa dikirim ke `GET /trips`. Satu fungsi
+ * untuk dua sisi memaksa salah satunya mengalah, dan yang mengalah adalah URL.
+ */
 export function statusParam(status: TripStatusFilter): TripStatus | undefined {
   if (status === "planned") return "PLANNED";
   if (status === "in_progress") return "IN_PROGRESS";
   if (status === "closed") return "CLOSED";
   return undefined;
+}
+
+/**
+ * Tab layar → parameter `status` URL. SELALU terisi, termasuk `ALL`.
+ *
+ * Itu yang membuat URL menyatakan dirinya sendiri di KEDUA layar: tautan yang dikirim ke
+ * staf membuka tab yang sama dengan yang dilihat pengirimnya, apa pun baku layarnya — dan
+ * baku yang kelak digeser tidak diam-diam mengubah arti tautan yang sudah beredar.
+ */
+function urlStatusParam(status: TripStatusFilter): string {
+  return statusParam(status) ?? "ALL";
 }
 
 /**
@@ -93,10 +124,16 @@ export function statusParam(status: TripStatusFilter): TripStatus | undefined {
  * kosong, yang terbaca sebagai "tidak ada trip" alih-alih "halaman 3 dari hasil baru
  * tidak ada".
  *
- * Status ditulis ke URL BILA BUKAN `all` — termasuk saat ia kebetulan sama dengan
- * bakunya sebuah layar. Kalau nilai baku dihilangkan, tautan `/warehouse/trips` yang
- * dikirim ke staf akan membuka tab berbeda dari yang dilihat pengirimnya begitu bakunya
- * suatu saat digeser.
+ * Status SELALU ditulis ke URL (26 Agu 2026) — termasuk `ALL`, dan termasuk saat ia
+ * kebetulan sama dengan bakunya sebuah layar.
+ *
+ * Sebelumnya `all` dikecualikan, dan pengecualian itu membuat tab "Semua" di
+ * `/warehouse/trips` MUSTAHIL dipilih: href-nya menjadi `/warehouse/trips` polos, yang
+ * dibaca kembali sebagai baku layar itu — `planned`. Yang terlihat pengguna bukan tab yang
+ * tak berpindah, melainkan daftar yang tetap kosong, dan itu terbaca sebagai data yang
+ * hilang. Alasan kedua tetap berlaku seperti dulu: tautan yang dikirim ke staf harus
+ * membuka tab yang sama dengan yang dilihat pengirimnya, walau baku layarnya suatu saat
+ * digeser.
  */
 export function buildTripsHref(
   current: TripQuery,
@@ -111,8 +148,7 @@ export function buildTripsHref(
 
   const qs = new URLSearchParams();
   if (next.salesUserId) qs.set("salesUserId", next.salesUserId);
-  const status = statusParam(next.status);
-  if (status) qs.set("status", status);
+  qs.set("status", urlStatusParam(next.status));
   if (next.page > 0) qs.set("page", String(next.page));
 
   const query = qs.toString();
@@ -124,8 +160,8 @@ export function buildTripsHref(
  *
  * `PLANNED` belum punya apa pun untuk direkonsiliasi, dan `CLOSED` ditolak server dengan
  * `TRIP_NOT_ACTIVE`. Menawarkan tombol yang pasti gagal memaksa pengguna menemukan
- * aturannya lewat pesan error — pola yang sama sudah dipakai `owner/outlets` (Setujui
- * hanya muncul pada baris `PENDING_APPROVAL`).
+ * aturannya lewat pesan error — pola yang sama sudah dipakai `owner/outlets` (Hapus
+ * outlet tertahan selama tagihannya belum lunas, dan tombolnya menjelaskan sebabnya).
  */
 export const canCloseTrip = (status: TripStatus): boolean => status === "IN_PROGRESS";
 

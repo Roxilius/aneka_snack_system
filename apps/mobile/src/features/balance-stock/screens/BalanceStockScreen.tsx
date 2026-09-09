@@ -111,7 +111,7 @@ export function BalanceStockScreen({
    * Perakit yang sama dipakai ketiga layar langkah, dan itu yang membuat ketiganya mustahil
    * memajang roadmap yang berbeda untuk kunjungan yang sama.
    */
-  const dokumen = useVisitDocs(activityId);
+  const dokumen = useVisitDocs(activityId, outletId);
   /*
    * Tagihan beredar dibaca DI SINI walau layar ini tak menagih apa pun (25 Agu 2026): tanpa
    * itu langkah Pembayaran hilang dari roadmap DAN dilewati `langkahBerikutnya`, tepat pada
@@ -129,6 +129,8 @@ export function BalanceStockScreen({
     hasQuotationContent: dokumen.slipDibuat != null,
     hasOutstandingInvoice: !riwayat && adaTagihanBeredar,
     hasReceiptContent: dokumen.payments.length > 0,
+    hasSwappableQuotation: dokumen.adaSlipUntukSwap,
+    hasSwapContent: dokumen.swaps.length > 0,
     /* Jejak checkout — alasannya di `CheckInScreen`. */
     hasCheckoutContent: kunjungan?.status === "COMPLETED" && kunjungan.serviceType === "NORMAL",
     isHistory: riwayat,
@@ -329,13 +331,20 @@ function lanjutSetelahBalance(
    * `hasBalanceContent: true` WAJIB, dan ketiadaannya adalah bug (25 Agu 2026): tanpa itu
    * `balance-summary` tidak berdiri di daftar yang sudah tersaring, `findIndex` menjawab -1,
    * dan `langkahBerikutnya` mengembalikan null — sales dibuang ke hub tepat sesudah mengirim
-   * hitungan, alih-alih dibawa ke Stock in slip.
+   * hitungan, alih-alih dibawa ke langkah berikutnya (Swap sejak 30 Agu 2026).
    */
   const berikutnya = langkahBerikutnya("balance-summary", {
     hasOtherOpenQuotation: false,
     hasBalanceContent: true,
     hasQuotationContent: false,
     hasOutstandingInvoice: adaTagihanBeredar,
+    /*
+     * `true`, bukan dibaca dari cache — sebab yang barusan dihitung ITULAH slipnya. Balance
+     * hanya berlaku bila outlet punya slip, dan slip yang sudah ditutup justru bentuk yang
+     * paling lazim untuk ditukar. Menanyakannya ke cache pada detik ini akan membaca keadaan
+     * yang sedang berubah, alasan yang sama dengan `hasOtherOpenQuotation: false` di atas.
+     */
+    hasSwappableQuotation: true,
   });
   if (berikutnya?.route) {
     router.push({
@@ -572,6 +581,13 @@ function BalanceForm({
     hasBalanceContent: true,
     hasQuotationContent: false,
     hasOutstandingInvoice: adaTagihanBeredar,
+    /*
+     * `true` tanpa bertanya, dan itu bukan jalan pintas: layar ini HANYA terbuka bila outlet
+     * ini punya slip terbuka, dan slip mana pun sudah cukup membuat langkah Swap punya
+     * sesuatu untuk ditunjuk. Membacanya ulang lewat dokumen di sini akan menjawab hal yang
+     * sama dengan satu langganan tambahan.
+     */
+    hasSwappableQuotation: true,
   };
 
   /**

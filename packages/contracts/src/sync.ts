@@ -9,7 +9,13 @@ import { rupiahSchema, uuidSchema } from "./common";
  * untuk satu `z.string().min(1)` menambah tautan tanpa menambah jaminan.
  */
 const createdTzSchema = z.string().min(1);
-import { invoiceSchema, outletSchema, productSchema, receivableSchema } from "./domain";
+import {
+  invoiceSchema,
+  outletSchema,
+  priceCodeOptionSchema,
+  productSchema,
+  receivableSchema,
+} from "./domain";
 
 /**
  * Satu baris isi price code (§4.6) — bentuk yang dikirim `/sync/pull`.
@@ -103,6 +109,21 @@ export const syncVisitQuotationSchema = z.object({
   activityId: uuidSchema.nullish(),
   outletId: uuidSchema.nullish(),
   tripId: uuidSchema.nullish(),
+  /**
+   * Tagihan yang lahir dari slip ini; `null` pada konsinyasi yang belum di-balance
+   * (26 Agu 2026).
+   *
+   * <b>Kenapa ia perlu ikut.</b> Pembayaran WALK-IN harus menemukan tagihan penjualan INI,
+   * dan tagihan walk-in ber-`outletId` null — jadi tak ada sisi kedua yang bisa
+   * mencocokkannya. Menebaknya dari "satu-satunya tagihan tanpa outlet yang masih bersisa"
+   * akan salah begitu sales membuka penjualan van kedua sebelum yang pertama dibayar, dan
+   * yang salah di situ adalah UANG yang menutup penjualan orang lain.
+   *
+   * Slip outlet membawanya juga — bukan pengecualian yang dibuat untuk walk-in — sebab
+   * tautan slip→tagihan memang milik dokumennya, dan bentuk yang bercabang menurut jenis
+   * kunjungan hanya melahirkan cabang yang lupa diisi.
+   */
+  invoiceId: uuidSchema.nullish(),
   status: z.string(),
   /**
    * Yang membedakan "masih tertinggal di toko" dari "sudah dihitung".
@@ -248,11 +269,71 @@ export const syncVisitFocSchema = z.object({
   photoUrls: z.array(z.string()),
 });
 
+/**
+ * Tukar barang pada trip berjalan (29 Agu 2026, bersama `POST /swaps`).
+ *
+ * <b>Kenapa ia ikut</b> padahal swap tak menggeser satu rupiah pun: alasannya sama dengan
+ * keempat dokumen di atas — riwayat kunjungan di perangkat harus selamat dari ganti HP. Yang
+ * hilang bila ia absen bukan angka melainkan BUKTI: pemilik toko yang bertanya "yang rusak
+ * minggu lalu jadi diganti tidak" hanya bisa dijawab dari perangkat yang kebetulan
+ * mencatatnya, dan fotonya — satu-satunya bukti bahwa barang itu memang ada — ikut hilang.
+ *
+ * <b>Tak ada field keadaan.</b> Swap TUNTAS SEKETIKA: barangnya sudah dibayar, jadi begitu
+ * ditukar ia milik outlet. Tidak ada "belum tuntas" yang bisa disaring perangkat, dan
+ * menambahkan field yang selalu bernilai sama akan membuat pembaca berikutnya mengira ada
+ * keadaan menggantung yang tak pernah ada.
+ *
+ * <b>Tanpa `docNo`.</b> Swap memang tak punya nomor dokumen — ia tak masuk deret mana pun
+ * (§10.B). Yang menamainya di layar adalah slip asalnya, dan `quotationDocNo` itulah yang
+ * DIBACAKAN sales kepada pemilik toko.
+ */
+export const syncVisitSwapSchema = z.object({
+  id: uuidSchema,
+  quotationId: uuidSchema,
+  /** `null` bila slipnya sudah tak ada — nomor karangan tidak cocok dengan apa pun di kantor. */
+  quotationDocNo: z.string().nullish(),
+  activityId: uuidSchema.nullish(),
+  outletId: uuidSchema.nullish(),
+  tripId: uuidSchema.nullish(),
+  notes: z.string().nullish(),
+  createdAt: z.string().nullish(),
+  createdTz: createdTzSchema,
+  items: z.array(
+    z.object({
+      productId: uuidSchema,
+      qty: z.number().int(),
+      /** Kondisi barang yang MASUK van; yang keluar selalu `GOOD`. Teks, seperti status slip. */
+      returnedCondition: z.string(),
+    }),
+  ),
+  /** Selalu berisi minimal satu — foto wajib sejak endpointnya lahir. */
+  photoUrls: z.array(z.string()),
+});
+
 export const syncVisitDocumentsSchema = z.object({
   quotations: z.array(syncVisitQuotationSchema),
   balances: z.array(syncVisitBalanceSchema),
   receipts: z.array(syncVisitReceiptSchema),
   foc: z.array(syncVisitFocSchema),
+  /**
+   * WAJIB ada, seperti keempat saudaranya — trip tanpa penukaran membawa larik KOSONG, bukan
+   * menghilangkan field-nya. Field yang kadang ada kadang tidak menuntut setiap pembacanya
+   * menangani dua bentuk, dan yang lupa menanganinya baru ketahuan pada trip yang paling sepi.
+   */
+  swaps: z.array(syncVisitSwapSchema),
+});
+
+/**
+ * Provinsi di muatan sinkron — id dan NAMA saja.
+ *
+ * Sengaja lebih ramping dari `provinceSchema` (§4.8) dan karena itu skemanya TERSENDIRI,
+ * pola yang sama dengan `syncPriceCodeItemSchema`: kode wilayah BPS tak dibaca satu pun
+ * layar mobile, dan field yang dikirim tanpa ada yang membacanya hanya memperbesar paket
+ * di jaringan lapangan.
+ */
+export const syncProvinceSchema = z.object({
+  id: uuidSchema,
+  name: z.string(),
 });
 
 export const syncPullSchema = z.object({
@@ -261,6 +342,43 @@ export const syncPullSchema = z.object({
   /** `priceCodeId` tiap outlet = kunci masuk ke `priceCodeItems` (§4.6). */
   outletsAssigned: z.array(outletSchema),
   priceCodeItems: z.array(syncPriceCodeItemSchema),
+  /**
+   * Price code yang menghargai penjualan WALK-IN; `null` bila memang tak ada (26 Agu 2026).
+   *
+   * <b>Kenapa ia field akar dan bukan disimpulkan dari `priceCodeItems`.</b> Perangkat
+   * meresolusi harga sendiri saat offline (`createPriceResolver` di `@anekasnack/calc`), dan
+   * resolver itu bertanya memakai `priceCodeId`. Penanda price code walk-in di server adalah
+   * KODE-nya, dan kode tidak ikut terkirim di sini — jadi tanpa field ini perangkat memegang
+   * harganya tetapi tidak tahu yang mana miliknya, lalu menjual di van seharga harga dasar
+   * persis ketika ia tak bisa bertanya.
+   *
+   * Isinya SELALU ikut di `priceCodeItems`, bahkan bila tak satu pun outlet sales ini
+   * memakainya — kebalikan dari pagar (a) §15.1, dan itu disengaja: yang dikirim bukan
+   * struktur harga golongan pelanggan yang tak dikunjunginya, melainkan harga yang memang
+   * akan ia pakai sendiri hari itu.
+   *
+   * `null` bukan kegagalan: owner boleh menghapus atau menonaktifkan price code itu, dan
+   * baik server maupun perangkat menjawabnya dengan `products.basePrice` (§4.6 aturan 3).
+   */
+  walkInPriceCodeId: uuidSchema.nullable(),
+  /**
+   * Seluruh provinsi aktif — isian WAJIB form outlet baru (UC-S-05, 2 Sep 2026).
+   *
+   * `provinceId` NOT NULL di master maupun di cache SQLite, sementara form itu dipakai
+   * justru di daerah tanpa jaringan: kedai yang belum terdaftar ada di sana, bukan di kota.
+   * Daftar yang hanya bisa diambil online membuat satu-satunya isian yang tak bisa ditebak
+   * sales menjadi isian yang mengunci seluruh formnya.
+   */
+  provinces: z.array(syncProvinceSchema),
+  /**
+   * Golongan harga aktif beserta NAMANYA — pilihan opsional pada form outlet baru.
+   *
+   * Namanya sengaja bukan `priceCodes`: `priceCodeItems` di atas adalah daftar HARGA yang
+   * sudah diratakan per (golongan, produk), yang ini daftar LABEL untuk dipilih orang. Dua
+   * field bernama mirip di satu payload pasti tertukar suatu hari, dan yang tertukar di
+   * sini adalah harga.
+   */
+  priceCodeOptions: z.array(priceCodeOptionSchema),
   activeTrip: syncActiveTripSchema.nullable(),
   outstandingInvoices: z.array(syncInvoiceSchema),
   receivables: z.array(receivableSchema),

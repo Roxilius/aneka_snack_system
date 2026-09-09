@@ -61,7 +61,7 @@ Dokumen ini melengkapi [PRD.md](PRD.md), [PDD.md](PDD.md), [DB_SCHEMA.md](DB_SCH
 - [PRD.md](PRD.md) — definisi requirement & user stories Owner (§9.1, §10).
 - [PDD.md](PDD.md) — arsitektur, activity diagram, state diagram, design system.
 - [DB_SCHEMA.md](DB_SCHEMA.md) — tabel `audit_logs`, `system_settings`, `notifications`, `bulk_imports`.
-- [API_CONTRACT.md](API_CONTRACT.md) — endpoint `/audit-logs/*`, `/system-settings/*`, `/performance/*`, `/notifications/*`, `/reports/*/export`, `/bulk-imports/*`, `/trips/{id}/live-monitor`.
+- [API_CONTRACT.md](API_CONTRACT.md) — endpoint `/audit-logs/*`, `/system-settings/*`, `/performance/*`, `/notifications/*`, `/reports/*/export`, `/bulk-imports/*`, `/monitoring/trips/{id}`.
 
 > **Koreksi 12 Agu 2026.** Peta rute di bawah ditulis sebelum layar dibuat, dan dua hal
 > ternyata berbeda dari rancangannya. Pertama, **tak ada `/trips/create`**: membuat trip
@@ -334,11 +334,33 @@ Konfigurasi global UMKM yang dipakai oleh sistem. Owner dapat ubah nilai-nilai b
 | `audit_log_retention_months` | integer | 12 | Berapa bulan audit log disimpan |
 
 #### Acceptance Criteria
-- AC-1: Owner akses halaman System Settings dari sidebar.
-- AC-2: Settings ditampilkan dalam grup (UMKM Info, Default Values, Operational).
-- AC-3: Setiap setting bisa diedit inline, validasi tipe data (integer, string, enum).
-- AC-4: Save → backend update + invalidate cache + log ke `audit_logs`.
-- AC-5: Logo UMKM upload via file picker (max 1MB, PNG/JPG, recommended 200×200).
+- AC-1: Owner akses halaman System Settings dari sidebar. ✅
+- AC-2: Settings ditampilkan dalam grup (UMKM Info, Default Values, Operational). ✅
+  Urutan grup **ditetapkan server**, bukan dirakit klien.
+- AC-3: Setiap setting bisa diedit, validasi tipe data (integer, string, enum). ✅
+  **Bentuk isian ditentukan `valueType` dari server**, bukan daftar kunci di klien —
+  pengaturan yang lahir dari seed setelah layar ini ditulis tetap dapat isian yang benar.
+- AC-4: Save → backend update + invalidate cache + log ke `audit_logs`. ✅
+  **Bukan inline per isian**: perubahan tertahan sebagai DRAF lalu dikirim SEKALI lewat
+  bulk `PUT /system-settings`, dan bulk-nya all-or-nothing. Satu tombol Simpan yang
+  menembakkan belasan permintaan bisa berhasil separuh, dan form yang dimuat ulang tidak
+  menunjukkan mana yang gagal.
+- AC-5: Logo UMKM upload via file picker (max 1MB, PNG/JPG, recommended 200×200). ✅
+  **Lewat presign yang sudah ada** (§17.1, `kind: "BRANDING"` tanpa `tripId`), bukan endpoint
+  multipart tersendiri seperti bunyi FR-SET-10 aslinya — berkasnya tidak pernah melewati
+  memori backend maupun payload Server Action. Unggah **tidak** langsung menyimpan
+  pengaturan: ia hanya mengisi draf, dan tombol Simpan yang menuliskannya, supaya satu isian
+  ini tidak berperilaku berbeda dari sebelas isian di sekitarnya (dan "Batalkan" tetap
+  mengembalikan logo lama). Nilai yang bukan berkas kita sendiri **ditolak server** (§18.5).
+
+> **Endpoint yang benar-benar ada** (§18 API_CONTRACT): `GET /system-settings?category=`,
+> `PUT /system-settings/{key}`, dan bulk `PUT /system-settings`. `GET /system-settings/{key}`
+> yang sempat disebut di sini **tidak dibuat** — layar memuat seluruh baris sekaligus.
+> `POST /system-settings/logo` juga tidak: unggahnya memakai `POST /files/presign`.
+>
+> **Yang belum terpasang:** FR-SET-04..08, yaitu pemakaian nilainya oleh modul lain. Nilai
+> di grup DEFAULT VALUES tersimpan tetapi belum dibaca siapa pun, dan **layar mengatakan
+> itu** — setelan yang bisa diubah tapi tak berefek adalah setelan yang berbohong.
 
 #### Wireframe
 
@@ -441,8 +463,11 @@ layarnya `/owner/performance` (+ `/owner/performance/{userId}`), bukan `/reports
 1. **Menu sendiri, bukan sub-menu Laporan.** Izinnya `performance:view`, sedangkan
    `/owner/reports` di-gate `report:export`. Menaruhnya di dalam Laporan berarti pemegang
    `performance:view` saja tidak punya satu pun cara sah mencapainya.
-2. **Tidak ada tombol Export.** Ia milik F-20/UC-O-26 yang belum ada; tombol yang tidak
-   melakukan apa-apa lebih buruk daripada tombol yang belum muncul.
+2. **Tidak ada tombol Export DI LAYAR INI**, walau UC-O-26 sudah jadi (5 Sep 2026).
+   Ekspor performa sales dibuat dari `/owner/reports` bersama enam laporan lain — satu
+   tempat yang bentuk formnya sama untuk semuanya. Menaruh tombol pintasan di sini berarti
+   dua jalur pembuatan job yang saringannya bisa menyimpang, dan yang menyimpang adalah
+   parameter yang tercetak di dalam berkas.
 3. **Drill-down tanpa foto outlet.** Tidak ada infrastruktur penyimpanan berkas sama sekali
    (TECH_DEBT T-13), jadi galerinya dijamin kosong — halaman menyebutkan itu alih-alih
    memajangnya.
@@ -468,7 +493,7 @@ Owner mendapat notifikasi badge di topbar (bell icon) untuk events: outlet pendi
 |---|---|---|---|
 | `OUTLET_PENDING` | Sales create outlet baru | "Outlet baru: Toko Maju Jaya, Medan" | `/outlets/{id}` |
 | `LOW_STOCK` | qty good < threshold per produk | "Karak Kaliang 100g tinggal 12 (threshold 30)" | `/products/{id}` |
-| `TRIP_SYNC_ERROR` | Sales pending sync >24 jam | "Trip Aceh: 3 transaksi gagal sync" | `/trips/{id}/live-monitor` |
+| `TRIP_SYNC_ERROR` | Sales pending sync >24 jam | "Trip Aceh: 3 transaksi gagal sync" | `/owner/trips/{id}/live-monitor` (rute LAYAR; endpointnya `/monitoring/trips/{id}`) |
 | `OVERDUE_RECEIVABLE` | Receivable status berubah ke OVERDUE | "Toko ABC: piutang Rp 500k overdue 35 hari" | `/receivables?outletId=...` |
 
 #### Acceptance Criteria
@@ -658,7 +683,9 @@ flowchart LR
 ### F-22 Trip Monitoring Real-Time
 
 #### Deskripsi
-Owner buka detail trip yang sedang `IN_PROGRESS` untuk monitor lokasi sales (GPS dari last activity check-in), activity feed live, dan dokumen yang baru terbit. Auto-refresh polling tiap 30 detik.
+Owner membuka layar pemantauan sebuah trip untuk melihat lokasi sales (GPS dari check-in terakhir yang BERKOORDINAT), lini masa kunjungan, dokumen yang terbit sepanjang trip, dan rekap uangnya. Layar menyegarkan dirinya tiap 30 detik.
+
+**Ketiga status trip dilayani** (`PLANNED` / `IN_PROGRESS` / `CLOSED`), bukan hanya yang berjalan — tautannya berdiri di daftar trip yang memuat ketiganya, dan penolakan di halaman yang tautannya ditawarkan terbaca sebagai layar rusak. Trip `PLANNED` menjawab rutenya dengan larik kosong dan MENJELASKAN bahwa trip belum berangkat; trip `CLOSED` menjawab potret terakhirnya. Penyegaran otomatis hanya menyala pada `IN_PROGRESS`, dan pada dua status lain ia mati sambil menyebut sebabnya.
 
 #### Tampilan: Split-Pane
 
@@ -669,12 +696,24 @@ Owner buka detail trip yang sedang `IN_PROGRESS` untuk monitor lokasi sales (GPS
 
 #### Acceptance Criteria
 - AC-1: Map render dengan marker outlet pre-loaded dari route + 1 marker sales (warna khas).
-- AC-2: Activity feed sort by timestamp DESC, auto-update setiap 30 detik.
-- AC-3: Click activity di feed → detail panel slide-in (foto outlet, quotation/invoice baru, expense).
-- AC-4: Indikator "Last sync: 30 detik lalu" / "Sync error" / "Online".
-- AC-5: Bila trip status berubah ke `CLOSED`, halaman switch ke summary mode (trip closure).
+- AC-2: Lini masa dokumen diurutkan `issuedAt` DESC oleh SERVER (bukan di browser), disegarkan tiap 30 detik.
+- AC-3: Foto bukti kunjungan hanya **dicacah**, tidak dirender — fotonya dibuka di halaman detail kunjungan (UC-O-18a), tempat ia memang dicari saat ada sanggahan.
+- AC-4: Indikator umur data ("Diperbarui 12 detik lalu"), dihitung terhadap `serverTime` SERVER — bukan jam browser.
+- AC-5: Bila trip `CLOSED`, penyegaran berhenti dan layar berkata "Trip sudah ditutup — data di halaman ini tidak berubah lagi".
+- AC-6: Bila check-in terakhir tak berkoordinat, peta memakai titik berkoordinat terakhir yang ada dan **mengatakan** bahwa titik itu bukan posisi terbaru.
 
 #### Wireframe
+
+> **Sketsa fase Elaboration, dipertahankan sebagai catatan rancangan — bukan gambaran layar
+> yang jadi.** Tiga hal di dalamnya sengaja TIDAK dibangun. (a) **Drawer detail per kunjungan**
+> diganti tautan ke halaman detail kunjungan yang sudah ada (UC-O-18a): drawer kedua atas data
+> yang sama hanya melahirkan dua tempat yang harus diperbaiki bersamaan. (b) **"EXPENSE HARI
+> INI"** tidak berdiri sebagai daftar — biaya masuk sebagai satu angka `summary.expenseTotal`
+> berlingkup TRIP, sebab seluruh angka lain di layar ini pun berlingkup trip dan satu daftar
+> berlingkup HARI di tengahnya adalah pecahan berlingkup ganda yang menunggu salah dibaca.
+> (c) **Indikator "🟢 Online"** diganti UMUR DATA: sistem tidak pernah tahu sales sedang daring
+> — yang bisa dikatakannya hanya kapan terakhir ada kabar, dan lampu hijau pada sales yang
+> ponselnya mati adalah kebohongan yang tampak meyakinkan.
 
 ```
 ┌────────────────────────────────────────────────────────────────────┐
@@ -705,9 +744,10 @@ Owner buka detail trip yang sedang `IN_PROGRESS` untuk monitor lokasi sales (GPS
 ```
 
 #### Endpoint API
-- `GET /trips/{id}/live-monitor`
-  - Response: `{ trip, route, outlets, lastSalesLocation: {lat, lng, at}, activitiesToday: [...], expensesToday: [...], documentsToday: [...] }`
-- Polling tiap 30s dari FE.
+- **`GET /api/monitoring/trips/{id}`** (`trip:read`, API_CONTRACT §14.7) — **bukan** `GET /trips/{id}/live-monitor` yang tertulis di versi awal berkas ini; path itu tidak pernah dibuat, jadi jangan mencarinya. Endpointnya bacaan LINTAS MODUL milik `snack-reporting` (kunjungan dari `snack-sales`, koordinat outlet dari `snack-master`, sisa van dari `snack-stock`, biaya dari `snack-trip`), dan prefiks `/monitoring` mengikuti modul pemiliknya seperti `/dashboard/*` dan `/performance/*`.
+  - Response: `{ tripId, status, salesUserId, salesName, routeId, routeName, actualStartAt, actualEndAt, serverTime, lastCheckIn, outlets[], activities[], documents[], summary }` — SATU amplop dari satu `serverTime`. Enam permintaan yang tiba pada saat berbeda membuat peta, lini masa, dan rekap menggambarkan tiga momen berlainan.
+  - `documents[].amount` **berbeda arti per `type`** dan larik itu TIDAK boleh dijumlahkan; angka uangnya ada di `summary`. Rinciannya di API_CONTRACT §14.7.
+- Penyegaran tiap 30 detik dari FE, **berhenti saat tab tersembunyi**. Intervalnya **konstanta** `AUTO_REFRESH_INTERVAL_MS` di `shared/lib/auto-refresh.ts`, bukan setelan sistem.
 
 ---
 
@@ -736,7 +776,7 @@ sequenceDiagram
     Owner->>Web: Click "Outlet baru pending"
     Web->>API: PATCH /notifications/{id}/read
     Web->>API: GET /outlets/{id}
-    API-->>Web: Outlet detail (PENDING_APPROVAL)
+    API-->>Web: Outlet detail (ACTIVE)
     Web-->>Owner: Tampil halaman outlet detail
 
     Owner->>Web: Click "Approve"
@@ -754,7 +794,7 @@ sequenceDiagram
 
 Diagram urutannya dihapus, bukan disimpan sebagai rencana. Refund dicabut seluruhnya —
 tabel, izin, endpoint, dan notifikasinya (PRD §10.15). Use case-nya pun sudah dihapus dari
-katalog USE_CASES, bukan disimpan sebagai baris bertanda cabut. Owner tidak punya alur
+katalog use case, bukan disimpan sebagai baris bertanda cabut. Owner tidak punya alur
 persetujuan pengembalian uang sama sekali.
 
 Alur owner yang menyentuh uang kini **tiga**: **menutup trip & mencocokkan setoran**
@@ -771,30 +811,32 @@ sequenceDiagram
     actor Owner
     participant Web
     participant API
-    participant TripSvc as TripMonitorService
-    participant DB
+    participant Svc as TripMonitorService<br/>(snack-reporting)
+    participant Clients as *-client modul lain
 
-    Owner->>Web: Buka Trip Aktif → Live Monitor
-    Web->>API: GET /trips/{id}/live-monitor
-    API->>TripSvc: getMonitorData(tripId)
-    TripSvc->>DB: SELECT trip + route + outlets + activities today + expenses today + docs today
-    TripSvc->>DB: SELECT activities WHERE trip_id=:id AND created_at >= today<br/>ORDER BY check_in_at DESC
-    TripSvc->>DB: SELECT lastActivity for GPS
-    DB-->>TripSvc: data bundled
-    TripSvc-->>API: LiveMonitorDto
-    API-->>Web: response (lokasi GPS + feed + docs)
-    Web-->>Owner: Render map + feed
-    
-    loop Tiap 30 detik
-        Web->>API: GET /trips/{id}/live-monitor (re-poll)
-        API-->>Web: Updated data
-        Web->>Web: Diff & animate update marker / feed
+    Owner->>Web: Buka Trip → Pantau Trip
+    Web->>API: GET /api/monitoring/trips/{id}
+    API->>Svc: monitor(tripId)
+    Svc->>Svc: serverTime = clock.instant()
+    Svc->>Clients: TripClient.getTrip · RouteClient.getRouteOutlets
+    Svc->>Clients: SalesTripClient.activitiesByTrip · visitDocumentsByTrip · totalsByTrip
+    Svc->>Clients: OutletClient.getOutlets (BATCH) · UserClient.getUsers
+    Svc->>Clients: StockClient.totalQtyByLocation · TripPerformanceClient.expenseTotalByTrips
+    Clients-->>Svc: potongan lintas modul
+    Svc-->>API: TripMonitorResponse (satu amplop, satu serverTime)
+    API-->>Web: rencana rute + jejak + dokumen + rekap
+    Web-->>Owner: Render peta + lini masa + kartu rekap
+
+    loop Tiap 30 detik, HANYA bila trip IN_PROGRESS dan tab terlihat
+        Web->>Web: router.refresh() — RSC memuat ulang, peta tidak dibongkar
+        Web->>API: GET /api/monitoring/trips/{id}
+        API-->>Web: potret baru
     end
 
-    Owner->>Web: Click 1 activity di feed
-    Web->>API: GET /activities/{id}
-    API-->>Web: Activity detail + foto + dokumen terkait
-    Web-->>Owner: Modal/drawer detail
+    Owner->>Web: Klik satu kunjungan
+    Web->>API: GET /activities/{id} (UC-O-18a, activity:read)
+    API-->>Web: rincian kunjungan + dokumen terkait
+    Web-->>Owner: Halaman detail kunjungan
 ```
 
 ---
@@ -809,7 +851,6 @@ Sidebar Menu:
 ├── 📊 Dashboard                              → /dashboard
 ├── 🏪 Outlets                                → /outlets
 │    ├── List + filter status                 → /outlets
-│    ├── Pending Approval                     → /outlets?status=PENDING_APPROVAL
 │    └── Detail + Edit + Approve              → /outlets/{id}
 ├── 💰 Pricing (Outlet-Product)               → /pricing
 │    ├── Single edit                          → /pricing/{outletId}/{productId}
@@ -823,7 +864,7 @@ Sidebar Menu:
 │    ├── List (planned/in-progress/closed)    → /owner/trips
 │    ├── Create Trip (PANEL, bukan halaman)   → /owner/trips?new=1
 │    ├── Detail + ringkasan & tutup trip      → /owner/trips/{id}
-│    └── Live Monitor (→ F-22, ⏳ T-12)       → /owner/trips/{id}/live-monitor
+│    └── Pantau Trip (→ F-22) ✅             → /owner/trips/{id}/live-monitor
 ├── 💸 Receivables                            → /receivables
 ├── 📈 Reports & Performance                  → /reports
 │    ├── Sales Report                         → /reports/sales
@@ -901,26 +942,26 @@ Topbar:
 
 > Berkas ini menelusuri **perjalanan** Owner (urutan hari kerja, layar demi layar).
 > Spesifikasi per use case — pre-condition, alur alternatif, exception — ada di
-> [USE_CASES.md](USE_CASES.md) §6 (UC-O-xx), yang juga memuat Warehouse dan Sales
+> [USE_CASE_MODEL.md](USE_CASE_MODEL.md) §4.2 (UC-O-xx), yang juga memuat Warehouse dan Sales
 > yang tidak punya berkas alur tersendiri.
 
 | Topik | PRD | PDD | DB_SCHEMA | API_CONTRACT | OWNER_FLOW (file ini) |
 |---|---|---|---|---|---|
 | Audit Log | FR-AUDIT-* (§10.21) | Activity §4.1 expanded | tabel `audit_logs` | `/audit-logs/*` | §F-16 |
-| System Settings | FR-SET-* (§10.22) | — | tabel `system_settings` + seed | `/system-settings/*` | §F-17 |
+| System Settings | FR-SET-* (§10.22) | — | tabel `system_settings` + seed | `/system-settings` (§18) ✅ | §F-17 |
 | Performance Sales | FR-PERF-* (§10.23) | — | (computed query) | `/performance/sales` | §F-18 |
 | Notifications | FR-NOTIF-* (§10.24) | — | tabel `notifications` | `/notifications/*` | §F-19 |
 | Export Reports | FR-EXPORT-* (§10.25) | — | — | `/reports/*/export` | §F-20 |
 | Bulk Import | FR-IMPORT-* (§10.26) | — | tabel `bulk_imports` | `/bulk-imports/*` | §F-21 |
-| Trip Monitor | FR-TRIPMON-* (§10.27) | — | (read existing data) | `/trips/{id}/live-monitor` | §F-22 |
+| Trip Monitor | FR-TRIPMON-* (§10.27) | — | (baca data yang sudah ada) | `/monitoring/trips/{id}` (§14.7) | §F-22 |
 
 ### B. Catatan Implementasi
 
-1. **Audit Log Implementation Pattern (backend)**: pakai Spring Data Envers atau custom `AuditingEntityListener` untuk auto-capture before/after. Alternatif sederhana: explicit call `AuditService.log()` di service layer setiap mutasi entity sensitif.
-2. **System Settings Caching**: backend simpan cache (Caffeine atau Redis future) untuk hindari query setiap akses. Invalidate cache saat `PUT /system-settings/{key}`.
+1. **Audit Log Implementation Pattern (backend)** — DIPUTUSKAN 3 Sep 2026 bersama UC-O-25, yang menjadi penulis `audit_logs` PERTAMA. Yang dipakai adalah **panggilan eksplisit** lewat komponen `AuditLogRecorder` (`reporting.service.audit`), bukan Envers maupun `AuditingEntityListener`. Sebabnya: `summary` yang berguna ("umkm_name 'A' → 'B'") hanya bisa dirakit oleh kode yang tahu apa arti perubahannya, dan listener otomatis hanya bisa memuntahkan diff kolom. Recorder-nya berjalan **di transaksi pemanggil** (tanpa `@Transactional` sendiri) — audit yang commit sendiri bisa mencatat perubahan yang kemudian di-rollback — dan memotong `summary`/`user_agent`/`ip_address` ke batas kolomnya, sebab jejak audit tak boleh pernah menjadi sebab kegagalan. Catatan batas: recorder tinggal di dalam modul reporting, jadi modul lain belum bisa memanggilnya (ArchUnit); saat penulis pertama di luar reporting muncul, kontraknya naik ke `snack-reporting-client` sebagai `AuditLogClient`.
+2. **System Settings Caching** (terpasang 3 Sep 2026): cache **in-memory** (`SystemSettingCache`, satu potret utuh ber-TTL 60 detik), bukan Caffeine maupun Redis. Menyalin `MasterDataCache` yang berbasis Redis berarti menyeret `spring-boot-starter-data-redis` ke modul reporting demi satu daftar 12 entri; versioning namespace di sana memecahkan masalah yang tidak dimiliki pengaturan (ribuan baris × filter × halaman). Invalidasi terjadi **setelah commit** — mengosongkan cache sebelum commit membuka jendela di mana request lain mengisinya ulang dengan nilai LAMA yang lalu bertahan sampai TTL. TTL-nya adalah satu-satunya pemicu untuk pindah ke Redis: bila kelak dijalankan >1 instans, invalidasi hanya mengenai instans yang menerima PUT.
 3. **Bulk Import Memory Management**: untuk file 5000+ row, gunakan streaming CSV parser (Apache Commons CSV) supaya tidak load semua ke memory.
 4. **Map Library Next.js**: rekomendasi `react-leaflet` (open-source, OpenStreetMap, free) — perlu ditambahkan di `package.json` saat Construction. Komponen map harus di-render client-side (`next/dynamic` dengan `ssr: false`) karena Leaflet mengakses objek `window`.
-5. **PDF/Excel Backend Library**: iText 7 (community edition, AGPL) + Apache POI. Untuk skripsi non-komersial, iText community edition OK; untuk produksi komersial, perlu lisensi atau alternatif (OpenPDF — fork iText pra-lisensi AGPL).
+5. **PDF/Excel Backend Library** — **DIPUTUSKAN 5 Sep 2026: OpenPDF + Apache POI.** Catatan lama di baris ini sendiri yang menentukan pilihannya: iText 7 community berlisensi AGPL dan tidak cocok untuk produksi komersial, jadi yang dipakai adalah OpenPDF (fork iText 4, LGPL/MPL). Keduanya hanya di `snack-reporting` — modul sumber menyerahkan baris datanya lewat `*ExportClient` dan tidak tahu apa itu sheet.
 6. **Polling Notifikasi**: untuk hemat bandwidth, response `/notifications` bisa pakai ETag + If-None-Match → return 304 bila tidak ada perubahan.
 
 ### C. Roadmap Implementasi Owner Features
@@ -942,7 +983,7 @@ Sebelum sistem go-live, owner UAT minimal:
 - [ ] Bulk import CSV outlets (10 row) → 8 valid + 2 error, terlihat di preview
 - [ ] Export sales report PDF → file ter-download dengan benar
 - [ ] Lihat performance ranking, drill-down 1 sales
-- [ ] Buka trip live monitor → map & feed tampil
+- [x] Buka Pantau Trip → peta, lini masa, dan rekap tampil (2 Sep 2026)
 - [ ] Update system setting `umkm_address` → struk thermal baru pakai alamat baru
 - [ ] Lihat audit log → entry update outlet tercatat dengan benar
 - [ ] Notifikasi badge muncul saat outlet baru / top-up pending

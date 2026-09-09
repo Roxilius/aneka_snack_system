@@ -36,6 +36,16 @@ const UNLISTED_ROUTE_PERMISSIONS: Record<string, string> = {
   /** Detail price code — tujuan tautan dari setiap baris daftar Harga Outlet (§4.6). */
   "/owner/pricing/[id]": PERMISSIONS.PRICE_CODE_READ,
   /**
+   * Matriks izin satu peran (UC-O-14) — tujuan tautan dari setiap baris daftar Peran.
+   *
+   * Izinnya SAMA dengan daftarnya (`user:manage`), tidak seperti `/owner/pricing/[id]`
+   * yang gerbang bacanya lebih longgar daripada gerbang suntingnya: §4.2 menjaga
+   * KETIGA endpoint-nya dengan izin yang satu itu, jadi tak ada keadaan "boleh melihat
+   * izin tapi tidak boleh mengubahnya" yang bisa ditegakkan backend. Gate yang lebih
+   * longgar di sini hanya akan memajang halaman yang seluruh datanya dibalas 403.
+   */
+  "/owner/roles/[id]": PERMISSIONS.USER_MANAGE,
+  /**
    * Detail outlet — tujuan tautan dari nama outlet di daftar (§4.5).
    *
    * Gerbangnya `outlet:read`, bukan `invoice:read`: halaman ini TETAP berguna bagi
@@ -64,6 +74,19 @@ const UNLISTED_ROUTE_PERMISSIONS: Record<string, string> = {
    * membaca daftar trip. Nilai UANG dokumen di dalamnya digating `invoice:read` lagi,
    * terpisah, DI DALAM halaman detail.
    */
+  /**
+   * Pemantauan trip berjalan (UC-O-18b) — `trip:read`, sama dengan detail tripnya, dan
+   * SENGAJA tidak `activity:read`.
+   *
+   * Yang dijawab halaman ini adalah pertanyaan tentang TRIP ("sudah sampai mana"), dan
+   * sumbernya satu endpoint `GET /monitoring/trips/{id}` yang dijaga izin itu. Nilai UANG
+   * dokumen di dalamnya digating `invoice:read` lagi, terpisah, DI DALAM halaman — pola
+   * yang sama dengan halaman detail kunjungan.
+   *
+   * TANPA entri menu: pemantauan selalu tentang SATU trip, jadi ia tak punya arti sebagai
+   * butir menu yang bisa dibuka tanpa memilih trip lebih dulu.
+   */
+  "/owner/trips/[id]/live-monitor": PERMISSIONS.TRIP_READ,
   "/owner/trips/[id]/activities": PERMISSIONS.ACTIVITY_READ,
   "/owner/trips/[id]/activities/[activityId]": PERMISSIONS.ACTIVITY_READ,
   /**

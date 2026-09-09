@@ -155,6 +155,28 @@ export const activitiesDao = {
   },
 
   /**
+   * Tandai kunjungan DIBATALKAN — sesudah server menjawab, bukan optimistic (§7.4).
+   *
+   * <b>Bedanya dengan `markCompleted` bukan selera.</b> Checkout mengantre, jadi barisnya
+   * ditandai lebih dulu supaya sales melihat akibat ketukannya; pembatalan ONLINE-ONLY, dan
+   * boleh-tidaknya ia terjadi baru diketahui setelah server memeriksa kuitansi dan saldo van.
+   * Menandainya lebih dulu berarti kunjungan terbaca "Dibatalkan" pada penolakan yang justru
+   * paling mungkin — dan sales sudah berjalan ke outlet berikutnya saat itu.
+   *
+   * Disaring `status = 'STARTED'`, sejalan dengan pagar server: yang sudah ditutup maupun
+   * sudah batal tak berpindah ke sini. Barisnya TIDAK ditandai `synced = false` — alasan yang
+   * sama dengan `markCompleted`: yang berubah statusnya, bukan keberadaan dokumennya, dan
+   * menurunkannya akan membuat `replaceForTrip` berhenti membuangnya.
+   */
+  markCanceled(id: string, canceledAt: string, cancelReason: string): void {
+    db
+      .update(activities)
+      .set({ status: "CANCELED", canceledAt, cancelReason })
+      .where(and(eq(activities.id, id), eq(activities.status, "STARTED")))
+      .run();
+  },
+
+  /**
    * Catat bahwa daftar kunjungan trip ini SUDAH pernah dijawab server — dipanggil sesudah
    * `replaceForTrip`, termasuk saat jawabannya KOSONG.
    *

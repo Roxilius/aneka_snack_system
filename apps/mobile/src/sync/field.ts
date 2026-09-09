@@ -7,7 +7,7 @@ import { refreshTitips } from "@/src/features/titip";
 import { refreshTopupRequests } from "@/src/features/topup";
 import { refreshCurrentTrip } from "@/src/features/trip";
 import { refreshVanStock } from "@/src/features/van-stock";
-import { refreshOpenQuotations } from "@/src/features/balance-stock";
+import { refreshOutletQuotations } from "@/src/features/swap";
 import { refreshActivities } from "@/src/features/visits";
 
 /**
@@ -62,17 +62,23 @@ let sedangMenyegarkan: Promise<void> | null = null;
  * Segarkan dokumen milik SATU outlet — dipakai saat layar kunjungan dibuka.
  *
  * Terpisah dari {@link refreshFieldData} karena lingkupnya memang berbeda: yang itu
- * berlingkup TRIP dan ditarik saat tab dibuka, sedangkan slip terbuka berlingkup OUTLET
- * dan melintasi batas trip. Menggabungkannya berarti menarik slip seluruh rute setiap
- * kali tab Trip dibuka — puluhan permintaan di jaringan lapangan demi dokumen yang
- * mungkin tak satu pun dibuka hari itu.
+ * berlingkup TRIP dan ditarik saat tab dibuka, sedangkan slip berlingkup OUTLET dan
+ * melintasi batas trip. Menggabungkannya berarti menarik slip seluruh rute setiap kali tab
+ * Trip dibuka — puluhan permintaan di jaringan lapangan demi dokumen yang mungkin tak satu
+ * pun dibuka hari itu.
+ *
+ * <b>Sejak 29 Agu 2026 yang ditarik adalah SELURUH slip outlet, bukan hanya yang terbuka.</b>
+ * Menu Balance stock cuma membutuhkan yang terbuka, tetapi menu Tukar barang membutuhkan yang
+ * SUDAH ditutup — barang yang bisa ditukar adalah barang yang sudah tertagih. Yang terbuka
+ * adalah bagian dari yang seluruhnya, jadi satu permintaan melayani kedua menu; dua permintaan
+ * untuk pertanyaan yang saling memuat hanya menggandakan lalu lintas di jaringan lapangan.
  *
  * Kegagalannya DITELAN menjadi keheningan yang disengaja: layar sudah menampilkan isi
  * cache, dan sales yang kehilangan sinyal di depan toko tidak butuh layar merah.
  */
 export async function refreshOutletDocuments(outletId: string): Promise<void> {
   if (env.useMock) return;
-  await refreshOpenQuotations(outletId);
+  await refreshOutletQuotations(outletId);
 }
 
 /**

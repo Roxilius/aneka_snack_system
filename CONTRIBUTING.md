@@ -214,7 +214,7 @@ Model ini **bukan** pilihan bebas: trigger di
 Contoh dari domain ini:
 
 ```
-feat(master): tambah endpoint reject outlet beserta alasan penolakan
+feat(master): terima id dari klien pada POST /outlets (pola J8)
 fix(stock): kunci baris saat opname agar saldo tidak balapan
 feat(mobile): antrikan invoice offline ke outbox dengan idempotency key
 refactor(common): pisahkan ErrorCode jadi interface agar bebas domain
@@ -330,7 +330,7 @@ Urutan baku yang sudah dipakai keempat modul selesai:
    **Hanya** lewat `<domain>-client`, tidak pernah langsung.
 5. **DTO** di `model/` sebagai Java `record` — `<Verb><Noun>Request` / `<Noun>Response`.
 6. **Controller** di `controller/` — tipis: `@Valid` + delegasi. Otorisasi memakai permission
-   granular (`@PreAuthorize("hasAuthority('outlet:approve')")`), bukan nama role.
+   granular (`@PreAuthorize("hasAuthority('outlet:delete')")`), bukan nama role.
 7. **Test** — unit (Mockito) + controller slice (`@WebMvcTest`) + `*IT` bila menyentuh perilaku
    DB nyata.
 8. **`package-info.java`** untuk setiap package layer baru.

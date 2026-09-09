@@ -1,0 +1,68 @@
+// =====================================================================
+// aneka-snack-07-notification.dbml — ERD schema `notification` (Notifikasi in-app)
+// Modul Maven: snack-notification  ·  diagram 7 dari 8
+//
+// Salin SELURUH isi berkas ini ke https://dbdiagram.io/d, lalu
+// Export -> PNG/PDF untuk ditempel ke dokumen Word.
+//
+// Isinya HANYA 1 tabel milik schema `notification`.
+// 1 relasi ke modul lain TIDAK digambar di sini. Kolomnya tetap
+// menyebut tujuannya di catatan masing-masing; garisnya ada di
+// aneka-snack.dbml. Modul yang ditunjuk: auth.users.
+//
+// Relasi yang tergambar semuanya [FK] atau [virtual] DALAM schema ini:
+//   [FK]      punya constraint REFERENCES di DDL PostgreSQL.
+//   [virtual] tanpa constraint — relasi lintas modul sengaja dilepas (V001)
+//             supaya modul bisa dipindah ke database sendiri; integritasnya
+//             dijaga service lewat interface *-client.
+//
+// DI-GENERATE dari aneka-snack.dbml oleh build-per-schema.py — jangan
+// disunting langsung; sunting berkas induknya lalu jalankan ulang.
+// =====================================================================
+
+Project aneka_snack_notification {
+  database_type: 'PostgreSQL'
+  Note: 'Schema notification — Notifikasi in-app (snack-notification). 1 tabel, 0 relasi internal. ERD lengkap 56 tabel beserta relasi lintas modul ada di aneka-snack.dbml.'
+}
+
+
+// ---------------------------------------------------------------------
+// ENUM (asalnya CHECK constraint di DDL)
+// ---------------------------------------------------------------------
+
+Enum notification_type {
+  OUTLET_PENDING
+  LOW_STOCK
+  TRIP_SYNC_ERROR
+  OVERDUE_RECEIVABLE
+  TOPUP_PENDING
+  GENERIC
+}
+
+
+// ---------------------------------------------------------------------
+// TABEL — schema notification
+// ---------------------------------------------------------------------
+
+Table notification.notifications {
+  id                uuid              [pk, default: `gen_random_uuid()`]
+  recipient_user_id uuid              [not null, note: 'virtual -> auth.users']
+  type              notification_type [not null]
+  title             varchar(200)      [not null]
+  body              varchar(500)
+  link              varchar(500)      [note: 'target path untuk navigasi klik']
+  metadata          jsonb
+  read_at           timestamp         [note: 'NULL = belum dibaca']
+  created_at        timestamp         [not null, default: `now()`]
+  Note: 'Retensi 30 hari (fn_cleanup_notifications).'
+}
+
+
+
+// ---------------------------------------------------------------------
+// TABLE GROUP
+// ---------------------------------------------------------------------
+
+TableGroup notification [note: 'Modul snack-notification — Notifikasi in-app'] {
+  notification.notifications
+}

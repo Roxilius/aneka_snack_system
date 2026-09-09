@@ -71,14 +71,19 @@ public interface OutletRepository extends JpaRepository<Outlet, UUID> {
                         @Param("provinceId") UUID provinceId,
                         Pageable pageable);
 
-    @Query(value = """
-            select o from Outlet o
-            join fetch o.province
-            left join fetch o.priceCode
-            where o.status = :status
-            """,
-            countQuery = "select count(o) from Outlet o where o.status = :status")
-    Page<Outlet> findByStatus(@Param("status") OutletStatus status, Pageable pageable);
+    /**
+     * Apakah primary key ini sudah terpakai — TERMASUK oleh baris yang sudah di-soft-delete.
+     *
+     * <p>Native, dan itu satu-satunya sebabnya: {@code @SQLRestriction("deleted_at IS NULL")}
+     * membuat setiap query JPQL — {@code existsById} sekalipun — buta terhadap outlet
+     * terhapus, padahal barisnya masih memegang PK itu. Dipakai jalur id-dari-klien (J8):
+     * tanpa menembus soft-delete, id yang bentrok lolos pemeriksaan lalu gagal di level
+     * database sebagai 500 tanpa keterangan, pada perangkat lapangan yang tak bisa berbuat
+     * apa-apa dengannya.</p>
+     */
+    @Query(value = "select exists(select 1 from master.outlets where id = :id)",
+            nativeQuery = true)
+    boolean existsByIdIncludingDeleted(@Param("id") UUID id);
 
     /**
      * Satu outlet BESERTA provinsi &amp; price code-nya — bahan

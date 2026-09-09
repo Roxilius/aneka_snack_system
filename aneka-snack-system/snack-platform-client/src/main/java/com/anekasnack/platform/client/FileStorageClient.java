@@ -32,7 +32,11 @@ public interface FileStorageClient {
      * balik ke perjalanan yang melahirkannya tanpa membuka database.</p>
      *
      * @param kind         jenis berkas — menentukan awalan key
-     * @param tripId       trip tempat berkas ini lahir; seluruh bukti lapangan punya satu
+     * @param tripId       trip tempat berkas ini lahir; seluruh bukti lapangan punya satu.
+     *                     {@code null} HANYA untuk jenis yang {@link FileKind#tripScoped()}
+     *                     bernilai false ({@code BRANDING}); mengirimnya terbalik ditolak
+     *                     {@code VALIDATION_FAILED}, sebab satu jenis yang punya dua bentuk
+     *                     key akan menerbitkan berkas yang ditolak validasinya sendiri
      * @param contentTypes tipe berkas per berkas, mis. {@code image/jpeg}. Jumlah elemennya
      *                     menentukan berapa izin yang diterbitkan.
      * @throws RuntimeException {@code VALIDATION_FAILED} bila tipe berkasnya tidak diterima

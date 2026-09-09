@@ -1,8 +1,9 @@
 import Link from "next/link";
-import { ArrowLeft, CalendarDays, Truck, User } from "lucide-react";
+import { ArrowLeft, CalendarDays, Navigation, Truck, User } from "lucide-react";
 import type { TripDetail } from "@anekasnack/types";
 import { formatDate, formatDateTime } from "@anekasnack/format";
 import { TripStatusBadge } from "@/shared/ui/trip-status-badge";
+import { tripMonitorHref } from "../../params";
 
 /**
  * Header halaman detail trip.
@@ -36,7 +37,21 @@ export function TripDetailHeader({ trip }: { trip: TripDetail }) {
               {trip.salesUserName ?? "Sales tidak diketahui"}
             </p>
           </div>
-          <TripStatusBadge status={trip.status} />
+          <div className="flex flex-col items-end gap-2">
+            <TripStatusBadge status={trip.status} />
+            {/* Tautan ke pemantauan (UC-O-18b) berdiri di HEADER, bukan di bar aksi:
+                bar aksi menghilang seluruhnya saat tak ada aksi yang boleh dilakukan
+                (trip Selesai bagi owner tanpa `van_loading:create`), padahal pemantauan
+                tetap berguna di sana sebagai ringkasan. Izinnya `trip:read` — sama dengan
+                halaman ini, jadi tautan ini tak pernah berakhir di `/403`. */}
+            <Link
+              href={tripMonitorHref(trip.id)}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-primary-strong hover:underline"
+            >
+              <Navigation aria-hidden className="size-3.5" />
+              Pantau di peta
+            </Link>
+          </div>
         </div>
 
         <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">

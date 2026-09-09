@@ -97,6 +97,19 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <!-- Perakit .xlsx (UC-O-26). HANYA di modul ini: berkasnya dirakit di
+                 reporting, modul sumber cuma menyerahkan baris datanya lewat
+                 *ExportClient dan tidak tahu apa itu sheet. -->
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml</artifactId>
+        </dependency>
+        <dependency>
+            <!-- Perakit .pdf (UC-O-26). Versi & alasan pilihan lisensinya di pom induk. -->
+            <groupId>com.github.librepdf</groupId>
+            <artifactId>openpdf</artifactId>
+        </dependency>
+
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>

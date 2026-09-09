@@ -1,0 +1,68 @@
+// =====================================================================
+// aneka-snack-02-platform.dbml — ERD schema `platform` (Infrastruktur lintas domain)
+// Modul Maven: snack-platform  ·  diagram 2 dari 8
+//
+// Salin SELURUH isi berkas ini ke https://dbdiagram.io/d, lalu
+// Export -> PNG/PDF untuk ditempel ke dokumen Word.
+//
+// Isinya HANYA 2 tabel milik schema `platform`.
+// 1 relasi ke modul lain TIDAK digambar di sini. Kolomnya tetap
+// menyebut tujuannya di catatan masing-masing; garisnya ada di
+// aneka-snack.dbml. Modul yang ditunjuk: auth.users.
+//
+// Relasi yang tergambar semuanya [FK] atau [virtual] DALAM schema ini:
+//   [FK]      punya constraint REFERENCES di DDL PostgreSQL.
+//   [virtual] tanpa constraint — relasi lintas modul sengaja dilepas (V001)
+//             supaya modul bisa dipindah ke database sendiri; integritasnya
+//             dijaga service lewat interface *-client.
+//
+// DI-GENERATE dari aneka-snack.dbml oleh build-per-schema.py — jangan
+// disunting langsung; sunting berkas induknya lalu jalankan ulang.
+// =====================================================================
+
+Project aneka_snack_platform {
+  database_type: 'PostgreSQL'
+  Note: 'Schema platform — Infrastruktur lintas domain (snack-platform). 2 tabel, 0 relasi internal. ERD lengkap 56 tabel beserta relasi lintas modul ada di aneka-snack.dbml.'
+}
+
+
+// ---------------------------------------------------------------------
+// TABEL — schema platform
+// ---------------------------------------------------------------------
+
+Table platform.idempotency_keys {
+  id              uuid         [pk, default: `gen_random_uuid()`]
+  key             varchar(36)  [not null, unique, note: 'UUID v4 dari header X-Idempotency-Key']
+  user_id         uuid         [note: 'virtual -> auth.users']
+  method          varchar(10)  [not null, note: 'POST/PUT/PATCH/DELETE']
+  path            varchar(200) [not null]
+  request_hash    varchar(64)  [note: 'SHA-256 dari request body']
+  response_status integer      [not null]
+  response_body   text         [not null, note: 'JSON cached — HANYA respons 2xx yang disimpan']
+  created_at      timestamp    [not null, default: `now()`]
+  expires_at      timestamp    [not null, note: 'TTL 24 jam']
+}
+
+Table platform.document_sequences {
+  id         uuid        [pk, default: `gen_random_uuid()`]
+  prefix     varchar(4)  [not null, note: 'SI, IN, OR, EX, OP, TR, CG, PB, FC']
+  year       integer     [not null]
+  last_seq   integer     [not null, default: 0]
+  updated_at timestamp   [not null, default: `now()`]
+
+  indexes {
+    (prefix, year) [unique]
+  }
+  Note: 'Penomoran dokumen berurut tanpa lompatan. Baris auto-create saat dokumen pertama sebuah prefix dibuat.'
+}
+
+
+
+// ---------------------------------------------------------------------
+// TABLE GROUP
+// ---------------------------------------------------------------------
+
+TableGroup platform [note: 'Modul snack-platform — Infrastruktur lintas domain'] {
+  platform.idempotency_keys
+  platform.document_sequences
+}

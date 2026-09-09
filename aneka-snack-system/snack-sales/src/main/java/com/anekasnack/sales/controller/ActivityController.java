@@ -8,7 +8,10 @@ import com.anekasnack.sales.entity.ActivityStatus;
 import com.anekasnack.sales.model.ActivityPhotoResponse;
 import com.anekasnack.sales.model.ActivityResponse;
 import com.anekasnack.sales.model.AddActivityPhotosRequest;
+import com.anekasnack.sales.model.CancelActivityRequest;
+import com.anekasnack.sales.model.CancelActivityResponse;
 import com.anekasnack.sales.model.CreateActivityRequest;
+import com.anekasnack.sales.service.ActivityCancelService;
 import com.anekasnack.sales.service.ActivityQueryService;
 import com.anekasnack.sales.service.ActivityService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -55,6 +58,7 @@ public class ActivityController {
 
     private final ActivityQueryService activityQueryService;
     private final ActivityService activityService;
+    private final ActivityCancelService activityCancelService;
 
     /**
      * Riwayat kunjungan. {@code outletId} ATAU {@code tripId} wajib — salah satu, tidak
@@ -150,5 +154,41 @@ public class ActivityController {
         UUID salesUserId = UUID.fromString(authentication.getName());
         return ApiResponse.created(activityService.addPhotos(id, request, salesUserId),
                 "Foto tersimpan", http.getRequestURI());
+    }
+
+    /**
+     * Membatalkan kunjungan beserta SELURUH isinya (§7.4, UC-S-08) — melunasi sisa terakhir
+     * TECH_DEBT T-2.
+     *
+     * <p><b>Murni untuk membatalkan catatan yang KELIRU</b>, bukan merekam toko tutup. Toko
+     * tutup dicatat saat check-in lewat {@code serviceType = CLOSED} (§7.1); dipakai di sini
+     * ia akan meniadakan kunjungan yang sebenarnya sah.</p>
+     *
+     * <p><b>{@code @Idempotent}</b>: jalur ini ONLINE-ONLY dan dijalankan dari lapangan dengan
+     * sinyal seadanya, jadi ia justru yang paling mungkin ditekan dua kali karena balasannya
+     * tak kunjung terlihat. Cache idempotency hanya menyimpan 2xx, sehingga percobaan yang
+     * gagal tidak meninggalkan jejak yang menelan percobaan berikutnya.</p>
+     *
+     * <p><b>Owner boleh membatalkan kunjungan sales LAIN.</b> Keputusannya diambil DI SINI,
+     * dari otoritas token, lalu diserahkan ke service sebagai boolean — service penjualan
+     * tidak mengenal nama peran, dan {@code dashboard:view_owner} adalah penanda yang sudah
+     * dipakai shell owner di web. Tanpa ini, {@code activity:cancel} yang dipegang OWNER sejak
+     * seed V003 adalah izin tanpa satu pun jalur pemakaian.</p>
+     */
+    @PostMapping("/{id}/cancel")
+    @Idempotent
+    @PreAuthorize("hasAuthority('activity:cancel')")
+    public ApiResponse<CancelActivityResponse> cancel(
+            @PathVariable UUID id,
+            @Valid @RequestBody CancelActivityRequest request,
+            Authentication authentication,
+            HttpServletRequest http) {
+        UUID actorId = UUID.fromString(authentication.getName());
+        boolean canCancelAnyones = authentication.getAuthorities().stream()
+                .anyMatch(authority -> "dashboard:view_owner".equals(authority.getAuthority()));
+        log.info("Cancel activity request: id={}, actor={}, owner={}", id, actorId, canCancelAnyones);
+        return ApiResponse.ok(
+                activityCancelService.cancel(id, request, actorId, canCancelAnyones),
+                "Kunjungan dibatalkan", http.getRequestURI());
     }
 }

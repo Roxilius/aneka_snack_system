@@ -299,7 +299,7 @@ Katalog `ErrorCode` milik project tetap di `snack-platform-client` dan `implemen
 - **Otorisasi memakai permission granular**, bukan nama role:
 
   ```java
-  @PreAuthorize("hasAuthority('outlet:approve')")   // ✅
+  @PreAuthorize("hasAuthority('outlet:delete')")   // ✅
   @PreAuthorize("hasRole('OWNER')")                 // ❌ — role baru akan menuntut ubah kode
   ```
 
@@ -698,8 +698,14 @@ Konvensi lengkap + DDL: [DB_SCHEMA.md](DB_SCHEMA.md) §1. Ringkasnya:
 ### Aturan migrasi
 
 - **Migrasi** ada di [`../db-migration/`](../db-migration/): satu berkas `V0NN__initial_<schema>_schema.sql` + satu `V0NN__seed_initial_<schema>_data.sql` per schema (lihat README di sana). Setelah rilis, perubahan = **file baru** bernomor berikutnya.
-- **Jangan pernah mengedit migrasi yang sudah ter-apply.** Flyway tidak akan menerapkannya ulang,
-  dan checksum-nya akan mismatch di lingkungan lain.
+- **Jangan pernah mengedit migrasi yang sudah ter-apply** — **selama Flyway benar-benar
+  menjalankannya.** Di repo ini ia TIDAK: `ddl-auto: validate` dan berkasnya di-apply manual,
+  jadi argumen checksum di atas belum menggigit. Selama fase reset-and-rerun, **tabel baru
+  masuk ke berkas init schema-nya sendiri** — `reporting.report_exports` (UC-O-26) masuk ke
+  `V014`, sama seperti `sales.swaps` (UC-S-12) yang masuk ke `V011` dan izin baru yang masuk
+  ke `V003`. Dasarnya `db-migration/README.md`: "satu berkas init per schema… supaya semua
+  yang menyangkut sebuah tabel bisa ditemukan di satu tempat". Aturan "file baru bernomor
+  berikutnya" mulai berlaku begitu ada lingkungan yang tidak bisa di-reset.
 - Selama fase reset-and-rerun, mengubah `V001`/`V002` berarti `docker compose down -v` +
   migrate ulang.
 - Setelah menambah migrasi, jalankan `SchemaValidationIT` — `ddl-auto=validate` akan menangkap

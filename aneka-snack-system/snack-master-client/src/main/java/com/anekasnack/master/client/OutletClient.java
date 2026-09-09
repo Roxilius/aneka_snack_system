@@ -47,9 +47,9 @@ public interface OutletClient {
      * {@code outlet:update}. Jangan "memperbaikinya" dengan memberikan izin itu: ia membuka
      * pengubahan seluruh data outlet, jauh melampaui satu koordinat kosong.</p>
      *
-     * <p>Berlaku untuk outlet berstatus apa pun yang masih hidup, termasuk
-     * {@code PENDING_APPROVAL} — outlet buatan sales lahir tanpa koordinat, dan justru
-     * itulah yang paling membutuhkannya (UC-S-05).</p>
+     * <p>Berlaku untuk outlet berstatus apa pun yang masih hidup. Outlet yang baru
+     * didaftarkan sales lazimnya lahir TANPA koordinat, dan justru itulah yang paling
+     * membutuhkannya (UC-S-05).</p>
      *
      * @return {@code true} bila baris ini benar-benar terisi oleh panggilan ini
      */

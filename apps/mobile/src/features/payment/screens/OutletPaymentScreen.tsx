@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { Pressable, RefreshControl, View } from "react-native";
-import { formatCurrency, formatDateTime, formatNumber, parseCurrency } from "@anekasnack/format";
+import { formatCurrency, formatDateTime, parseCurrency } from "@anekasnack/format";
+import { ringkasanPiutang, umurSinkronPiutang } from "@/src/shared/lib/receivable-label";
 import type { PenyegaranLapangan } from "@/src/shared/lib/field-refresh";
 import { Banner } from "@/src/shared/ui/Banner";
 import { Button } from "@/src/shared/ui/Button";
@@ -12,6 +13,7 @@ import { Text } from "@/src/shared/ui/Text";
 import { failureMessage } from "@/src/shared/lib/failure-message";
 import { PaymentForm } from "../components/PaymentForm";
 import {
+  useLastSyncedAt,
   useOutletsWithReceivable,
   useOutstandingInvoices,
   useReceiptsOfOutlet,
@@ -39,6 +41,7 @@ import { EMPTY_PAYMENT_DRAFT, type PaymentDraft } from "../types";
  */
 export function OutletPaymentScreen({ penyegaran }: { penyegaran: PenyegaranLapangan }) {
   const { data: outlets } = useOutletsWithReceivable();
+  const syncedAt = useLastSyncedAt();
   const [outletId, setOutletId] = useState<string | null>(null);
   const [draft, setDraft] = useState<PaymentDraft>(EMPTY_PAYMENT_DRAFT);
   const [error, setError] = useState<string | null>(null);
@@ -147,6 +150,17 @@ export function OutletPaymentScreen({ penyegaran }: { penyegaran: PenyegaranLapa
           keterangan="Menagih di luar kunjungan — kuitansinya tidak menempel pada kunjungan mana pun."
         />
 
+        {/*
+          Umur potret sinkron (UC-S-22 A1), dan ia berdiri DI ATAS daftar, bukan di kaki layar:
+          yang membacanya sedang memutuskan siapa didatangi, dan keterangan di bawah daftar
+          baru terbaca setelah keputusan itu diambil. Tarik-untuk-menyegarkan dan banner galat
+          yang sudah ada tidak menggantikannya — keduanya mengabarkan KEJADIAN, sedangkan yang
+          dicari di sini adalah KEADAAN: berumur berapa yang sedang saya baca.
+        */}
+        <Text size="xs" className="text-hint">
+          {umurSinkronPiutang(syncedAt)}
+        </Text>
+
         {outlets.length === 0 ? (
           /*
            * Keadaan kosong MENJELASKAN sebabnya. Daftar yang diam di sini punya dua sebab yang
@@ -178,8 +192,21 @@ export function OutletPaymentScreen({ penyegaran }: { penyegaran: PenyegaranLapa
               >
                 <ListRow
                   icon="home"
+                  // Yang sudah lewat jatuh tempo dibedakan juga oleh NADA, bukan hanya oleh
+                  // kalimatnya: daftar ini dipindai sekilas sebelum sales memilih rute
+                  // penagihan, dan pembedaan yang hanya ada di teks kecil tidak ikut terpindai.
+                  tone={outlet.terlambat ? "danger" : "primary"}
                   label={outlet.outletName}
-                  keterangan={`${formatNumber(outlet.invoiceCount)} tagihan beredar`}
+                  /*
+                    Jatuh tempo TERLAMA ikut disebut (UC-S-22 langkah 2), bukan hanya cacah &
+                    nilai: yang membedakan outlet yang perlu didatangi hari ini dari yang bisa
+                    menunggu adalah tanggalnya, bukan besar tunggakannya.
+                  */
+                  keterangan={ringkasanPiutang(
+                    outlet.invoiceCount,
+                    outlet.dueDateTerlama,
+                    outlet.terlambat,
+                  )}
                   chevron
                   kanan={
                     <Text size="base" className="font-bold text-foreground">

@@ -101,6 +101,20 @@ public class FocTransaction {
     @Column(name = "created_tz", nullable = false, length = 64)
     private String createdTz;
 
+    /**
+     * Dibatalkan bersama kunjungannya (§7.4) — barangnya diberikan dalam rangka transaksi
+     * yang ternyata tidak jadi.
+     *
+     * <p>{@code docNo} TETAP terpakai: ia deret berurut tanpa lompatan, dan mendaur ulang
+     * nomor yang pernah dibacakan ke pemilik toko lebih buruk daripada satu nomor yang
+     * berakhir sebagai dokumen batal.</p>
+     */
+    @Column(name = "canceled_at")
+    private LocalDateTime canceledAt;
+
+    @Column(name = "cancel_reason")
+    private String cancelReason;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

@@ -1,21 +1,32 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { syncMetaDao } from "@/src/db/dao";
+import type { PiutangOutlet } from "@/src/db/read/receivables";
 import { langkah } from "@/src/shared/lib/visit-flow";
-import { formatDateTime } from "@anekasnack/format";
+import { ringkasanPiutang, umurSinkronPiutang } from "@/src/shared/lib/receivable-label";
+import { formatCurrency, formatDateTime } from "@anekasnack/format";
 import type { Activity, Outlet } from "@anekasnack/types";
 import { cn } from "@/src/shared/lib/cn";
 import { Banner } from "@/src/shared/ui/Banner";
 import { Button } from "@/src/shared/ui/Button";
-import { Card, SectionTitle } from "@/src/shared/ui/Card";
+import { Card, DataRow, SectionTitle } from "@/src/shared/ui/Card";
 import { Chip } from "@/src/shared/ui/Chip";
 import { EmptyState } from "@/src/shared/ui/EmptyState";
 import { Screen } from "@/src/shared/ui/Screen";
 import { Text } from "@/src/shared/ui/Text";
 import type { Tone } from "@/src/shared/ui/tone";
-import { useOutlet, useOutletActivities } from "../hooks";
+import { ApiError } from "@/src/services/http/client";
+import { cancelActivity } from "../api";
+import { CancelVisitSheet } from "../components/CancelVisitSheet";
+import {
+  useLastSyncedAt,
+  useOutlet,
+  useOutletActivities,
+  useOutletReceivable,
+  usePendingVisitEntries,
+} from "../hooks";
 
 /**
  * Layar KUNJUNGAN — satu outlet, satu trip. Sejak 23 Agu 2026 ia HUB, bukan lagi form.
@@ -46,9 +57,27 @@ import { useOutlet, useOutletActivities } from "../hooks";
  *    tersisa.
  */
 
+/**
+ * Kalimat yang dipajang saat pembatalan ditolak.
+ *
+ * <b>Pesan SERVER dipakai apa adanya, tidak diterjemahkan ulang per kode.</b> Ketiga
+ * penolakan §7.4 sudah menyebut hal yang tak diketahui perangkat ini — nomor kuitansi
+ * penghalangnya, nama produk yang stoknya sudah berpindah — dan peta kode→kalimat di sini
+ * hanya bisa mengarangnya kembali dalam bentuk yang lebih kabur. Yang tersisa untuk layar
+ * adalah kegagalan yang TIDAK datang dari server: pembatalan online-only, dan sales yang
+ * kehilangan sinyal harus tahu bahwa kunjungannya masih utuh.
+ */
+function pesanBatal(e: unknown): string {
+  if (e instanceof ApiError) return e.message;
+  if (e instanceof Error && e.message) return e.message;
+  return "Pembatalan tidak sampai ke server, jadi kunjungan ini belum berubah. Coba lagi setelah ada sinyal.";
+}
+
 export function ActivityScreen({ outletId }: { outletId: string }) {
   const { data: outlet } = useOutlet(outletId);
   const { open, history, pendingIds, tripId } = useOutletActivities(outletId);
+  const piutang = useOutletReceivable(outletId);
+  const syncedAt = useLastSyncedAt();
 
   /*
    * Penjaga lemparan — WAJIB, dan sebabnya melekat pada pilihan `push` di atas.
@@ -62,6 +91,27 @@ export function ActivityScreen({ outletId }: { outletId: string }) {
   const sudahMelempar = useRef(false);
 
   const openId = open?.id ?? null;
+  const pendingEntries = usePendingVisitEntries(openId);
+  const [membatalkan, setMembatalkan] = useState(false);
+  const [sedangMembatalkan, setSedangMembatalkan] = useState(false);
+  const [galatBatal, setGalatBatal] = useState<string | null>(null);
+
+  /*
+   * Pembatalan yang berhasil tidak berpindah layar. Hub-nya justru tempat yang benar untuk
+   * mendarat: barisnya seketika berbunyi "Dibatalkan", dan tombol utamanya berganti menjadi
+   * "Kunjungi lagi" — persis pekerjaan berikutnya menurut UC-S-08 (check-in ulang, activity
+   * baru yang independen). Penjaga lemparan sengaja TIDAK direset: tanpa itu, hilangnya
+   * `open` akan membuat efek di atas melempar sales ke check-in tanpa ia memintanya.
+   */
+  const batalkan = (reason: string) => {
+    if (!openId) return;
+    setSedangMembatalkan(true);
+    setGalatBatal(null);
+    void cancelActivity(openId, reason)
+      .then(() => setMembatalkan(false))
+      .catch((e: unknown) => setGalatBatal(pesanBatal(e)))
+      .finally(() => setSedangMembatalkan(false));
+  };
   const belumAdaKunjungan = tripId != null && outlet != null && history.length === 0;
 
   useEffect(() => {
@@ -150,12 +200,40 @@ export function ActivityScreen({ outletId }: { outletId: string }) {
     >
       <OutletHeader outlet={outlet} />
 
+      {/*
+        Piutang outlet dipajang SEBELUM sales menemuinya (UC-S-22 skenario utama): itulah
+        gunanya kartu ini berdiri di hub alih-alih hanya di menu Pembayaran tingkat trip.
+        Penagihan disiapkan sebelum pintu toko dibuka — sesudahnya, yang dicari sales adalah
+        langkah berikutnya, bukan angka.
+      */}
+      <ReceivableCard piutang={piutang} syncedAt={syncedAt} />
+
       {open ? (
-        <Banner
-          tone="info"
-          icon="tool"
-          message="Kunjungan di outlet ini masih terbuka. Lanjutkan sampai langkah Checkout untuk menutupnya — tukar barang (swap) belum tersedia di aplikasi dan untuk sementara dicatat dari kantor."
-        />
+        <View className="gap-2">
+          <Banner
+            tone="info"
+            icon="tool"
+            message="Kunjungan di outlet ini masih terbuka. Lanjutkan sampai langkah Checkout untuk menutupnya."
+          />
+          {/*
+            Pembatalan berdiri di HUB, bukan di dalam salah satu langkah rantai — ini
+            satu-satunya layar yang memajang kunjungan sebagai OBJEK alih-alih sebagai form,
+            dan yang dibatalkan memang kunjungannya, bukan langkah tempat sales kebetulan
+            berhenti. Ia `ghost` bernada bahaya, bukan tombol utama: yang lazim dikerjakan di
+            sini adalah melanjutkan, dan aksi yang tak bisa dikembalikan tidak pantas berdiri
+            sebesar aksi yang paling sering ditekan.
+          */}
+          <Button
+            label="Batalkan kunjungan"
+            variant="ghostDanger"
+            size="sm"
+            iconLeft="x-circle"
+            onPress={() => {
+              setGalatBatal(null);
+              setMembatalkan(true);
+            }}
+          />
+        </View>
       ) : null}
 
       <VisitHistory
@@ -164,7 +242,66 @@ export function ActivityScreen({ outletId }: { outletId: string }) {
         outletId={outletId}
         openId={open?.id ?? null}
       />
+
+      <CancelVisitSheet
+        visible={membatalkan}
+        pendingEntries={pendingEntries}
+        sedangJalan={sedangMembatalkan}
+        galat={galatBatal}
+        onKonfirmasi={batalkan}
+        onTutup={() => setMembatalkan(false)}
+      />
     </Screen>
+  );
+}
+
+/* ────────────────────────────────────────────────────────── piutang outlet ── */
+
+/**
+ * Utang outlet ini menurut cache perangkat — nilai beredar, cacah tagihan, jatuh tempo
+ * terlama.
+ *
+ * <b>Angkanya dari sumber yang SAMA dengan menu Pembayaran</b> (`rakitPiutangOutlet` di
+ * `db/read/receivables.ts`, lewat `useOutletReceivable`): dua tempat yang memajang angka
+ * berbeda untuk satu pertanyaan lebih buruk daripada satu tempat saja.
+ *
+ * <b>Kartunya HILANG pada outlet tanpa tagihan beredar</b>, bukan memajang Rp 0 — aturan yang
+ * sama dengan hilangnya langkah Pembayaran dari roadmap: tak ada pekerjaan menagih di sini.
+ *
+ * Ia sengaja TIDAK bisa diketuk. Pembayaran punya tempatnya di dalam rantai kunjungan
+ * (langkah kelima), dan pintu kedua di hub akan melemparkan sales keluar dari rantai tepat
+ * sebelum ia memulainya.
+ */
+function ReceivableCard({
+  piutang,
+  syncedAt,
+}: {
+  piutang: PiutangOutlet | null;
+  syncedAt: string | null;
+}) {
+  if (!piutang) return null;
+
+  return (
+    <Card>
+      <DataRow
+        label="Piutang outlet ini"
+        nilai={formatCurrency(piutang.outstandingAmount)}
+        catatan={ringkasanPiutang(
+          piutang.invoiceCount,
+          piutang.dueDateTerlama,
+          piutang.terlambat,
+        )}
+        pemisah={false}
+      />
+      {/*
+        Umur potretnya DIKATAKAN (UC-S-22 A1). Kartu ini dibaca tepat sebelum sales menyebut
+        angka kepada pemilik toko, dan angka yang tak menyebut umurnya akan disebut sebagai
+        angka hari ini — termasuk ketika perangkat sudah dua hari tanpa sinyal.
+      */}
+      <Text size="xs" className="text-hint">
+        {umurSinkronPiutang(syncedAt)}
+      </Text>
+    </Card>
   );
 }
 
@@ -185,16 +322,11 @@ function OutletHeader({ outlet }: { outlet: Outlet }) {
 
       {/*
         Status outlet hanya disebut bila BUKAN keadaan normal. Menuliskan "Aktif" di setiap
-        kunjungan membuat kata yang penting — outlet yang belum disetujui kantor — tenggelam
-        di antara belasan kata yang tidak penting.
+        kunjungan membuat kata yang penting tenggelam di antara belasan kata yang tidak.
+
+        Peringatan "belum disetujui kantor" DICABUT 2 Sep 2026: outlet yang didaftarkan
+        sales lahir langsung ACTIVE dan boleh bertransaksi sejak menit pertama.
       */}
-      {outlet.status === "PENDING_APPROVAL" ? (
-        <Banner
-          tone="warning"
-          icon="clock"
-          message="Outlet ini belum disetujui kantor. Kunjungannya tetap tercatat, tetapi penjualan dan penagihan di sini akan ditolak sampai owner menyetujuinya."
-        />
-      ) : null}
       {outlet.status === "INACTIVE" ? (
         <Banner
           tone="warning"

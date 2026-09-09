@@ -2,6 +2,7 @@
 
 export {
   getTripView,
+  getTripMonitorView,
   listTripCargoView,
   listTripExpensesView,
   getActivityView,
@@ -28,6 +29,7 @@ export {
   parseTripQuery,
   statusParam,
   tripDetailHref,
+  tripMonitorHref,
   vanLoadingHref,
   type TripPanel,
   type TripQuery,
@@ -42,7 +44,17 @@ export {
   remainingTitipQty,
   salesNotRecordedYet,
   activityDurationMinutes,
-  sortActivitiesByOldest,
+  MONITOR_DOCUMENT_AMOUNT_LABEL,
+  MONITOR_DOCUMENT_LABEL,
+  monitorMapPoints,
+  monitorPositionState,
+  salesMapPoint,
+  sortMonitorActivitiesByNewest,
+  sortMonitorDocumentsByNewest,
+  unmappedOutletCount,
+  type MonitorMapPoint,
+  type MonitorPositionState,
+  activitiesNewestFirst,
   summarizeActivities,
   type ActivitySummary,
 } from "./selectors";
@@ -85,6 +97,11 @@ export { ActivityInvoiceCard } from "./components/activities/activity-invoice-ca
 export { ActivityReceiptCard } from "./components/activities/activity-receipt-card";
 export { ActivityFocCard } from "./components/activities/activity-foc-card";
 export { TripCargoCard } from "./components/detail/trip-cargo-card";
+// Pemantauan trip berjalan `/owner/trips/{id}/live-monitor` (UC-O-18b). Hanya komposernya
+// yang diekspor: peta, kartu, dan kedua feed dirakit DI DALAMNYA dari satu bundel yang
+// sama, dan mengekspornya satu per satu mengundang halaman lain memajang salah satunya
+// dari potret waktu yang berbeda.
+export { LiveMonitorView } from "./components/live-monitor/live-monitor-view";
 export { TripVanCard } from "./components/detail/trip-van-card";
 
 export type { CloseTripFormValues, TripFormValues } from "./types";

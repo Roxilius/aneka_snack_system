@@ -59,12 +59,36 @@ describe("statusParam", () => {
 });
 
 describe("buildTripsHref", () => {
-  it("query kosong → path polos tanpa tanda tanya", () => {
-    expect(buildTripsHref(EMPTY_TRIP_QUERY)).toBe("/owner/trips");
+  it("status SELALU ditulis, termasuk Semua", () => {
+    expect(buildTripsHref(EMPTY_TRIP_QUERY)).toBe("/owner/trips?status=ALL");
+    expect(buildTripsHref(EMPTY_TRIP_QUERY, { status: "all" })).toBe("/owner/trips?status=ALL");
   });
 
-  it("status baku tidak ditulis ke URL — hanya penyaringan yang perlu disebut", () => {
-    expect(buildTripsHref(EMPTY_TRIP_QUERY, { status: "all" })).toBe("/owner/trips");
+  /**
+   * REGRESI 26 Agu 2026 — tab "Semua" di layar gudang MUSTAHIL dipilih.
+   *
+   * Dulu `all` dikecualikan dari URL, jadi href tab itu menjadi `/warehouse/trips` polos.
+   * Layar gudang membacanya kembali dengan fallback-nya sendiri (`planned`), sehingga
+   * mengeklik "Semua" mendarat di tab yang sedang aktif. Yang terlihat pengguna bukan tab
+   * yang tak berpindah, melainkan daftar yang tetap kosong — dan itu terbaca sebagai data
+   * yang hilang, bukan sebagai tab yang salah.
+   *
+   * Diuji sebagai PERJALANAN BOLAK-BALIK (rakit href → parse ulang), sebab yang rusak
+   * bukan salah satu fungsinya melainkan kesepakatan di antara keduanya.
+   */
+  it("tab Semua selamat melewati URL walau layar berbaku lain", () => {
+    const href = buildTripsHref(EMPTY_TRIP_QUERY, { status: "all" }, "/warehouse/trips");
+    const sp = Object.fromEntries(new URL(href, "http://x").searchParams);
+    expect(parseTripQuery(sp, "planned").status).toBe("all");
+  });
+
+  it("setiap tab selamat melewati URL, apa pun baku layarnya", () => {
+    for (const tab of ["all", "planned", "in_progress", "closed"] as const) {
+      const href = buildTripsHref(EMPTY_TRIP_QUERY, { status: tab }, "/warehouse/trips");
+      const sp = Object.fromEntries(new URL(href, "http://x").searchParams);
+      expect(parseTripQuery(sp, "planned").status).toBe(tab);
+      expect(parseTripQuery(sp, "all").status).toBe(tab);
+    }
   });
 
   /**
@@ -74,6 +98,15 @@ describe("buildTripsHref", () => {
   it("mengubah filter me-RESET halaman ke 0", () => {
     const query = { ...EMPTY_TRIP_QUERY, page: 3 };
     expect(buildTripsHref(query, { status: "closed" })).toBe("/owner/trips?status=CLOSED");
+  });
+
+  /**
+   * `ALL` adalah kosakata URL, BUKAN status backend. Kalau ia bocor ke `statusParam`,
+   * `GET /trips?status=ALL` akan ditolak server sebagai enum tak dikenal — dan tab yang
+   * paling sering dibuka owner justru yang gagal.
+   */
+  it("ALL tidak pernah ikut ke penyaring backend", () => {
+    expect(statusParam(parseTripQuery({ status: "ALL" }).status)).toBeUndefined();
   });
 
   it("berpindah halaman TIDAK me-reset filter", () => {

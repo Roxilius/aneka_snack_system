@@ -5,10 +5,12 @@ import {
   cargoShipmentsDao,
   focDao,
   invoicesDao,
+  outletsDao,
   quotationsDao,
   receiptsDao,
   stockBalancesDao,
   stockTitipsDao,
+  swapsDao,
   topupRequestsDao,
   tripExpensesDao,
   tripsDao,
@@ -75,6 +77,32 @@ export const fieldDocsCache: FieldDocsCachePort = {
           // pembayaran atas angka yang tak pernah diketahui perangkat ini.
           (invoice.outstandingAmount ?? 0) > 0,
       ),
+  /*
+   * Rantai `activity → slip → tagihan`, bukan "tagihan tanpa outlet".
+   *
+   * Penyaring beredarnya SAMA dengan `listOutstandingInvoices` di atas dan sengaja disalin
+   * apa adanya: keduanya menjawab "apa yang masih bisa dibayar", dan aturan yang berbeda di
+   * antara keduanya berarti layar walk-in menawarkan tagihan yang layar outlet sudah anggap
+   * lunas.
+   */
+  listOutstandingWalkInInvoices: (activityId) => {
+    const invoiceIds = new Set(
+      quotationsDao
+        .findByActivity(activityId)
+        .map((quotation) => quotation.invoiceId)
+        .filter((id): id is string => Boolean(id)),
+    );
+    if (invoiceIds.size === 0) return [];
+    return invoicesDao
+      .list()
+      .filter(
+        (invoice) =>
+          invoiceIds.has(invoice.id) &&
+          invoice.status !== "PAID" &&
+          invoice.status !== "VOID" &&
+          (invoice.outstandingAmount ?? 0) > 0,
+      );
+  },
   insertPendingQuotation: (quotation) => quotationsDao.insertPending(quotation),
   findQuotation: (id) => quotationsDao.find(id),
   findOpenQuotation: (outletId) =>
@@ -96,6 +124,22 @@ export const fieldDocsCache: FieldDocsCachePort = {
   insertPendingReceipt: (receipt) => receiptsDao.insertPending(receipt),
   findReceipt: (id) => receiptsDao.find(id),
   removePendingReceipt: (id) => receiptsDao.removePending(id),
+  insertPendingSwap: (swap) => swapsDao.insertPending(swap),
+  removePendingSwap: (id) => swapsDao.removePending(id),
+  /*
+   * DUA tabel sekaligus, dan itu memang satu perbuatan: outlet yang didaftarkan sales harus
+   * muncul di Rencana kunjungan saat itu juga, bukan pada sinkron berikutnya. Pembatalannya
+   * membalik keduanya — outlet yang barisnya hilang tapi tetap berdiri di rencana kunjungan
+   * akan dibuka sales lalu memajang layar tanpa nama.
+   */
+  insertPendingOutlet: (outlet, sekarang) => {
+    outletsDao.insertLocal(outlet, sekarang);
+    tripsDao.setOutletInActiveRoute(outlet.id, true);
+  },
+  removePendingOutlet: (id) => {
+    outletsDao.removeLocal(id);
+    tripsDao.setOutletInActiveRoute(id, false);
+  },
   // Alokasinya diserahkan apa adanya ke DAO: yang menghitung pembagiannya adalah usecase
   // (lewat `@anekasnack/calc`), dan menghitungnya lagi di sini melahirkan sumber kedua.
   shiftInvoicePaid: (lines, arah) => invoicesDao.shiftPaid([...lines], arah),

@@ -9,10 +9,15 @@ import { useFieldRefresh } from "@/src/sync/hooks";
  *
  * `useFieldRefresh` menyegarkan SELURUH data lapangan saat layar dibuka — termasuk muatan
  * van, yang justru angka yang dipakai layar ini untuk menolak jumlah yang melebihi isi van.
+ *
+ * <b>`outletId` boleh ABSEN</b> (26 Agu 2026): itulah penanda rantai WALK-IN. `paramLangkah`
+ * menghilangkan parameternya alih-alih mengisinya string kosong, sebab expo-router
+ * MENGGABUNGKAN parameter pada rute yang sama — nilai kosong yang tertinggal akan dibaca
+ * layar sebagai outlet yang ada tapi tak dikenal.
  */
 export default function SlipRoute() {
   const { outletId, activityId, ringkas } = useLocalSearchParams<{
-    outletId: string;
+    outletId?: string;
     activityId: string;
     ringkas?: string;
   }>();
@@ -23,7 +28,7 @@ export default function SlipRoute() {
    */
   return (
     <SlipScreen
-      outletId={outletId}
+      outletId={outletId ?? null}
       activityId={activityId}
       ringkas={ringkas === "1"}
       penyegaran={useFieldRefresh()}

@@ -9,6 +9,7 @@ import {
   quotationsDao,
   receiptsDao,
   stockBalancesDao,
+  swapsDao,
   syncMetaDao,
   tripsDao,
   visitBalancesDao,
@@ -121,16 +122,34 @@ export function useVanCatalog(outletId: UUID | null): {
     return map;
   }, [balanceRows, vanLocationId]);
 
+  /*
+   * Price code WALK-IN — dilanggan reaktif, bukan dibaca sekali: ia datang dari `/sync/pull`,
+   * dan sales kerap membuka layar ini tepat sesudah menarik sinkron. Pembacaan sekali akan
+   * menghargai penjualan pertama hari itu dengan harga dasar lalu diam-diam benar sesudahnya.
+   */
+  const { data: walkInMetaRows } = useLiveQuery(syncMetaDao.walkInPriceCodeQuery());
+  const walkInPriceCodeId = useMemo(
+    () => walkInMetaRows[0]?.value ?? null,
+    [walkInMetaRows],
+  );
+
   const items = useMemo(() => {
     const resolve = createPriceResolver(priceCodesDao.toDomain(priceRows));
+    /*
+     * Golongan harga yang dipakai: price code OUTLET bila ada outletnya, price code WALK-IN
+     * bila tidak. Keduanya lewat resolver yang SAMA — aturan §4.6 (produk yang tak terdaftar
+     * memakai harga dasar) berlaku untuk penjualan di van juga, dan menyalinnya ke cabang
+     * sendiri akan menyimpang persis pada cabang yang paling jarang diuji.
+     */
+    const priceCodeId = outletId ? outlet?.priceCodeId : walkInPriceCodeId;
     return catalogDao
       .toDomain(productRows)
       .map((product) => ({
         product,
-        price: resolve(outlet?.priceCodeId, product.id, product.basePrice),
+        price: resolve(priceCodeId, product.id, product.basePrice),
         available: available.get(product.id) ?? 0,
       }));
-  }, [productRows, priceRows, outlet, available]);
+  }, [productRows, priceRows, outlet, outletId, walkInPriceCodeId, available]);
 
   return {
     items,
@@ -284,7 +303,11 @@ const UMUR_ENTRI_HARI = 30;
  * slip yang lahir di kunjungan lain — kerap dari trip berbeda — dan slip itu sudah ditandai
  * diretur sehingga `openQuery()` tak memuatnya.
  */
-export function useVisitDocs(activityId: string): DokumenKunjungan {
+export function useVisitDocs(
+  activityId: string,
+  /** Outlet pemilik kunjungan — penentu `adaSlipUntukSwap`; `null` pada rantai walk-in. */
+  outletId: string | null = null,
+): DokumenKunjungan {
   const sejak = useMemo(
     () => new Date(Date.now() - UMUR_ENTRI_HARI * 24 * 60 * 60 * 1000).toISOString(),
     [],
@@ -303,6 +326,12 @@ export function useVisitDocs(activityId: string): DokumenKunjungan {
    */
   const { data: receiptRows } = useLiveQuery(receiptsDao.allQuery());
   // `deps: [sejak]` WAJIB — lihat catatan di `outboxDao.sinceQuery`.
+  /*
+   * Penukaran kunjungan ini — yang lahir di perangkat maupun yang datang dari server;
+   * tabelnya satu, dan keduanya berbagi id (J8). Keadaan antreannya dibaca dari outbox
+   * di dalam perakit, bukan dari barisnya.
+   */
+  const { data: swapRows } = useLiveQuery(swapsDao.allQuery());
   const { data: outboxRows } = useLiveQuery(outboxDao.sinceQuery(sejak), [sejak]);
 
   return useMemo(
@@ -322,8 +351,10 @@ export function useVisitDocs(activityId: string): DokumenKunjungan {
           macet: false,
         })),
         receiptsDao.toDomain(receiptRows),
+        swapsDao.toDomain(swapRows),
+        outletId,
       ),
-    [activityId, quotationRows, outboxRows, balanceRows, receiptRows],
+    [activityId, quotationRows, outboxRows, balanceRows, receiptRows, swapRows, outletId],
   );
 }
 
@@ -357,4 +388,38 @@ export function useHasOutstandingInvoice(outletId: UUID | null): boolean {
         ),
     [data, outletId],
   );
+}
+
+/**
+ * Adakah tagihan beredar milik satu penjualan WALK-IN (26 Agu 2026).
+ *
+ * <b>Tidak bisa menumpang hook di atas</b>, dan sebabnya bukan bentuk melainkan KEBENARAN:
+ * tagihan walk-in ber-`outletId` null, jadi "semua tagihan tanpa outlet" akan menggabungkan
+ * dua penjualan van yang terbuka bersamaan — dan langkah Pembayaran penjualan yang SUDAH
+ * lunas akan terus muncul gara-gara penjualan lain yang belum. Rantainya
+ * `activity → slip → tagihan`, sama dengan yang dipakai usecase-nya.
+ */
+export function useHasOutstandingWalkInInvoice(activityId: UUID | null): boolean {
+  const { data: invoiceRows } = useLiveQuery(invoicesDao.invoicesQuery());
+  const { data: quotationRows } = useLiveQuery(quotationsDao.allQuery());
+  return useMemo(() => {
+    if (!activityId) return false;
+    const invoiceIds = new Set(
+      quotationsDao
+        .toDomain(quotationRows)
+        .filter((quotation) => quotation.activityId === activityId)
+        .map((quotation) => quotation.invoiceId)
+        .filter((id): id is string => Boolean(id)),
+    );
+    if (invoiceIds.size === 0) return false;
+    return invoicesDao
+      .toDomain(invoiceRows)
+      .some(
+        (invoice) =>
+          invoiceIds.has(invoice.id) &&
+          invoice.status !== "PAID" &&
+          invoice.status !== "VOID" &&
+          (invoice.outstandingAmount ?? 0) > 0,
+      );
+  }, [invoiceRows, quotationRows, activityId]);
 }

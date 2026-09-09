@@ -1,5 +1,6 @@
 package com.anekasnack.master.service.impl;
 
+import com.anekasnack.master.client.ProvinceClientResponse;
 import com.anekasnack.master.entity.Province;
 import com.anekasnack.master.model.ProvinceResponse;
 import com.anekasnack.master.repository.ProvinceRepository;
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
 
+import java.util.List;
 import java.util.UUID;
 
 import static com.anekasnack.master.service.cache.MasterDataCache.RES_PROVINCES;
@@ -59,6 +61,23 @@ public class ProvinceServiceImpl implements ProvinceService {
         return provinceRepository.findById(id)
                 .map(this::toResponse)
                 .orElseThrow(() -> new ResourceNotFoundException("Provinsi " + id + " tidak ditemukan"));
+    }
+
+    /**
+     * Kontrak lintas modul ({@link com.anekasnack.master.client.ProvinceClient}) — bahan
+     * muatan {@code /sync/pull}.
+     *
+     * <p>Sengaja TANPA cache: 38 baris dari tabel yang tak punya endpoint tulis sama sekali,
+     * dan satu round-trip DB per sinkron sudah optimal. Menambahkan lapisan cache di sini
+     * berarti satu kunci lagi yang harus dipikirkan setiap kali seed V002 diubah, demi
+     * penghematan yang tak terukur.</p>
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public List<ProvinceClientResponse> listActiveProvinces() {
+        return provinceRepository.findAllActive().stream()
+                .map(p -> new ProvinceClientResponse(p.getId(), p.getName()))
+                .toList();
     }
 
     private ProvinceResponse toResponse(Province province) {

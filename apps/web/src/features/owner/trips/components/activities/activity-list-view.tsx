@@ -7,7 +7,7 @@ import {
   ACTIVITY_SERVICE_LABEL,
   ACTIVITY_STATUS_LABEL,
   activityDurationMinutes,
-  sortActivitiesByOldest,
+  activitiesNewestFirst,
   summarizeActivities,
 } from "../../selectors";
 
@@ -50,11 +50,11 @@ export function ActivityListView({
         </div>
       ) : (
         <ol className="flex flex-col overflow-hidden rounded-lg border border-border bg-card">
-          {sortActivitiesByOldest(activities).map((activity, index) => (
+          {activitiesNewestFirst(activities).map(({ activity, order }) => (
             <ActivityListRow
               key={activity.id}
               activity={activity}
-              order={index + 1}
+              order={order}
               tripId={tripId}
             />
           ))}

@@ -98,6 +98,27 @@ public class Quotation {
     private UUID createdByUserId;
 
     /**
+     * Kapan slip ini di-VOID; {@code null} selama belum. Bersama {@link #voidedByUserId} ia
+     * ditegakkan CHECK constraint: {@code VOID} tanpa jejak waktu MUSTAHIL tersimpan.
+     *
+     * <p>Ditambahkan bersama {@code Invoice.voidedAt} (5 Sep 2026) walau yang benar-benar
+     * dibutuhkan laporan umur piutang hanyalah milik invoice. Sebabnya: keduanya di-VOID
+     * pada transaksi yang SAMA oleh {@code ActivityCancelServiceImpl}, dan slip yang
+     * kehilangan jejak waktunya membuat pasangan dokumen itu tak bisa lagi dibaca
+     * berdampingan — yang satu bisa menjawab "kapan", yang satu tidak, pada pembatalan yang
+     * sama persis.</p>
+     */
+    @Column(name = "voided_at")
+    private LocalDateTime voidedAt;
+
+    /** FK lintas modul ke users(id) — UUID polos. */
+    @Column(name = "voided_by_user_id")
+    private UUID voidedByUserId;
+
+    @Column(name = "void_reason")
+    private String voidReason;
+
+    /**
      * Zona (id IANA, mis. {@code Asia/Makassar}) tempat dokumen ini DIBUAT — dikirim
      * klien, bukan diturunkan dari provinsi outlet (walk-in tidak punya outlet).
      * {@code createdAt} tetap UTC; ini semata cara menampilkan ulang momen yang sama

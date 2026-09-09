@@ -52,7 +52,6 @@ export default async function OutletDetailPage({
   const permissions = {
     canUpdate: hasPermission(user, PERMISSIONS.OUTLET_UPDATE),
     canDelete: hasPermission(user, PERMISSIONS.OUTLET_DELETE),
-    canApprove: hasPermission(user, PERMISSIONS.OUTLET_APPROVE),
   };
   /**
    * Angka uang & kunjungan punya keluarga izin SENDIRI (§7, §8) — WAREHOUSE_STAFF

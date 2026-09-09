@@ -1,7 +1,6 @@
 /** Permukaan publik fitur Outlet (§4.5). Apa pun di luar daftar ini = detail internal. */
 
 export {
-  countPendingOutletsView,
   getOutletReceivableView,
   getOutletSalesSummaryView,
   getOutletView,
@@ -27,7 +26,6 @@ export {
 } from "./params";
 
 export {
-  approveOutletAction,
   createOutletAction,
   deleteOutletAction,
   searchProvincesAction,

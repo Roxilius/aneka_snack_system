@@ -1,0 +1,123 @@
+// =====================================================================
+// aneka-snack-08-reporting.dbml — ERD schema `reporting` (Owner tools)
+// Modul Maven: snack-reporting  ·  diagram 8 dari 8
+//
+// Salin SELURUH isi berkas ini ke https://dbdiagram.io/d, lalu
+// Export -> PNG/PDF untuk ditempel ke dokumen Word.
+//
+// Isinya HANYA 3 tabel milik schema `reporting`.
+// 3 relasi ke modul lain TIDAK digambar di sini. Kolomnya tetap
+// menyebut tujuannya di catatan masing-masing; garisnya ada di
+// aneka-snack.dbml. Modul yang ditunjuk: auth.users.
+//
+// Relasi yang tergambar semuanya [FK] atau [virtual] DALAM schema ini:
+//   [FK]      punya constraint REFERENCES di DDL PostgreSQL.
+//   [virtual] tanpa constraint — relasi lintas modul sengaja dilepas (V001)
+//             supaya modul bisa dipindah ke database sendiri; integritasnya
+//             dijaga service lewat interface *-client.
+//
+// DI-GENERATE dari aneka-snack.dbml oleh build-per-schema.py — jangan
+// disunting langsung; sunting berkas induknya lalu jalankan ulang.
+// =====================================================================
+
+Project aneka_snack_reporting {
+  database_type: 'PostgreSQL'
+  Note: 'Schema reporting — Owner tools (snack-reporting). 3 tabel, 0 relasi internal. ERD lengkap 56 tabel beserta relasi lintas modul ada di aneka-snack.dbml.'
+}
+
+
+// ---------------------------------------------------------------------
+// ENUM (asalnya CHECK constraint di DDL)
+// ---------------------------------------------------------------------
+
+Enum audit_action {
+  CREATE
+  UPDATE
+  DELETE
+  APPROVE
+  REJECT
+}
+
+Enum setting_value_type {
+  STRING
+  INTEGER
+  BOOLEAN
+  ENUM
+  URL
+  JSON
+}
+
+Enum bulk_import_target {
+  outlets
+  products
+  price_code_items
+}
+
+Enum bulk_import_status {
+  DRAFT
+  CONFIRMED
+  FAILED
+  CANCELED
+}
+
+
+// ---------------------------------------------------------------------
+// TABEL — schema reporting
+// ---------------------------------------------------------------------
+
+Table reporting.audit_logs {
+  id          uuid         [pk, default: `gen_random_uuid()`]
+  entity_type varchar(50)  [not null, note: 'outlets, price_codes, users, products, system_settings']
+  entity_id   uuid         [not null, note: 'FK POLIMORFIK — target tergantung entity_type, sengaja tanpa garis relasi']
+  action      audit_action [not null]
+  before_json jsonb        [note: 'null untuk action = CREATE']
+  after_json  jsonb        [note: 'null untuk action = DELETE']
+  summary     varchar(255) [note: 'ringkasan 1 baris, mis. price 12000 -> 13000']
+  user_id     uuid         [note: 'NULL untuk aksi sistem; virtual -> auth.users']
+  ip_address  varchar(45)
+  user_agent  varchar(255)
+  created_at  timestamp    [not null, default: `now()`]
+  Note: 'Retensi baku 12 bulan (fn_cleanup_audit_logs, dibaca dari system_settings.audit_log_retention_months).'
+}
+
+Table reporting.system_settings {
+  id                 uuid               [pk, default: `gen_random_uuid()`]
+  key                varchar(100)       [not null, unique]
+  value              text               [not null, note: 'selalu TEXT; di-parse sesuai value_type']
+  value_type         setting_value_type [not null, default: 'STRING']
+  enum_options       text               [note: 'comma-separated, hanya untuk value_type = ENUM']
+  description        varchar(500)
+  category           varchar(50)        [not null, default: 'GENERAL', note: 'UMKM_INFO, DEFAULT_VALUES, OPERATIONAL']
+  is_editable        boolean            [not null, default: true]
+  updated_by_user_id uuid               [note: 'virtual -> auth.users']
+  created_at         timestamp          [not null, default: `now()`]
+  updated_at         timestamp          [not null, default: `now()`]
+}
+
+Table reporting.bulk_imports {
+  id                 uuid               [pk, default: `gen_random_uuid()`]
+  target_entity      bulk_import_target [not null]
+  file_name          varchar(255)       [not null]
+  file_url           varchar(500)       [note: 'URL CSV asli, untuk audit']
+  total_rows         integer            [not null, default: 0]
+  valid_rows         integer            [not null, default: 0]
+  error_rows         integer            [not null, default: 0]
+  errors_json        jsonb              [note: 'array of {line, reason}']
+  status             bulk_import_status [not null, default: 'DRAFT']
+  confirmed_at       timestamp
+  created_by_user_id uuid               [not null, note: 'virtual -> auth.users']
+  created_at         timestamp          [not null, default: `now()`]
+  updated_at         timestamp          [not null, default: `now()`]
+}
+
+
+
+// ---------------------------------------------------------------------
+// TABLE GROUP
+// ---------------------------------------------------------------------
+
+TableGroup reporting [note: 'Modul snack-reporting — Owner tools'] {
+  reporting.audit_logs
+  reporting.system_settings
+  reporting.bulk_imports
+}

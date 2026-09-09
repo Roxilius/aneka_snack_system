@@ -19,6 +19,7 @@ import {
   langkah,
   langkahBerikutnya,
   paramLangkah,
+  ruteHub,
   type VisitState,
   type VisitStepId,
 } from "@/src/shared/lib/visit-flow";
@@ -29,6 +30,7 @@ import {
   useDraft,
   useHasOtherOpenQuotation,
   useOutstandingInvoices,
+  useOutstandingWalkInInvoices,
   useReceiptsOfActivity,
   useVisitDocs,
 } from "../hooks";
@@ -55,20 +57,35 @@ export function PaymentScreen({
   ringkas,
   penyegaran,
 }: {
-  outletId: string;
+  /**
+   * `null` = menagih penjualan WALK-IN (26 Agu 2026).
+   *
+   * Dua hal berubah: tagihannya dicari lewat rantai `activity → slip → tagihan` alih-alih
+   * lewat outlet (tagihan walk-in ber-`outletId` null), dan pembayarannya WAJIB melunasi
+   * sekaligus — pembeli perorangan tidak meninggalkan alamat untuk ditagih belakangan.
+   */
+  outletId: string | null;
   activityId: string;
   /** `true` = langkah RINGKASAN (`?ringkas=1` di URL), bukan state di dalam layar ini. */
   ringkas: boolean;
   penyegaran: PenyegaranLapangan;
 }) {
   const router = useRouter();
+  const walkIn = !outletId;
   const { data: activity } = useActivity(activityId);
-  const { data: invoices } = useOutstandingInvoices(outletId);
+  /*
+   * Dua pembacaan, dan yang dipakai ditentukan ada-tidaknya outlet. Keduanya dipanggil tanpa
+   * syarat — hook tak boleh berada di balik cabang — dan yang tak relevan dimatikan dengan
+   * memberinya `null`, bukan dengan tidak memanggilnya.
+   */
+  const { data: invoicesOutlet } = useOutstandingInvoices(outletId);
+  const { data: invoicesWalkIn } = useOutstandingWalkInInvoices(walkIn ? activityId : null);
+  const invoices = walkIn ? invoicesWalkIn : invoicesOutlet;
   const { data: receipts } = useReceiptsOfActivity(activityId);
   const hasOtherOpenQuotation = useHasOtherOpenQuotation(outletId, activityId);
-  const docs = useVisitDocs(activityId);
+  const docs = useVisitDocs(activityId, outletId);
 
-  const [draft, setDraft] = useState<PaymentDraft>(EMPTY_PAYMENT_DRAFT);
+  const [draftTersimpan, setDraft] = useState<PaymentDraft>(EMPTY_PAYMENT_DRAFT);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState(false);
@@ -95,6 +112,23 @@ export function PaymentScreen({
     });
   }, []);
 
+  /**
+   * Isian yang BERLAKU — pada walk-in, tagihannya dipilih SENDIRI (26 Agu 2026).
+   *
+   * <b>Diturunkan saat render, bukan disetel lewat efek.</b> Penjualan di van hanya punya satu
+   * tagihan, dan mencentangnya adalah ketukan yang jawabannya sudah pasti; sedangkan efek yang
+   * menuliskannya ke draf akan menyimpan pilihan yang bukan pilihan siapa pun, lalu bertahan
+   * di SQLite sesudah tagihannya berubah. Draf tersimpan tetap memuat apa yang benar-benar
+   * diketik sales — nominalnya saja.
+   */
+  const draft: PaymentDraft = useMemo(
+    () =>
+      walkIn
+        ? { ...draftTersimpan, selectedInvoiceIds: invoices.map((invoice) => invoice.id) }
+        : draftTersimpan,
+    [walkIn, draftTersimpan, invoices],
+  );
+
   const total = parseCurrency(draft.cashAmount) + parseCurrency(draft.transferAmount);
 
   /**
@@ -114,6 +148,16 @@ export function PaymentScreen({
     [draft.selectedInvoiceIds, invoices],
   );
   const overpaid = total > remaining;
+  /**
+   * Walk-in tidak boleh DICICIL (W8, 26 Agu 2026).
+   *
+   * Piutang melekat pada outlet, dan pembeli perorangan tidak meninggalkan alamat untuk
+   * didatangi lagi — sisa yang tak terbayar di sini adalah uang yang tak akan pernah tertagih
+   * oleh siapa pun. Server menolaknya (`WALK_IN_PAYMENT_MISMATCH`) dan usecase menolaknya
+   * sebelum mengantre; yang dilakukan layar adalah MENGATAKANNYA lebih dulu, selagi sales
+   * masih berdiri di depan pembelinya.
+   */
+  const kurangBayar = walkIn && draft.selectedInvoiceIds.length > 0 && total > 0 && total < remaining;
 
   /**
    * Sales sudah MENYENTUH isian ini — tagihan dipilih, ATAU nominal diketik.
@@ -126,7 +170,8 @@ export function PaymentScreen({
    */
   const draftTouched = draft.selectedInvoiceIds.length > 0 || total > 0;
   /** Ada isian yang bisa DIKIRIM — itu yang memunculkan langkah Ringkasan pembayaran. */
-  const draftReady = draft.selectedInvoiceIds.length > 0 && total > 0 && !overpaid;
+  const draftReady =
+    draft.selectedInvoiceIds.length > 0 && total > 0 && !overpaid && !kurangBayar;
 
   /**
    * Kenapa isian yang sudah disentuh belum bisa diperiksa; `null` bila memang sudah bisa.
@@ -140,9 +185,13 @@ export function PaymentScreen({
       ? "Pilih dulu tagihan yang dibayar."
       : total <= 0
         ? "Isi dulu nominal yang diterima."
-        : `Jumlah pembayaran melebihi sisa tagihan yang dipilih (${formatCurrency(remaining)}).`;
+        : kurangBayar
+          ? `Penjualan di van wajib dibayar lunas sekaligus — ${formatCurrency(remaining)}. Sisanya tidak bisa ditagih belakangan.`
+          : `Jumlah pembayaran melebihi sisa tagihan yang dipilih (${formatCurrency(remaining)}).`;
 
-  const { discard: discardDraft } = useDraft(activityId, "payment", draft, restore, {
+  // Yang DISIMPAN adalah draf tersimpan, bukan yang sudah dilengkapi pilihan otomatis: draf
+  // harus memuat apa yang benar-benar diketik sales, bukan turunan yang bisa berubah sendiri.
+  const { discard: discardDraft } = useDraft(activityId, "payment", draftTersimpan, restore, {
     /*
      * Penunjuk langkah berhenti ditulis begitu kunjungan ini sudah punya kuitansi: ia
      * menjawab "sales berhenti di mana", dan langkah yang sudah menghasilkan dokumen bukan
@@ -156,17 +205,21 @@ export function PaymentScreen({
     () =>
       history
         ? {
+            isWalkIn: walkIn,
             hasOtherOpenQuotation: false,
             hasBalanceContent: docs.balance != null,
             hasQuotationContent: docs.slipDibuat != null,
             hasOutstandingInvoice: false,
             hasReceiptContent: docs.payments.length > 0,
+            hasSwappableQuotation: docs.adaSlipUntukSwap,
+            hasSwapContent: docs.swaps.length > 0,
             /* Jejak checkout — alasannya di `CheckInScreen`. */
             hasCheckoutContent:
               activity?.status === "COMPLETED" && activity.serviceType === "NORMAL",
             isHistory: true,
           }
         : {
+            isWalkIn: walkIn,
             hasOtherOpenQuotation: hasOtherOpenQuotation,
             /*
              * Balance kunjungan INI, bukan `false` (25 Agu 2026). Mengirim hitungan menandai
@@ -184,8 +237,19 @@ export function PaymentScreen({
              * tidak berdiri di roadmap mana pun.
              */
             hasReceiptContent: receipts.length > 0 || draftReady,
+            hasSwappableQuotation: docs.adaSlipUntukSwap,
+            hasSwapContent: docs.swaps.length > 0,
           },
-    [history, docs, hasOtherOpenQuotation, invoices.length, receipts.length, draftReady, activity],
+    [
+      history,
+      walkIn,
+      docs,
+      hasOtherOpenQuotation,
+      invoices.length,
+      receipts.length,
+      draftReady,
+      activity,
+    ],
   );
 
   const completedSteps: VisitStepId[] = receipts.length
@@ -229,7 +293,7 @@ export function PaymentScreen({
         return;
       }
       if (!history) syncMetaDao.setVisitStep(activityId, "checkout");
-      router.dismissTo({ pathname: "/trip/activity/[outletId]", params: { outletId } });
+      router.dismissTo(ruteHub(outletId));
     },
     [router, outletId, activityId, visitState, history],
   );
@@ -339,7 +403,13 @@ export function PaymentScreen({
             keterangan="Angka ini yang akan tercatat sebagai uang masuk hari ini."
           />
           {error ? <Banner tone="danger" message={error} /> : null}
-          <PaymentForm invoices={invoices} value={draft} onChange={setDraft} disabled />
+          <PaymentForm
+            invoices={invoices}
+            value={draft}
+            onChange={setDraft}
+            walkIn={walkIn}
+            disabled
+          />
         </Screen>
       );
     }
@@ -451,7 +521,7 @@ export function PaymentScreen({
         />
       ) : null}
 
-      <PaymentForm invoices={invoices} value={draft} onChange={setDraft} />
+      <PaymentForm invoices={invoices} value={draft} onChange={setDraft} walkIn={walkIn} />
 
       <ConfirmDialog
         visible={confirmClear}

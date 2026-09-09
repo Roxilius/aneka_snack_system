@@ -35,8 +35,6 @@ public record OutletResponse(
         BigDecimal latitude,
         BigDecimal longitude,
         OutletStatus status,
-        LocalDateTime createdAt,
-        LocalDateTime approvedAt,
-        String approvalNotes
+        LocalDateTime createdAt
 ) {
 }

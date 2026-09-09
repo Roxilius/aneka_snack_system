@@ -77,11 +77,12 @@ public interface QuotationRepository extends JpaRepository<Quotation, UUID> {
      * keluar sepanjang perjalanan ini", dan menyaringnya per hari membuat barang yang
      * dititipkan kemarin lenyap dari capaian trip yang masih berjalan hari ini.</p>
      *
-     * <p><b>Tak ada status yang dikecualikan</b>, dan itu bukan kelalaian:
-     * {@code quotations.status} hanya mengenal {@code PENDING} dan {@code SUCCESS} (CHECK
-     * constraint V011 §3.7) — tidak ada keadaan batal. Keduanya sama-sama barang yang sudah
-     * keluar dari van. Bila status batal kelak ditambahkan ke skema, DI SINI tempatnya
-     * dibuang, sebab di sinilah "mana yang dianggap barang keluar" didefinisikan.</p>
+     * <p><b>{@code VOID} dikecualikan sejak 1 Sep 2026</b>, memenuhi janji yang ditulis di
+     * tempat ini sendiri: dulu tak ada status batal yang benar-benar dipakai, dan catatan ini
+     * berbunyi "bila status batal kelak ditambahkan, DI SINI tempatnya dibuang". Pembatalan
+     * kunjungan (§7.4) kini menerbitkannya, dan slip yang dibatalkan barangnya sudah ditarik
+     * kembali ke van — menghitungnya sebagai barang keluar membuat KPI penjualan sales
+     * memuat titipan yang dinyatakan tak pernah terjadi.</p>
      *
      * <p>{@code coalesce} untuk kasus TIDAK ADA BARIS sama sekali: {@code SUM} atas
      * himpunan kosong bernilai null, dan null yang dibalas ke {@code long} melempar NPE
@@ -91,8 +92,23 @@ public interface QuotationRepository extends JpaRepository<Quotation, UUID> {
     @Query("""
             select coalesce(sum(q.subtotal), 0L) from Quotation q
             where q.tripId in :tripIds
+              and q.status <> com.anekasnack.sales.entity.QuotationStatus.VOID
             """)
     long sumSubtotalByTrips(@Param("tripIds") Collection<UUID> tripIds);
+
+    /**
+     * Seluruh slip yang LAHIR di sebuah kunjungan — bahan pembatalan (§7.4).
+     *
+     * <p>Sengaja bukan {@link #search}: pembatalan membutuhkan seluruh barisnya sekaligus,
+     * bukan satu halaman, dan halaman kedua yang terlewat berarti slip yang tidak ikut
+     * dibatalkan sementara kunjungannya sudah dinyatakan batal.</p>
+     *
+     * <p>Yang di-BALANCE di kunjungan ini tidak ikut terjaring — slip itu milik kunjungan
+     * lain dan hanya dibuka kembali, bukan dibatalkan. Pembatalan mencarinya lewat
+     * {@code ActivityStockReturn.quotationId}.</p>
+     */
+    @Query("select q from Quotation q where q.activity.id = :activityId")
+    List<Quotation> findByActivityId(@Param("activityId") UUID activityId);
 
     /**
      * Slip milik sebuah trip DITAMBAH slip yang ditutup balance trip itu — bahan
@@ -107,14 +123,23 @@ public interface QuotationRepository extends JpaRepository<Quotation, UUID> {
      * <p>Termasuk slip yang SUDAH diretur — berbeda dari muatan sync yang lama. Yang terbuka
      * menjawab "apa yang masih tertinggal di toko"; yang ini menjawab "apa yang terjadi di
      * kunjungan itu", dan slip tertutup justru bagian terbesar dari jawaban kedua.</p>
+     *
+     * <p><b>Yang {@code VOID} tidak ikut</b> (§7.4, 1 Sep 2026): paket sinkron adalah potret
+     * PENUH trip berjalan, jadi slip yang dibatalkan bersama kunjungannya hilang sendiri dari
+     * cache perangkat begitu paketnya dipasang. Baris balance yang menunjuknya ikut absen
+     * lewat penyaring yang sama di {@code ActivityStockReturnRepository.findByTripId} —
+     * keduanya harus disaring bersamaan, sebab baris balance yang tertinggal akan menunjuk
+     * slip yang tak ada di perangkat dan layar hanya bisa menulis "slip yang tidak
+     * diketahui".</p>
      */
     @Query("""
             select distinct q from Quotation q
-            where q.tripId = :tripId
+            where (q.tripId = :tripId
                or q.id in (
                    select r.quotationId from ActivityStockReturn r
                    where r.activity.tripId = :tripId and r.quotationId is not null
-               )
+               ))
+              and q.status <> com.anekasnack.sales.entity.QuotationStatus.VOID
             order by q.createdAt asc
             """)
     List<Quotation> findVisitDocumentsByTrip(@Param("tripId") UUID tripId);

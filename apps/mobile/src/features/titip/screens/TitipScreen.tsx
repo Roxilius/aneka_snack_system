@@ -30,7 +30,7 @@ import {
   judulIsiTitipan,
   ringkasJumlahTitip,
 } from "../components/IsiTitipan";
-import { PemilihKondisi } from "../components/PemilihKondisi";
+import { PemilihKondisi } from "@/src/shared/ui/PemilihKondisi";
 import { AksiMassalDraf } from "../components/AksiMassalDraf";
 import { labelProduk } from "@/src/shared/lib/product-label";
 
@@ -56,7 +56,7 @@ import { labelProduk } from "@/src/shared/lib/product-label";
  * pemilih kondisi di form yang berlaku untuk semua produk yang ditambahkan sesudahnya —
  * dan penitipan yang lazim justru campuran: lima kardus bagus karena van penuh, dua kardus
  * rusak yang mau dikeluarkan dari van di loket yang sama. Alasan lengkapnya di
- * `components/PemilihKondisi`.
+ * `shared/ui/PemilihKondisi`.
  *
  * **Campuran sah, tapi seragam yang lazim** — dan dua hal di draf mengikuti kenyataan itu
  * tanpa mencabut kendali per baris: baris baru MEWARISI kondisi baris terakhir, dan sejak
@@ -175,7 +175,7 @@ export function TitipScreen() {
 
   /**
    * Centang = produk itu ADA di draf. Kondisi tetap milik BARIS dan diubah di barisnya
-   * (lihat `components/PemilihKondisi`); yang ditetapkan di sini hanya nilai AWALNYA.
+   * (lihat `shared/ui/PemilihKondisi`); yang ditetapkan di sini hanya nilai AWALNYA.
    *
    * **Baris baru MEWARISI kondisi baris terakhir**, bukan selalu lahir `GOOD`. Campuran
    * memang bentuk yang sah di layar ini, tapi ia bukan yang lazim: penitipan yang wajar

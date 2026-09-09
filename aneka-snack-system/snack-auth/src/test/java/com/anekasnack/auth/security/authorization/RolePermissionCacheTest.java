@@ -30,7 +30,7 @@ import static org.mockito.Mockito.when;
 class RolePermissionCacheTest {
 
     private static final String KEY = "auth:role-perms:OWNER";
-    private static final List<String> PERMISSIONS = List.of("outlet:approve", "product:create");
+    private static final List<String> PERMISSIONS = List.of("outlet:delete", "product:create");
 
     private static final UUID USER_ID = UUID.fromString("550e8400-e29b-41d4-a716-446655440000");
     private static final String USER_KEY = "auth:user-access:" + USER_ID;

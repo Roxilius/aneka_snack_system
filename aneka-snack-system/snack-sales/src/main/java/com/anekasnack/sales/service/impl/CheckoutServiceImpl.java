@@ -7,6 +7,7 @@ import com.anekasnack.platform.client.ErrorCode;
 import com.anekasnack.platform.client.FileKind;
 import com.anekasnack.platform.client.FileStorageClient;
 import com.anekasnack.sales.entity.Activity;
+import com.anekasnack.sales.entity.ActivityKind;
 import com.anekasnack.sales.entity.ActivityStatus;
 import com.anekasnack.sales.entity.FocItem;
 import com.anekasnack.sales.entity.FocPhoto;
@@ -17,6 +18,7 @@ import com.anekasnack.sales.model.FocTransactionResponse;
 import com.anekasnack.sales.repository.FocItemRepository;
 import com.anekasnack.sales.repository.FocPhotoRepository;
 import com.anekasnack.sales.repository.FocTransactionRepository;
+import com.anekasnack.sales.repository.InvoiceRepository;
 import com.anekasnack.sales.service.CheckoutService;
 import com.anekasnack.sales.service.support.SalesLabeler;
 import com.anekasnack.sales.service.support.VisitGuard;
@@ -68,6 +70,13 @@ import java.util.stream.Collectors;
  * <p><b>Checkout tanpa FOC tetap berarti.</b> Ia tidak melahirkan dokumen apa pun; yang
  * terjadi hanya kunjungan berpindah ke {@code COMPLETED}. Itulah sebabnya id dari klien (J8)
  * duduk di dalam {@code foc}, bukan di akar permintaan.</p>
+ *
+ * <p><b>SATU bentuk untuk kunjungan outlet maupun walk-in</b> (26 Agu 2026). Field
+ * {@code context} dicabut: sejak penjualan di depan van punya kunjungannya sendiri
+ * ({@code kind = WALK_IN}), yang membedakan keduanya adalah kunjungan yang ditunjuk — bukan
+ * sesuatu yang disebut pemanggil. Dua akibatnya di kelas ini: {@code walkIn} DITURUNKAN dari
+ * {@code activity.getKind()}, dan walk-in kini benar-benar DITUTUP seperti kunjungan lain
+ * alih-alih dibiarkan menggantung. Pagar tambahannya satu — {@link #requireWalkInSettled}.</p>
  */
 @Slf4j
 @Service
@@ -80,6 +89,7 @@ public class CheckoutServiceImpl implements CheckoutService {
     private final FocTransactionRepository focTransactionRepository;
     private final FocItemRepository focItemRepository;
     private final FocPhotoRepository focPhotoRepository;
+    private final InvoiceRepository invoiceRepository;
     private final DocumentNumberClient documentNumberClient;
     private final FileStorageClient fileStorageClient;
     private final StockClient stockClient;
@@ -89,45 +99,59 @@ public class CheckoutServiceImpl implements CheckoutService {
     @Override
     @Transactional
     public CheckoutResponse checkout(CheckoutRequest request, UUID salesUserId) {
-        boolean walkIn = request.context() == CheckoutRequest.Context.WALK_IN;
-
         /*
-         * Kunjungan dibaca LEBIH DULU untuk konteks ACTIVITY, sebab tripnya diturunkan dari
-         * sana — bukan diterima dari klien. Trip yang bisa diketik pemanggil membuat foto
-         * milik trip lain bisa lolos validasi key (§17.2), yang justru satu-satunya pagar
-         * yang mengikat berkas ke perjalanan yang melahirkannya.
+         * Kunjungan dibaca LEBIH DULU, sebab tripnya diturunkan dari sana — bukan diterima
+         * dari klien. Trip yang bisa diketik pemanggil membuat foto milik trip lain bisa lolos
+         * validasi key (§17.2), yang justru satu-satunya pagar yang mengikat berkas ke
+         * perjalanan yang melahirkannya.
          */
-        Activity activity = walkIn
-                ? null
-                : visitGuard.requireOpenActivity(request.activityId(), null, salesUserId);
-        UUID tripId = walkIn ? requireWalkInTrip(request) : activity.getTripId();
-        TripClientResponse trip = visitGuard.requireOwnActiveTrip(tripId, salesUserId,
-                "kunjungan tidak bisa ditutup");
+        Activity activity = visitGuard.requireOpenActivity(request.activityId(), null,
+                salesUserId);
+        boolean walkIn = activity.getKind() == ActivityKind.WALK_IN;
+        TripClientResponse trip = visitGuard.requireOwnActiveTrip(activity.getTripId(),
+                salesUserId, "kunjungan tidak bisa ditutup");
+
+        if (walkIn) {
+            requireWalkInSettled(activity);
+        }
 
         FocTransaction foc = createFoc(request, trip, activity, walkIn, salesUserId);
 
-        if (activity != null) {
-            activity.setStatus(ActivityStatus.COMPLETED);
-            activity.setCompletedAt(LocalDateTime.now());
-            log.info("Kunjungan {} ditutup lewat checkout — FOC {}", activity.getId(),
-                    foc == null ? "tidak ada" : foc.getDocNo());
-        }
+        activity.setStatus(ActivityStatus.COMPLETED);
+        activity.setCompletedAt(LocalDateTime.now());
+        log.info("Kunjungan {} ({}) ditutup lewat checkout — FOC {}", activity.getId(),
+                activity.getKind(), foc == null ? "tidak ada" : foc.getDocNo());
 
         return new CheckoutResponse(
-                request.context(),
-                activity == null ? null : activity.getId(),
-                activity == null ? null : activity.getStatus(),
+                activity.getId(),
+                activity.getKind(),
+                activity.getStatus(),
                 foc == null ? null : toResponse(foc));
     }
 
     /* ────────────────────────────────────────────────────────────────── pagar ── */
 
-    private UUID requireWalkInTrip(CheckoutRequest request) {
-        if (request.walkInTripId() == null) {
-            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
-                    "Checkout walk-in wajib menyebut trip yang menaunginya");
+    /**
+     * Penjualan WALK-IN tidak boleh ditutup selama tagihannya belum lunas (W8, 26 Agu 2026).
+     *
+     * <p><b>Kenapa penutupannya yang dijaga, bukan cukup kuitansinya.</b> Pagar di
+     * {@code ReceiptServiceImpl} menuntut setiap kuitansi walk-in melunasi sekaligus — tetapi
+     * ia hanya berlaku pada kuitansi yang BENAR-BENAR dikirim. Yang tidak dijaganya adalah
+     * penjualan yang tak pernah dibayar sama sekali: slipnya terbit, barangnya keluar van, dan
+     * sales menutup kunjungannya begitu saja. Yang tertinggal adalah tagihan {@code UNPAID}
+     * tanpa outlet — piutang yang melekat pada TIDAK SIAPA-SIAPA, sebab penagihan berjalan
+     * lewat outlet dan pembeli walk-in tidak meninggalkan alamat untuk didatangi lagi.</p>
+     *
+     * <p>Pesannya menyebut sisa tagihannya, bukan sekadar bahwa ada yang kurang: sales sedang
+     * berdiri di depan pembeli, dan yang dibutuhkannya adalah angka yang harus diterimanya.</p>
+     */
+    private void requireWalkInSettled(Activity activity) {
+        long outstanding = invoiceRepository.sumOutstandingByActivity(activity.getId());
+        if (outstanding > 0) {
+            throw new BusinessException(ErrorCode.WALK_IN_NOT_SETTLED,
+                    "Penjualan walk-in belum lunas; sisa tagihan " + outstanding
+                            + ". Terima pembayarannya dulu sebelum menutup penjualan ini");
         }
-        return request.walkInTripId();
     }
 
     /* ──────────────────────────────────────────────────────────────────── FOC ── */
@@ -188,9 +212,14 @@ public class CheckoutServiceImpl implements CheckoutService {
         foc.setId(id);
         foc.setDocNo(documentNumberClient.next(FOC_PREFIX));
         foc.setActivity(activity);
-        // DDL memaksanya: `foc_walk_in_or_outlet` menolak walk-in yang punya outlet, dan
-        // sebaliknya. Outletnya DITURUNKAN dari kunjungan, tidak pernah diterima dari klien.
-        foc.setOutletId(walkIn ? null : activity.getOutletId());
+        /*
+         * DDL memaksanya: `foc_walk_in_or_outlet` menolak walk-in yang punya outlet, dan
+         * sebaliknya. Outletnya DITURUNKAN dari kunjungan, tidak pernah diterima dari klien —
+         * dan sejak 26 Agu 2026 tak ada lagi ternary di sini, sebab kunjungan walk-in memang
+         * SUDAH ber-`outletId` null (CHECK `activities_walk_in_or_outlet`). Kedua CHECK itu
+         * karena itu tak bisa lagi berselisih.
+         */
+        foc.setOutletId(activity.getOutletId());
         foc.setTripId(trip.id());
         foc.setWalkIn(walkIn);
         foc.setRecipientName(request.recipientName());

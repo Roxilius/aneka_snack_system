@@ -2,6 +2,7 @@ import type { OutboxEntity } from "@anekasnack/contracts";
 import type { Activity } from "@anekasnack/types";
 import type { OutboxEntry } from "@/src/core/types";
 import { langkah, type VisitStepId } from "@/src/shared/lib/visit-flow";
+import { activityIdOf } from "@/src/shared/lib/visit-outbox";
 
 /**
  * Antrean kunjungan, dirakit ulang menjadi POTRET PER KUNJUNGAN (22 Agu 2026).
@@ -56,14 +57,15 @@ export interface VisitStepDef {
  *
  * `ACTIVITY_PHOTO` menempel pada check-in, bukan berdiri sendiri: foto bagian dari kunjungan
  * yang sama, dan langkah ketujuh bernama "Foto" membuat alur enam langkah terbaca tujuh.
- * `swap` sengaja tanpa entity — modulnya dijadwalkan Tahap 6, dan slot kosong lebih jujur
- * daripada langkah yang dihilangkan lalu muncul kembali menggeser nomor di bawahnya.
+ * `swap` sempat berdiri di sini TANPA entity selama modulnya belum ada (Tahap 6); slot kosong
+ * itu lebih jujur daripada langkah yang dihilangkan lalu muncul kembali menggeser nomor di
+ * bawahnya, dan sejak 29 Agu 2026 ia terisi.
  */
 const ENTITIES_PER_STEP: [VisitStepId, OutboxEntity[]][] = [
   ["check-in", ["ACTIVITY", "ACTIVITY_PHOTO"]],
   ["balance-stock", ["BALANCE_STOCK"]],
+  ["swap", ["SWAP"]],
   ["stock-in-slip", ["QUOTATION"]],
-  ["swap", []],
   ["payment", ["RECEIPT"]],
   ["checkout", ["CHECKOUT"]],
 ];
@@ -110,36 +112,6 @@ export interface VisitQueue {
   cards: VisitCard[];
   /** Entri kunjungan yang tak bisa ditautkan ke outlet trip berjalan — tetap ditampilkan. */
   lainnya: OutboxEntry[];
-}
-
-function readPayload(raw: string): Record<string, unknown> | null {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-function readString(payload: Record<string, unknown> | null, key: string): string | null {
-  const value = payload?.[key];
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-/**
- * Kunjungan yang ditunjuk sebuah entri.
- *
- * Dua bentuk, dan keduanya perlu: entri `ACTIVITY` MEMBUAT kunjungan (id-nya di `id`),
- * sedangkan lima entri lain MENUNJUKnya (`activityId`). Membaca `activityId` saja akan
- * menjatuhkan justru check-in-nya — kartu outlet lalu berdiri tanpa langkah pertama, atau
- * tak berdiri sama sekali karena tak ada entri yang mengaku miliknya.
- */
-function activityIdOf(entry: OutboxEntry): string | null {
-  const payload = readPayload(entry.payload);
-  if (entry.entity === "ACTIVITY") return readString(payload, "id");
-  return readString(payload, "activityId");
 }
 
 function statusOf(entries: OutboxEntry[]): VisitStepStatus {

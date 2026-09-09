@@ -9,6 +9,7 @@ import {
   quotationsDao,
   receiptsDao,
   stockBalancesDao,
+  swapsDao,
   syncMetaDao,
   tripsDao,
   visitBalancesDao,
@@ -138,11 +139,13 @@ export function useRoadmapState(
   hasOutstandingInvoice: boolean;
   hasBalanceContent: boolean;
   hasReceiptContent: boolean;
+  hasSwappableQuotation: boolean;
+  hasSwapContent: boolean;
 } {
   const { data: openRows } = useLiveQuery(quotationsDao.openQuery());
   const { data: allQuotationRows } = useLiveQuery(quotationsDao.allQuery());
   const { data: invoiceRows } = useLiveQuery(invoicesDao.invoicesQuery());
-  const docs = useVisitDocs(activityId);
+  const docs = useVisitDocs(activityId, outletId);
 
   return useMemo(() => {
     const hasOtherOpenQuotation =
@@ -155,17 +158,34 @@ export function useRoadmapState(
       .toDomain(allQuotationRows)
       .some((slip) => slip.activityId === activityId);
 
-    const hasOutstandingInvoice =
-      !!outletId &&
-      invoicesDao
-        .toDomain(invoiceRows)
-        .some(
-          (invoice) =>
-            invoice.outletId === outletId &&
-            invoice.status !== "PAID" &&
-            invoice.status !== "VOID" &&
-            (invoice.outstandingAmount ?? 0) > 0,
-        );
+    /*
+     * Tagihan beredar, dua jalan (26 Agu 2026). Outlet ditanya lewat `outletId`; WALK-IN
+     * tak bisa — tagihannya ber-`outletId` null — jadi ia ditelusuri lewat rantai
+     * `activity → slip → tagihan`. Menyamakan keduanya menjadi "tagihan tanpa outlet" akan
+     * menggabungkan dua penjualan van yang terbuka bersamaan, dan pil Pembayaran penjualan
+     * yang SUDAH lunas akan terus berdiri gara-gara penjualan lain yang belum.
+     */
+    const tagihan = invoicesDao
+      .toDomain(invoiceRows)
+      .filter(
+        (invoice) =>
+          invoice.status !== "PAID" &&
+          invoice.status !== "VOID" &&
+          (invoice.outstandingAmount ?? 0) > 0,
+      );
+
+    const hasOutstandingInvoice = outletId
+      ? tagihan.some((invoice) => invoice.outletId === outletId)
+      : (() => {
+          const invoiceIds = new Set(
+            quotationsDao
+              .toDomain(allQuotationRows)
+              .filter((slip) => slip.activityId === activityId)
+              .map((slip) => slip.invoiceId)
+              .filter((id): id is string => Boolean(id)),
+          );
+          return tagihan.some((invoice) => invoiceIds.has(invoice.id));
+        })();
 
     return {
       hasOtherOpenQuotation,
@@ -178,6 +198,13 @@ export function useRoadmapState(
        */
       hasBalanceContent: docs.balance != null,
       hasReceiptContent: docs.payments.length > 0,
+      /*
+       * Langkah Swap berdiri di antara slip dan pembayaran; tanpa kedua field ini pilnya
+       * hilang dari roadmap layar checkout — dan checkout justru tempat sales paling sering
+       * menengok ke belakang.
+       */
+      hasSwappableQuotation: docs.adaSlipUntukSwap,
+      hasSwapContent: docs.swaps.length > 0,
     };
   }, [openRows, allQuotationRows, invoiceRows, outletId, activityId, docs]);
 }
@@ -186,7 +213,11 @@ export function useRoadmapState(
 const ENTRY_MAX_AGE_DAYS = 30;
 
 /** Dokumen milik satu kunjungan — hook tipis di atas `rakitDokumenKunjungan`. */
-export function useVisitDocs(activityId: string): DokumenKunjungan {
+export function useVisitDocs(
+  activityId: string,
+  /** Outlet pemilik kunjungan — penentu `adaSlipUntukSwap`; `null` pada rantai walk-in. */
+  outletId: string | null = null,
+): DokumenKunjungan {
   const since = useMemo(
     () => new Date(Date.now() - ENTRY_MAX_AGE_DAYS * 24 * 60 * 60 * 1000).toISOString(),
     [],
@@ -195,6 +226,12 @@ export function useVisitDocs(activityId: string): DokumenKunjungan {
   const { data: balanceRows } = useLiveQuery(visitBalancesDao.allQuery());
   const { data: receiptRows } = useLiveQuery(receiptsDao.allQuery());
   // `deps: [since]` WAJIB — lihat catatan di `outboxDao.sinceQuery`.
+  /*
+   * Penukaran kunjungan ini — yang lahir di perangkat maupun yang datang dari server;
+   * tabelnya satu, dan keduanya berbagi id (J8). Keadaan antreannya dibaca dari outbox
+   * di dalam perakit, bukan dari barisnya.
+   */
+  const { data: swapRows } = useLiveQuery(swapsDao.allQuery());
   const { data: outboxRows } = useLiveQuery(outboxDao.sinceQuery(since), [since]);
 
   return useMemo(
@@ -213,8 +250,10 @@ export function useVisitDocs(activityId: string): DokumenKunjungan {
           macet: false,
         })),
         receiptsDao.toDomain(receiptRows),
+        swapsDao.toDomain(swapRows),
+        outletId,
       ),
-    [activityId, quotationRows, outboxRows, balanceRows, receiptRows],
+    [activityId, quotationRows, outboxRows, balanceRows, receiptRows, swapRows, outletId],
   );
 }
 

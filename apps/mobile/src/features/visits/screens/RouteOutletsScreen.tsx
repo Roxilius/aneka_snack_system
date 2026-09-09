@@ -1,4 +1,5 @@
 import { RefreshControl, View } from "react-native";
+import { router } from "expo-router";
 import { formatNumber } from "@anekasnack/format";
 import type { Outlet, UUID } from "@anekasnack/types";
 import { useCurrentPosition } from "@/src/shared/hooks/use-current-position";
@@ -11,6 +12,7 @@ import { Kisi } from "@/src/shared/ui/Kisi";
 import { useResponsive } from "@/src/shared/lib/responsive";
 import { EmptyState } from "@/src/shared/ui/EmptyState";
 import { Screen } from "@/src/shared/ui/Screen";
+import { Text } from "@/src/shared/ui/Text";
 import { RouteOutletRow } from "../components/RouteOutletRow";
 import { useCurrentTrip, useOutletVisits, useRouteOutlets } from "../hooks";
 import type { VisitStatus } from "../visit-status";
@@ -48,6 +50,37 @@ import type { VisitStatus } from "../visit-status";
  * outlets.tsx`, pola yang sama dengan tab Beranda dan tab Trip.
  */
 
+/**
+ * Pintu masuk penjualan WALK-IN (26 Agu 2026) — tombol LENGKET di dasar layar ini.
+ *
+ * <b>Kenapa di sini, bukan di tab Trip bersama menu lapangan lain</b> (keputusan pemilik
+ * proyek). Pembeli perorangan mendatangi van yang sedang berhenti di sebuah rute, dan yang
+ * dibuka sales saat itu adalah daftar outlet — bukan papan menu. Menaruhnya di tab Trip
+ * menuntut dua ketukan mundur di tengah transaksi yang berlangsung satu menit.
+ *
+ * <b>Mati saat trip belum `IN_PROGRESS`, dan sebabnya DIKATAKAN.</b> Slip yang lahir sebelum
+ * van dimuat pasti ditolak server (`TRIP_NOT_ACTIVE`), dan aksi yang pasti gagal tidak
+ * ditawarkan — aturan yang sama dengan keempat pintu di tab Trip.
+ */
+function TombolWalkIn({ berjalan }: { berjalan: boolean }) {
+  return (
+    <>
+      {berjalan ? null : (
+        <Text size="xs" className="text-hint">
+          Penjualan di van terbuka setelah gudang selesai memuat van.
+        </Text>
+      )}
+      <Button
+        label="Jual ke pembeli di van"
+        iconLeft="shopping-bag"
+        variant="outline"
+        disabled={!berjalan}
+        onPress={() => router.push("/trip/walk-in")}
+      />
+    </>
+  );
+}
+
 export function RouteOutletsScreen({ penyegaran }: { penyegaran: PenyegaranLapangan }) {
   const { data: trip } = useCurrentTrip();
   const { outletIds, outlets, hilang, cacheKosong } = useRouteOutlets();
@@ -62,6 +95,12 @@ export function RouteOutletsScreen({ penyegaran }: { penyegaran: PenyegaranLapan
     // baris teks yang justru melelahkan dibaca di atas 768 px.
     <Screen
       lebar="daftar"
+      /*
+        Tombol walk-in hanya muncul bila ADA tripnya. Tanpa trip tak ada van yang bisa
+        dijualkan isinya, dan tombol yang berdiri di atas banner "Belum ada trip" menawarkan
+        pekerjaan yang layar itu sendiri baru saja nyatakan tak mungkin.
+      */
+      aksi={trip ? <TombolWalkIn berjalan={trip.status === "IN_PROGRESS"} /> : undefined}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
     >
       {error ? <Banner tone="warning" message={error} /> : null}

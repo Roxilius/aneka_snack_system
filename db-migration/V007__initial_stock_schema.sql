@@ -85,10 +85,19 @@ CREATE TABLE stock.stock_movements (
                     CHECK (condition IN ('GOOD', 'OBBF', 'SPOILED')),
     movement_type   VARCHAR(20) NOT NULL
                     CHECK (movement_type IN ('IN', 'OUT', 'ADJUSTMENT', 'TRANSFER')),
+    -- `ACTIVITY_CANCEL` menyusul 1 Sep 2026 (§7.4, UC-S-08): gerakan yang MEMBALIK isi sebuah
+    -- kunjungan yang dibatalkan. Ia ref_type TERSENDIRI, bukan meminjam ref dokumen asalnya
+    -- dengan arah dibalik — gudang yang membaca riwayat mutasi saat opname harus bisa
+    -- membedakan "slip ini mengirim barang" dari "slip ini dibatalkan lalu barangnya pulang",
+    -- dan sepasang QUOTATION yang berlawanan arah terlihat persis seperti dua pengiriman
+    -- biasa kecuali kalau waktunya diperiksa satu per satu. `ref_id` menunjuk ACTIVITY-nya
+    -- (bukan dokumen anaknya): satu pembatalan membalik beberapa dokumen sekaligus, dan yang
+    -- dicari pembacanya adalah kejadian pembatalannya.
     ref_type        VARCHAR(30) NOT NULL
                     CHECK (ref_type IN ('PRODUCTION', 'VAN_LOADING', 'CARGO_SHIPMENT',
                                         'CARGO_PICKUP', 'CARGO_TITIP', 'QUOTATION',
-                                        'RETURN', 'OPNAME_ADJUSTMENT', 'FOC', 'SWAP', 'MANUAL')),
+                                        'RETURN', 'OPNAME_ADJUSTMENT', 'FOC', 'SWAP',
+                                        'ACTIVITY_CANCEL', 'MANUAL')),
     ref_id          UUID,                                         -- FK virtual ke entity ref
     -- Nomor dokumen sumber (mis. PB-0726-000009) disalin saat movement dibuat.
     -- Sengaja DIDENORMALISASI: dokumen sumbernya tersebar di beberapa modul

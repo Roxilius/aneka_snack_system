@@ -101,6 +101,21 @@ public interface ReceiptRepository extends JpaRepository<Receipt, UUID> {
                          Pageable pageable);
 
     /**
+     * Kuitansi yang dicatat DI DALAM sebuah kunjungan — bahan pembatalan (§7.4).
+     *
+     * <p>Berdiri di samping penelusuran lewat alokasi, tidak menggantikannya: kuitansi
+     * lapangan boleh dicatat tanpa alokasi apa pun, dan uang yang diterima di dalam kunjungan
+     * yang dinyatakan tidak terjadi tak punya dokumen yang menaunginya. Sebaliknya, kuitansi
+     * KANTOR yang melunasi tagihan kunjungan ini ber-{@code activity_id} null dan hanya
+     * terjangkau lewat alokasinya — karena itu keduanya dipakai bersama.</p>
+     *
+     * <p>Yang sudah {@code VOID} ikut terjaring; penyaringnya di service, yang memang harus
+     * bisa melewatinya alih-alih mencoba mem-void-nya untuk kedua kali.</p>
+     */
+    @Query("select r from Receipt r where r.activity.id = :activityId")
+    List<Receipt> findByActivityId(@Param("activityId") UUID activityId);
+
+    /**
      * Total uang TUNAI yang pernah diterima DI LAPANGAN dan masih harus disetor —
      * setengah dari KPI "kas belum disetor" (API_CONTRACT §14.1).
      *
@@ -175,4 +190,55 @@ public interface ReceiptRepository extends JpaRepository<Receipt, UUID> {
             group by r.tripId
             """)
     List<TripReceiptTotals> sumByTrips(@Param("tripIds") Collection<UUID> tripIds);
+
+    /**
+     * Kuitansi yang diterima pada {@code [from, to)} untuk ekspor Laporan Penjualan
+     * (UC-O-26 §19), terlama dulu.
+     *
+     * <p><b>Kuitansi {@code VOID} IKUT</b>, tanpa saringan status sama sekali. Uang yang
+     * pernah dicatat lalu dibatalkan adalah kejadian yang harus bisa dijelaskan, bukan
+     * kejadian yang dihapus dari laporan — alasan yang sama dengan invoice {@code VOID}.
+     * Kolom {@code status} + {@code voidedAt} karena itu wajib ikut tercetak; tanpanya
+     * pembaca menjumlahkan pembatalan sebagai uang yang benar-benar diterima.
+     *
+     * <p>Batas atas EKSKLUSIF, urutan MENAIK — alasan yang sama seperti
+     * {@code InvoiceRepository.searchForExport}.
+     */
+    @Query("""
+            select r from Receipt r
+            where r.receivedAt >= :from
+              and r.receivedAt < :to
+              and (:outletId is null or r.outletId = :outletId)
+            order by r.receivedAt asc
+            """)
+    List<Receipt> searchForExport(@Param("from") LocalDateTime from,
+                                  @Param("to") LocalDateTime to,
+                                  @Param("outletId") UUID outletId,
+                                  Pageable pageable);
+
+    /**
+     * Rekap penerimaan atas SELURUH hasil saringan.
+     *
+     * <p><b>Kuitansi {@code VOID} sengaja TIDAK dijumlahkan</b> di sini, berbeda dari
+     * {@link #searchForExport} yang memuatnya sebagai baris. Pembedaan itu disengaja:
+     * daftarnya menjawab "apa yang pernah tercatat", rekapnya menjawab "berapa uang yang
+     * benar-benar masuk" — dan rekap yang memuat pembatalan akan melaporkan uang yang tak
+     * pernah ada. Perakit berkas WAJIB menuliskan pembedaan ini di sheet Ringkasan;
+     * pembaca yang menjumlahkan sendiri kolom daftarnya akan mendapat angka lain, dan
+     * selisih yang tak dijelaskan pada laporan keuangan terbaca sebagai kesalahan.
+     */
+    @Query("""
+            select new com.anekasnack.sales.repository.ReceiptExportTotal(
+                       count(r),
+                       coalesce(sum(r.cashAmount), 0L),
+                       coalesce(sum(r.transferAmount), 0L))
+            from Receipt r
+            where r.receivedAt >= :from
+              and r.receivedAt < :to
+              and (:outletId is null or r.outletId = :outletId)
+              and r.status = com.anekasnack.sales.entity.ReceiptStatus.ACTIVE
+            """)
+    ReceiptExportTotal sumForExport(@Param("from") LocalDateTime from,
+                          @Param("to") LocalDateTime to,
+                          @Param("outletId") UUID outletId);
 }

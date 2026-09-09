@@ -315,4 +315,144 @@ public interface ReceivableRepository extends JpaRepository<Invoice, UUID> {
      * menurut definisi yang lain.</p>
      */
     boolean existsByOutletIdAndStatusIn(UUID outletId, Collection<InvoiceStatus> statuses);
+
+    /**
+     * Umur piutang PADA TANGGAL {@code asOf} — untuk ekspor Laporan Umur Piutang
+     * (UC-O-26 §19). Terlama dulu.
+     *
+     * <p><b>Kenapa query TERSENDIRI, bukan {@link #searchAging} yang diberi parameter.</b>
+     * Keduanya menghitung sisa tagihan dari sumber yang BERBEDA secara mendasar:
+     * {@code searchAging} memakai {@code i.paid_amount} — kolom denormalisasi yang selalu
+     * berisi keadaan HARI INI dan ditimpa setiap pembayaran — sedangkan yang di sini
+     * menjumlahkan {@code receipt_invoice_allocations} sampai tanggal itu saja. Menambahkan
+     * {@code :asOf} ke query lama akan menghasilkan laporan yang BERBOHONG dengan rapi:
+     * ember umurnya bergeser mengikuti tanggal, tetapi sisa tagihannya tetap angka hari ini —
+     * konsisten, dan salah.
+     *
+     * <p><b>Yang WAJIB tetap sama dengan {@link #searchAging}: batas embernya</b>
+     * ({@code <= 30}, {@code 31..60}, {@code 61..90}, {@code > 90}), aturan status
+     * ({@code OVERDUE} bila jatuh tempo terlama lewat 30 hari), dan invarian bahwa Σ keempat
+     * ember SELALU sama dengan {@code outstandingAmount}. Ketiganya diulang di sini karena
+     * bentuk query-nya memang berbeda — bila salah satunya diubah di sana, ubah juga di sini.
+     *
+     * <p><b>Kuitansi yang di-VOID SESUDAH {@code asOf} tetap dihitung sebagai pembayaran</b>
+     * ({@code voided_at > :asOf}): pada tanggal itu uangnya memang sudah diterima, dan
+     * membuangnya berarti melaporkan piutang yang saat itu tidak ada.
+     *
+     * <p><b>Pembatalan invoice juga berlingkup waktu</b> ({@code voided_at > :asOf}), bukan
+     * disaring lewat {@code status}. Tagihan yang dibatalkan Oktober MEMANG piutang pada
+     * Agustus, dan membuangnya dari laporan Agustus menghapus utang yang saat itu benar-benar
+     * ada. Kolomnya lahir 5 Sep 2026 justru untuk ini; sebelumnya hanya {@code status} yang
+     * menandainya, sehingga satu-satunya bacaan yang tersedia adalah membuang seluruh dokumen
+     * yang kini {@code VOID} — bacaan yang aman tapi salah. CHECK constraint di V011 membuat
+     * {@code VOID} tanpa {@code voided_at} mustahil, jadi tak ada baris yang lolos ke laporan
+     * tanpa jejak waktunya.
+     *
+     * <p>Baris ber-sisa NOL tidak muncul: aging adalah daftar PEKERJAAN, bukan daftar outlet.
+     *
+     * <p>Parameter opsional dibungkus {@code CAST} dengan alasan yang sudah dicatat di
+     * {@link #searchAging}: parameter null tanpa konteks tipe ditolak PostgreSQL.
+     */
+    @Query(value = """
+            SELECT t.outlet_id                                                  AS "outletId",
+                   COUNT(*)::int                                                AS "outstandingInvoiceCount",
+                   COALESCE(SUM(t.outstanding), 0)                              AS "outstandingAmount",
+                   MIN(t.due_date)                                              AS "oldestDueDate",
+                   CASE WHEN MIN(t.due_date) < CAST(:asOf AS date)
+                        THEN (CAST(:asOf AS date) - MIN(t.due_date))::int
+                   END                                                          AS "daysOverdue",
+                   CASE
+                       WHEN MIN(t.due_date) < CAST(:asOf AS date) - INTERVAL '30 days' THEN 'OVERDUE'
+                       WHEN BOOL_OR(t.paid > 0)                                        THEN 'PARTIAL'
+                       ELSE 'PENDING'
+                   END                                                          AS "status",
+                   COALESCE(SUM(t.outstanding) FILTER (
+                       WHERE CAST(:asOf AS date) - t.issued_date <= 30), 0)             AS "days0To30",
+                   COALESCE(SUM(t.outstanding) FILTER (
+                       WHERE CAST(:asOf AS date) - t.issued_date BETWEEN 31 AND 60), 0) AS "days31To60",
+                   COALESCE(SUM(t.outstanding) FILTER (
+                       WHERE CAST(:asOf AS date) - t.issued_date BETWEEN 61 AND 90), 0) AS "days61To90",
+                   COALESCE(SUM(t.outstanding) FILTER (
+                       WHERE CAST(:asOf AS date) - t.issued_date > 90), 0)              AS "over90"
+            FROM (
+                SELECT i.id,
+                       i.outlet_id,
+                       i.issued_at::date                                       AS issued_date,
+                       i.due_date,
+                       COALESCE(SUM(a.allocated_amount), 0)                    AS paid,
+                       i.total_amount - COALESCE(SUM(a.allocated_amount), 0)   AS outstanding
+                FROM sales.invoices i
+                LEFT JOIN sales.receipts r
+                       ON r.received_at::date <= CAST(:asOf AS date)
+                      AND (r.voided_at IS NULL OR r.voided_at::date > CAST(:asOf AS date))
+                LEFT JOIN sales.receipt_invoice_allocations a
+                       ON a.invoice_id = i.id AND a.receipt_id = r.id
+                WHERE (i.voided_at IS NULL OR i.voided_at::date > CAST(:asOf AS date))
+                  AND i.outlet_id IS NOT NULL
+                  AND i.issued_at::date <= CAST(:asOf AS date)
+                  AND (CAST(:outletId AS uuid) IS NULL OR i.outlet_id = CAST(:outletId AS uuid))
+                GROUP BY i.id, i.outlet_id, i.issued_at, i.due_date, i.total_amount
+            ) t
+            WHERE t.outstanding > 0
+            GROUP BY t.outlet_id
+            ORDER BY MIN(t.due_date) ASC NULLS LAST
+            LIMIT :maxRows
+            """, nativeQuery = true)
+    List<ReceivableAgingRow> searchAgingAsOf(@Param("asOf") LocalDate asOf,
+                                             @Param("outletId") UUID outletId,
+                                             @Param("maxRows") int maxRows);
+
+    /**
+     * Rekap {@link #searchAgingAsOf} atas SELURUH hasil saringan — bukan atas baris yang
+     * terambil, yang dibatasi {@code maxRows}.
+     *
+     * <p>Penyaring dan definisi sisanya WAJIB tetap identik dengan {@link #searchAgingAsOf}.
+     * Rekap yang penyaringnya menyimpang dari daftarnya adalah cacat yang paling sulit
+     * terlihat: kedua angka masuk akal sendiri-sendiri, dan hanya selisihnya yang salah — pada
+     * berkas yang sudah diserahkan ke akuntan.
+     *
+     * <p>SELALU satu baris; nolnya datang dari {@code COALESCE}, jadi tanggal tanpa satu pun
+     * piutang tidak perlu ditangani sebagai kasus terpisah (skenario E1).
+     */
+    @Query(value = """
+            SELECT COUNT(*)::int                             AS "outletCount",
+                   COALESCE(SUM(o.amount), 0)                AS "totalOutstanding",
+                   COALESCE(SUM(o.d0), 0)                    AS "days0To30",
+                   COALESCE(SUM(o.d31), 0)                   AS "days31To60",
+                   COALESCE(SUM(o.d61), 0)                   AS "days61To90",
+                   COALESCE(SUM(o.d90), 0)                   AS "over90"
+            FROM (
+                SELECT t.outlet_id,
+                       SUM(t.outstanding)                                               AS amount,
+                       COALESCE(SUM(t.outstanding) FILTER (
+                           WHERE CAST(:asOf AS date) - t.issued_date <= 30), 0)             AS d0,
+                       COALESCE(SUM(t.outstanding) FILTER (
+                           WHERE CAST(:asOf AS date) - t.issued_date BETWEEN 31 AND 60), 0) AS d31,
+                       COALESCE(SUM(t.outstanding) FILTER (
+                           WHERE CAST(:asOf AS date) - t.issued_date BETWEEN 61 AND 90), 0) AS d61,
+                       COALESCE(SUM(t.outstanding) FILTER (
+                           WHERE CAST(:asOf AS date) - t.issued_date > 90), 0)              AS d90
+                FROM (
+                    SELECT i.id,
+                           i.outlet_id,
+                           i.issued_at::date                                     AS issued_date,
+                           i.total_amount - COALESCE(SUM(a.allocated_amount), 0) AS outstanding
+                    FROM sales.invoices i
+                    LEFT JOIN sales.receipts r
+                           ON r.received_at::date <= CAST(:asOf AS date)
+                          AND (r.voided_at IS NULL OR r.voided_at::date > CAST(:asOf AS date))
+                    LEFT JOIN sales.receipt_invoice_allocations a
+                           ON a.invoice_id = i.id AND a.receipt_id = r.id
+                    WHERE (i.voided_at IS NULL OR i.voided_at::date > CAST(:asOf AS date))
+                      AND i.outlet_id IS NOT NULL
+                      AND i.issued_at::date <= CAST(:asOf AS date)
+                      AND (CAST(:outletId AS uuid) IS NULL OR i.outlet_id = CAST(:outletId AS uuid))
+                    GROUP BY i.id, i.outlet_id, i.issued_at, i.total_amount
+                ) t
+                WHERE t.outstanding > 0
+                GROUP BY t.outlet_id
+            ) o
+            """, nativeQuery = true)
+    ReceivableAgingTotals summarizeAgingAsOf(@Param("asOf") LocalDate asOf,
+                                             @Param("outletId") UUID outletId);
 }

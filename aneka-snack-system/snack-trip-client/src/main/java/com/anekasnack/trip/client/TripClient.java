@@ -3,6 +3,7 @@ package com.anekasnack.trip.client;
 import java.util.Collection;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -40,6 +41,25 @@ public interface TripClient {
      * bahwa absen berarti nol (pola {@code UserClient.getUsers}).</p>
      */
     Map<UUID, Long> countActiveByRouteIds(Collection<UUID> routeIds);
+
+    /**
+     * Trip AKTIF ({@code PLANNED} + {@code IN_PROGRESS}) yang menunjuk rute ini — id-nya,
+     * bukan cacahnya. Ditambahkan 2 Sep 2026 untuk guard "outlet yang sedang dikunjungi tak
+     * boleh dikeluarkan dari rute" ({@code RouteServiceImpl}).
+     *
+     * <p><b>Kenapa method KETIGA dan bukan memakai ulang {@link #countActiveByRouteIds}.</b>
+     * Kedua method di atas menjawab "ADA atau BERAPA", dan itu memang yang dibutuhkan guard
+     * hapus. Yang ini menyerahkan id-nya karena pemanggilnya tidak berhenti di jawaban ya/
+     * tidak: ia meneruskan trip-trip itu ke modul PENJUALAN untuk menanyakan outlet mana
+     * yang sudah dikunjungi di sana. Sebuah cacah tidak bisa diteruskan.</p>
+     *
+     * <p>Arti "aktif" SAMA persis dengan dua method di atas — sengaja, supaya ketiga guard
+     * rute/outlet tidak pernah berselisih tentang trip mana yang menahan.</p>
+     *
+     * <p>Rute tanpa trip aktif dijawab himpunan KOSONG, bukan galat: itu keadaan yang
+     * paling lazim, dan pemanggil memakainya sebagai izin untuk berhenti lebih awal.</p>
+     */
+    Set<UUID> activeTripIdsByRouteId(UUID routeId);
 
     /**
      * Jumlah trip yang sedang BERJALAN ({@code IN_PROGRESS} saja) — KPI "Trip Aktif"

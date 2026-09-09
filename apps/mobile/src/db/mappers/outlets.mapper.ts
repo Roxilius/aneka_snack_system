@@ -38,8 +38,23 @@ export function outletsToDomain(rows: OutletRow[]): Outlet[] {
   return rows.map(outletToDomain);
 }
 
-/** Domain → row. `synced: true` karena sumbernya seed mock atau `/sync/pull`. */
-export function outletToRow(outlet: Outlet): OutletInsert {
+/**
+ * Domain → row.
+ *
+ * `synced` BAKU `true` — sumber yang lazim adalah `/sync/pull` (atau seed mock). Jalur
+ * lokal memanggilnya dengan `false`: outlet yang didaftarkan sales dari lapangan (UC-S-05)
+ * hidup di sini sebagai baris lokal sampai `POST /outlets` terkirim, dan pagar
+ * `synced = true` di `replaceAll` itulah yang menjaganya dari sapuan potret sinkron.
+ *
+ * Nilai bakunya sengaja dipertahankan alih-alih menjadikannya argumen wajib: seluruh
+ * pemanggil lama benar apa adanya, dan argumen wajib yang lupa diisi pada salah satunya
+ * akan menghapus baris yang benar tanpa satu pun gejala.
+ */
+export function outletToRow(
+  outlet: Outlet,
+  synced = true,
+  localCreatedAt: string | null = null,
+): OutletInsert {
   return {
     id: outlet.id,
     code: outlet.code ?? null,
@@ -54,6 +69,7 @@ export function outletToRow(outlet: Outlet): OutletInsert {
     latitude: outlet.latitude ?? null,
     longitude: outlet.longitude ?? null,
     status: outlet.status,
-    synced: true,
+    synced,
+    localCreatedAt,
   };
 }

@@ -30,10 +30,10 @@ import type { OutletFormValues } from "../types";
 /**
  * Isi panel Tambah/Ubah outlet.
  *
- * TIDAK ada isian Status. Backend yang menentukannya saat outlet dibuat (owner →
- * ACTIVE, sales → PENDING_APPROVAL) dan ia hanya berubah lewat aksi Setujui —
- * menampilkannya sebagai isian akan menjanjikan kendali yang tidak ada, lalu
- * mengembalikan nilainya diam-diam setelah simpan.
+ * TIDAK ada isian Status. Outlet baru selalu lahir `ACTIVE` (persetujuan dicabut 2 Sep
+ * 2026) dan hanya berpindah lewat aksi Nonaktifkan — menampilkannya sebagai isian akan
+ * menjanjikan kendali yang tidak ada, lalu mengembalikan nilainya diam-diam setelah
+ * simpan.
  *
  * Pesan dari backend dijahit ke field yang tepat lewat `fieldErrors`, bukan satu banner
  * di atas sembilan isian yang memaksa pengguna menebak mana yang salah.

@@ -1,8 +1,10 @@
 import { collectPhotoValues, photoKindOf, type OutboxEntity } from "@anekasnack/contracts";
 import { formatCurrency, formatNumber } from "@anekasnack/format";
+import type { StockCondition } from "@anekasnack/types";
 import type { OutboxEntry } from "@/src/core/types";
 import { labelKategoriBiaya } from "@/src/shared/lib/expense-category";
 import { PRODUK_TANPA_NAMA } from "@/src/shared/lib/product-label";
+import { LABEL_KONDISI } from "@/src/shared/lib/stock-condition";
 
 /**
  * Ringkasan ISI satu entri antrean, dalam bahasa orang yang mencatatnya.
@@ -110,6 +112,24 @@ function summarizeBody(
       return barang ? `Tutup kunjungan · ${barang} gratis` : "Tutup kunjungan";
     }
 
+    case "SWAP": {
+      /*
+       * KONDISI ikut disebut, dan itu yang membedakannya dari ringkasan barang lain: dua
+       * penukaran dalam satu kunjungan bisa menyangkut produk yang SAMA — 2 rusak dan 1
+       * mendekati kedaluwarsa — dan label yang cuma menyebut nama produk membuat keduanya
+       * terbaca identik, padahal yang salah cuma satu.
+       *
+       * Disebut sekali di ujung, dari baris PERTAMA, bukan per baris: penukaran yang lazim
+       * seragam kondisinya, dan mengulang labelnya di setiap produk membuat ringkasan satu
+       * baris berhenti muat di layar.
+       */
+      const barang = ringkasBarang(isi.items, namaProduk);
+      if (!barang) return null;
+      const kondisi = teks(objek(daftar(isi.items)[0])?.returnedCondition);
+      const label = kondisi ? LABEL_KONDISI[kondisi as StockCondition] : null;
+      return label ? `Tukar ${barang} · ${label}` : `Tukar ${barang}`;
+    }
+
     case "TOPUP_REQUEST": {
       const barang = ringkasBarang(isi.items, namaProduk);
       // `destination` adalah USULAN loket; gudang yang menetapkan tujuan sebenarnya.
@@ -121,6 +141,18 @@ function summarizeBody(
     case "CARGO_PICKUP": {
       const barang = ringkasBarang(isi.receivedItems, namaProduk);
       return barang ? `${barang} diterima di loket` : null;
+    }
+
+    /*
+     * Nama toko + kotanya. Tanpa cabang ini entri hanya berlabel "Outlet baru" — dan dua
+     * pendaftaran dalam satu hari jadi tak terbedakan, persis kelas cacat yang jadi alasan
+     * peringkas ini ada.
+     */
+    case "OUTLET": {
+      const nama = teks(isi.name);
+      const kota = teks(isi.city);
+      if (!nama) return kota || null;
+      return kota ? `${nama} · ${kota}` : nama;
     }
 
     case "TITIP": {

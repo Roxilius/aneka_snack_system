@@ -51,11 +51,20 @@ export type VisitStepId =
   | "payment-summary"
   | "checkout";
 
-/** Rute layar; `null` berarti modulnya BELUM dibangun. */
+/**
+ * Rute layar.
+ *
+ * `null` dulu berarti "modulnya BELUM dibangun", dan sejak 29 Agu 2026 tak ada lagi langkah
+ * yang memakainya — swap adalah yang terakhir. Bentuknya sengaja DIPERTAHANKAN: rantai
+ * kunjungan masih akan bertambah (§7.4 pembatalan), dan langkah baru yang belum punya layar
+ * lebih jujur berdiri sebagai pil bercoret daripada dihilangkan — "belum ada di aplikasi"
+ * adalah jawaban tentang APLIKASINYA, bukan tentang kunjungannya.
+ */
 export type VisitStepRoute =
   | "/trip/activity/check-in"
   | "/trip/activity/balance"
   | "/trip/activity/slip"
+  | "/trip/activity/swap"
   | "/trip/activity/payment"
   | "/trip/activity/checkout"
   | null;
@@ -78,6 +87,15 @@ export interface VisitStepDef {
 interface Slot {
   id: VisitStepId;
   label: string;
+  /**
+   * Nama langkah ini pada rantai WALK-IN, bila berbeda (26 Agu 2026).
+   *
+   * Hanya check-in yang memakainya: "Check-in" adalah ritual mendatangi sebuah toko, dan
+   * penjualan di depan van tidak mendatangi siapa pun — yang terjadi di sana adalah sales
+   * MEMBUKA transaksi. `langkah(id)` sengaja tetap membalas label bakunya, sebab tab Sinkron
+   * memajang kemajuan tanpa mengetahui jenis kunjungannya.
+   */
+  labelWalkIn?: string;
   route: VisitStepRoute;
   ringkas: boolean;
   /**
@@ -109,6 +127,21 @@ interface Slot {
  */
 export interface VisitState {
   /**
+   * Kunjungan ini penjualan WALK-IN — pembeli perorangan di depan van (26 Agu 2026).
+   *
+   * Dua langkah HILANG karenanya, dan keduanya karena sebab yang sama: tak ada rak milik
+   * siapa pun untuk dihitung. **Balance stock** menghitung sisa titipan di toko, dan barang
+   * walk-in dibawa pulang pembelinya saat itu juga; **Swap** menukar barang yang sudah
+   * tertagih dan masih berdiri di rak, dan tumpukan itu pun tak pernah ada di sini.
+   *
+   * Aturannya sama dengan langkah bersyarat lain: yang tak punya pekerjaan HILANG, bukan
+   * dipajang mati — pil yang mengantar ke layar "tidak ada yang perlu dihitung" adalah pil
+   * yang mengantar ke jalan buntu.
+   *
+   * Opsional dan baku `false`: seluruh pemanggil lama berbicara tentang kunjungan outlet.
+   */
+  isWalkIn?: boolean;
+  /**
    * Outlet ini punya slip terbuka dari kunjungan LAIN.
    *
    * "Lain" itu syarat mutlak: slip yang lahir di kunjungan ini baru saja diserahkan, dan
@@ -138,6 +171,24 @@ export interface VisitState {
   /** Ada kuitansi kunjungan ini yang bisa diperiksa — antre maupun sudah terkirim. */
   hasReceiptContent?: boolean;
   /**
+   * Outlet ini punya SLIP yang barangnya bisa ditukar — termasuk slip yang sudah ditutup.
+   *
+   * Ia yang memunculkan langkah Swap, dan aturannya sama dengan Balance stock: langkah tanpa
+   * pekerjaan HILANG, bukan dipajang mati. Yang ditukar swap selalu barang dari sebuah slip
+   * (`quotation_id` wajib), jadi outlet yang belum pernah menerima satu pun slip tak punya
+   * apa pun untuk ditukar.
+   *
+   * <b>Termasuk slip yang SUDAH di-balance</b>, dan itu bagian yang mudah terlewat — justru
+   * itu bentuk yang paling lazim: barang yang bisa ditukar adalah barang yang sudah TERTAGIH,
+   * dan yang tertagih adalah yang perhitungannya sudah selesai.
+   *
+   * Opsional dan baku `false`: layar yang belum melanggan daftar slip tidak boleh memunculkan
+   * langkah yang tak bisa dijawabnya.
+   */
+  hasSwappableQuotation?: boolean;
+  /** Ada penukaran kunjungan ini yang bisa diperiksa — antre maupun sudah terkirim. */
+  hasSwapContent?: boolean;
+  /**
    * Kunjungan ini sudah DITUTUP lewat checkout — penyaring mode riwayat.
    *
    * Sengaja BUKAN `() => true` pada slot checkout, walau setiap kunjungan yang selesai pasti
@@ -162,6 +213,7 @@ const SLOTS: readonly Slot[] = [
   {
     id: "check-in",
     label: "Check-in",
+    labelWalkIn: "Mulai",
     /*
      * Check-in punya rutenya SENDIRI sejak 23 Agu 2026 (sebelumnya formnya menumpang layar
      * kunjungan). Layar kunjungan kini hub murni — detail outlet + riwayat — dan hub bukan
@@ -189,8 +241,9 @@ const SLOTS: readonly Slot[] = [
      * Aturannya sama dengan pil Pembayaran di bawah, dan bukan kebetulan: keduanya langkah
      * yang syaratnya HILANG justru karena pekerjaannya selesai.
      */
-    tampil: (keadaan) => keadaan.hasOtherOpenQuotation || keadaan.hasBalanceContent,
-    hasDocument: (keadaan) => keadaan.hasBalanceContent,
+    tampil: (keadaan) =>
+      !keadaan.isWalkIn && (keadaan.hasOtherOpenQuotation || keadaan.hasBalanceContent),
+    hasDocument: (keadaan) => !keadaan.isWalkIn && keadaan.hasBalanceContent,
   },
   {
     id: "balance-summary",
@@ -202,8 +255,51 @@ const SLOTS: readonly Slot[] = [
      * isinya tetap ada sesudah slipnya ditutup. Menuntut slip terbuka di sini membuat
      * ringkasan lenyap tepat ketika ia paling berguna: sesudah hitungannya dikirim.
      */
-    tampil: (keadaan) => keadaan.hasBalanceContent,
-    hasDocument: (keadaan) => keadaan.hasBalanceContent,
+    tampil: (keadaan) => !keadaan.isWalkIn && keadaan.hasBalanceContent,
+    hasDocument: (keadaan) => !keadaan.isWalkIn && keadaan.hasBalanceContent,
+  },
+  /*
+   * Swap DIBANGUN 29 Agu 2026 (Tahap 6), dan dengan itu tak ada lagi langkah ber-`route: null`
+   * di rantai ini. Sebelumnya slotnya berdiri sebagai pil bercoret yang mengaku "belum ada di
+   * aplikasi" — jawaban tentang APLIKASINYA, bukan tentang kunjungannya, dan itu sebabnya ia
+   * dipajang alih-alih dihilangkan seperti langkah yang syaratnya tak terpenuhi.
+   *
+   * Syaratnya sekarang tentang KUNJUNGANNYA, seperti Balance stock & Pembayaran: yang ditukar
+   * adalah barang dari sebuah SLIP, jadi outlet yang belum pernah menerima satu pun slip tak
+   * punya apa pun untuk ditukar — dan pil yang mengantar ke layar "tidak ada slip" adalah pil
+   * yang mengantar ke jalan buntu.
+   */
+  {
+    id: "swap",
+    label: "Swap",
+    route: "/trip/activity/swap",
+    ringkas: false,
+    /*
+     * Walk-in TIDAK punya slot ini, dan sebabnya berbeda dari `hasSwappableQuotation` di
+     * sebelahnya: yang ditukar swap adalah barang yang sudah tertagih dan masih berdiri di rak
+     * toko. Pembeli perorangan membawa pulang barangnya saat itu juga — tumpukan itu tak
+     * pernah ada di sini, dan slot yang berdiri di sana bukan janji melainkan salah paham.
+     *
+     * `hasSwapContent` ikut MENAHANNYA tetap tampil sesudah penukarannya terkirim, aturan yang
+     * sama dengan Balance stock & Pembayaran: pil yang lenyap tepat pada gerakan yang baru saja
+     * dilakukan sales membuat kunjungan terlihat kehilangan langkah.
+     */
+    tampil: (keadaan) =>
+      !keadaan.isWalkIn && (!!keadaan.hasSwappableQuotation || !!keadaan.hasSwapContent),
+    hasDocument: (keadaan) => !keadaan.isWalkIn && !!keadaan.hasSwapContent,
+  },
+  {
+    id: "swap-summary",
+    label: "Ringkasan swap",
+    route: "/trip/activity/swap",
+    ringkas: true,
+    /*
+     * TANPA `hasSwappableQuotation` — ringkasan muncul karena ada ISINYA, dan isinya tetap ada
+     * walau slipnya kelak lenyap dari cache. Menuntut slip di sini membuat ringkasan hilang
+     * tepat ketika ia paling berguna: sesudah penukarannya dikirim.
+     */
+    tampil: (keadaan) => !keadaan.isWalkIn && !!keadaan.hasSwapContent,
+    hasDocument: (keadaan) => !keadaan.isWalkIn && !!keadaan.hasSwapContent,
   },
   {
     id: "stock-in-slip",
@@ -220,40 +316,6 @@ const SLOTS: readonly Slot[] = [
     ringkas: true,
     tampil: (keadaan) => keadaan.hasQuotationContent,
     hasDocument: (keadaan) => keadaan.hasQuotationContent,
-  },
-  /*
-   * Swap BELUM DIBANGUN, dan slotnya tetap berdiri (`route: null`) — berbeda dari langkah yang
-   * syaratnya tak terpenuhi, yang memang dihilangkan. Bedanya penting: "tidak berlaku hari
-   * ini" adalah jawaban tentang kunjungan ini, sedangkan "belum ada di aplikasi" adalah
-   * jawaban tentang aplikasinya. Menghilangkan yang kedua membuat kunjungan terlihat tuntas
-   * padahal masih ada pekerjaan yang tak bisa dikerjakan di sini.
-   *
-   * Dua langkah KELUAR dari kelompok itu: pembayaran (Tahap 3) dan checkout (Tahap 4, 24 Agu
-   * 2026). Syarat keduanya kini tentang KUNJUNGANNYA — ada-tidaknya tagihan beredar, sudah
-   * atau belum ditutup — bukan lagi tentang aplikasinya.
-   */
-  /*
-   * `hasDocument: () => false` untuk swap, dan itu bukan sekadar akibat dari `route: null`.
-   * Mode riwayat menjawab "apa yang bisa saya BUKA di kunjungan ini"; pil yang tak punya layar
-   * tak pernah bisa dibuka, jadi memajangnya pada kunjungan yang SUDAH SELESAI hanya menawarkan
-   * jalan buntu bercoret. Pada kunjungan BERJALAN ia tetap tampil — di sana ia jawaban tentang
-   * APLIKASINYA ("belum ada di sini"), bukan tentang kunjungannya.
-   */
-  {
-    id: "swap",
-    label: "Swap",
-    route: null,
-    ringkas: false,
-    tampil: () => true,
-    hasDocument: () => false,
-  },
-  {
-    id: "swap-summary",
-    label: "Ringkasan swap",
-    route: null,
-    ringkas: true,
-    tampil: () => false,
-    hasDocument: () => false,
   },
   {
     id: "payment",
@@ -307,6 +369,15 @@ const SLOTS: readonly Slot[] = [
  * mendahului pembayaran sebab menagih lebih dulu berarti menghitung uang atas keadaan barang
  * yang masih akan berubah di langkah berikutnya.
  *
+ * <b>Swap mendahului stock in slip pula</b> (30 Agu 2026, keputusan pemilik proyek), dan
+ * sebabnya bukan sekadar kerapian: kedua langkah pertama membereskan slip LAMA — yang
+ * dihitung balance dan yang barangnya ditukar sama-sama sudah ada di rak sejak kunjungan
+ * sebelumnya — sedangkan stock in slip menyerahkan barang BARU. Ada akibat teknisnya juga:
+ * barang pengganti pada swap KELUAR dari van sebagai `GOOD` (`SwapServiceImpl.swapMoves`),
+ * sementara slip memindahkan saldo van ke lokasi outlet. Slip yang berjalan lebih dulu bisa
+ * menguras saldo yang dibutuhkan penukaran, dan yang ditolak `STOCK_INSUFFICIENT` adalah
+ * penukaran yang sah — di depan pemilik toko yang barangnya memang rusak.
+ *
  * Pada kunjungan yang sudah ditutup (`isHistory`) penyaringnya BERGANTI, bukan bertambah:
  * yang dipajang adalah langkah yang meninggalkan DOKUMEN. Langkah ringkasan tetap ikut —
  * ia langkah tersendiri, bukan hiasan langkah isiannya — dan hilang bersama langkah utamanya
@@ -316,9 +387,9 @@ export function langkahKunjungan(keadaan: VisitState): VisitStepDef[] {
   const lolos = keadaan.isHistory
     ? (slot: Slot) => slot.hasDocument(keadaan)
     : (slot: Slot) => slot.tampil(keadaan);
-  return SLOTS.filter(lolos).map(({ id, label, route, ringkas }) => ({
+  return SLOTS.filter(lolos).map(({ id, label, labelWalkIn, route, ringkas }) => ({
     id,
-    label,
+    label: keadaan.isWalkIn ? (labelWalkIn ?? label) : label,
     route,
     ringkas,
   }));
@@ -337,11 +408,12 @@ export function langkah(id: string): VisitStepDef | null {
  *
  * Dihitung dari daftar yang SUDAH disaring, jadi ia tak pernah mengantar ke langkah yang
  * tidak berlaku. `route === null` disaring terpisah: itu langkah yang modulnya belum
- * dibangun, dan sejak 24 Agu 2026 penyaring itu tinggal melayani SATU langkah — swap
- * (Tahap 6).
+ * dibangun — dan sejak swap dibangun (29 Agu 2026) penyaring itu tak melayani satu langkah
+ * pun. Ia DIPERTAHANKAN, bukan dihapus: rantai ini masih akan bertambah (§7.4), dan langkah
+ * baru yang belum punya layar tak boleh diam-diam menjadi tujuan "Lanjut".
  *
- * Rantainya karena itu berakhir di CHECKOUT, bukan lagi berhenti di tengah jalan: setiap
- * kunjungan kini punya penutup yang bisa dijalankan sales sendiri.
+ * Rantainya berakhir di CHECKOUT: setiap kunjungan kini punya penutup yang bisa dijalankan
+ * sales sendiri.
  */
 export function langkahBerikutnya(
   sekarang: VisitStepId,
@@ -376,11 +448,19 @@ export function bolehDituju(step: VisitStepId): boolean {
  */
 export function paramLangkah(
   step: VisitStepDef,
-  outletId: string,
+  /**
+   * `null` pada rantai WALK-IN (26 Agu 2026) — penjualan di depan van tak beroutlet.
+   *
+   * Parameternya DIHILANGKAN, bukan diisi string kosong: expo-router MENGGABUNGKAN parameter
+   * pada rute yang sama, jadi `outletId=""` yang tertinggal akan terbawa ke langkah
+   * berikutnya lalu dibaca layar sebagai outlet yang ada tapi tak dikenal — dan layar itu
+   * akan mengaku gagal memuat outlet yang memang tak pernah ada.
+   */
+  outletId: string | null,
   activityId: string,
 ): Record<string, string> {
   return {
-    outletId,
+    ...(outletId ? { outletId } : {}),
     activityId,
     /*
      * `ringkas` SELALU disebut, termasuk saat nilainya "0".
@@ -392,6 +472,24 @@ export function paramLangkah(
      */
     ringkas: step.ringkas ? "1" : "0",
   };
+}
+
+/**
+ * HUB tempat rantai ini berangkat dan pulang — dua bentuk, satu jawaban (26 Agu 2026).
+ *
+ * <b>Ada di sini, bukan disalin ke lima layar langkah.</b> Setiap layar menutup dirinya
+ * dengan `dismissTo` ke hub, dan sebelum walk-in ada hanya SATU hub sehingga alamatnya boleh
+ * ditulis di tempat. Sekarang ada dua, dan alamat yang disalin lima kali akan menyimpang
+ * persis di layar yang paling jarang dibuka dari rantai walk-in — sales lalu terlempar ke
+ * halaman outlet yang tak pernah ada.
+ */
+export function ruteHub(outletId: string | null): {
+  pathname: "/trip/activity/[outletId]" | "/trip/walk-in";
+  params: Record<string, string>;
+} {
+  return outletId
+    ? { pathname: "/trip/activity/[outletId]", params: { outletId } }
+    : { pathname: "/trip/walk-in", params: {} };
 }
 
 /**

@@ -39,4 +39,19 @@ public interface ReceiptAllocationRepository extends JpaRepository<ReceiptInvoic
             order by a.allocatedAmount desc
             """)
     List<ReceiptInvoiceAllocation> findByReceiptIdIn(@Param("receiptIds") Collection<UUID> receiptIds);
+
+    /**
+     * Arah SEBALIKNYA — alokasi yang menyentuh sekumpulan invoice (§7.4, pembatalan kunjungan).
+     *
+     * <p>Pembatalan bertanya dua hal berturut-turut, dan keduanya butuh arah ini: kuitansi
+     * MANA yang menyentuh tagihan kunjungan ini, lalu apakah kuitansi itu juga menyentuh
+     * tagihan di LUAR kunjungan ini. Menjawabnya lewat {@link #findByReceiptIdIn} berarti
+     * memuat dulu seluruh kuitansi trip lalu menyaringnya di memori — dan yang disaring di
+     * sana adalah pagar yang memutuskan boleh-tidaknya sebuah pembatalan.</p>
+     */
+    @Query("""
+            select a from ReceiptInvoiceAllocation a
+            where a.invoice.id in :invoiceIds
+            """)
+    List<ReceiptInvoiceAllocation> findByInvoiceIdIn(@Param("invoiceIds") Collection<UUID> invoiceIds);
 }

@@ -6,6 +6,7 @@ import {
   outletsDao,
   quotationsDao,
   receiptsDao,
+  swapsDao,
   tripsDao,
   visitBalancesDao,
 } from "@/src/db/dao";
@@ -114,6 +115,31 @@ export function useOpenQuotation(outletId: UUID | null): { data: Quotation | nul
   };
 }
 
+/**
+ * Outlet ini punya slip yang barangnya bisa DITUKAR — penentu langkah Swap sesudah check-in.
+ *
+ * Terpisah dari `useOpenQuotation` di atas, dan bedanya justru yang penting: yang ditanyakan
+ * di sini adalah slip MANA PUN milik outlet, termasuk yang sudah ditutup — dan itu bentuk yang
+ * paling lazim, sebab barang yang bisa ditukar adalah barang yang sudah tertagih. Aturannya
+ * sama persis dengan `adaSlipUntukSwap` di `db/read/visit-docs`; yang tak bisa dipakai di sini
+ * hanyalah jalurnya, sebab kunjungannya belum lahir saat form check-in dibuka.
+ *
+ * Ia dibutuhkan sejak Swap mendahului Stock in slip (30 Agu 2026): tanpa pembacaan ini, rantai
+ * sesudah check-in melompati Swap ke Stock in slip, dan langkah yang dilompati rantai hanya
+ * bisa ditemukan sales lewat bilah roadmap — kalau ia tahu harus mencarinya di sana.
+ *
+ * `false` bila tak ada outlet: rantai walk-in memang tak punya langkah Swap.
+ */
+export function useAdaSlipUntukSwap(outletId: UUID | null): boolean {
+  const { data } = useLiveQuery(quotationsDao.allQuery());
+  return useMemo(
+    () =>
+      outletId != null &&
+      quotationsDao.toDomain(data).some((row) => row.outletId === outletId),
+    [data, outletId],
+  );
+}
+
 /** Umur pencarian entri antrean. Balance kunjungan mana pun di trip ini jauh lebih baru. */
 const UMUR_ENTRI_HARI = 30;
 
@@ -134,7 +160,11 @@ const UMUR_ENTRI_HARI = 30;
  * slip yang lahir di kunjungan lain — kerap dari trip berbeda — dan slip itu sudah ditandai
  * diretur sehingga `openQuery()` tak memuatnya.
  */
-export function useVisitDocs(activityId: string): DokumenKunjungan {
+export function useVisitDocs(
+  activityId: string,
+  /** Outlet pemilik kunjungan — penentu `adaSlipUntukSwap`; `null` pada rantai walk-in. */
+  outletId: string | null = null,
+): DokumenKunjungan {
   const sejak = useMemo(
     () => new Date(Date.now() - UMUR_ENTRI_HARI * 24 * 60 * 60 * 1000).toISOString(),
     [],
@@ -153,6 +183,12 @@ export function useVisitDocs(activityId: string): DokumenKunjungan {
    */
   const { data: receiptRows } = useLiveQuery(receiptsDao.allQuery());
   // `deps: [sejak]` WAJIB — lihat catatan di `outboxDao.sinceQuery`.
+  /*
+   * Penukaran kunjungan ini — yang lahir di perangkat maupun yang datang dari server;
+   * tabelnya satu, dan keduanya berbagi id (J8). Keadaan antreannya dibaca dari outbox
+   * di dalam perakit, bukan dari barisnya.
+   */
+  const { data: swapRows } = useLiveQuery(swapsDao.allQuery());
   const { data: outboxRows } = useLiveQuery(outboxDao.sinceQuery(sejak), [sejak]);
 
   return useMemo(
@@ -172,7 +208,9 @@ export function useVisitDocs(activityId: string): DokumenKunjungan {
           macet: false,
         })),
         receiptsDao.toDomain(receiptRows),
+        swapsDao.toDomain(swapRows),
+        outletId,
       ),
-    [activityId, quotationRows, outboxRows, balanceRows, receiptRows],
+    [activityId, quotationRows, outboxRows, balanceRows, receiptRows, swapRows, outletId],
   );
 }

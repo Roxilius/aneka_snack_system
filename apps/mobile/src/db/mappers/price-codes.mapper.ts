@@ -1,5 +1,27 @@
-import type { SyncPriceCodeItem } from "@anekasnack/types";
-import type { PriceCodeItemInsert, PriceCodeItemRow } from "../schema/price-codes";
+import type { PriceCodeOption, SyncPriceCodeItem } from "@anekasnack/types";
+import type {
+  PriceCodeInsert,
+  PriceCodeItemInsert,
+  PriceCodeItemRow,
+  PriceCodeRow,
+} from "../schema/price-codes";
+
+/**
+ * Golongan harga sebagai PILIHAN (UC-S-05) — terpisah dari isinya di bawah, dengan alasan
+ * yang sama seperti tabelnya: yang ini label untuk dipilih orang, yang itu harga untuk
+ * dihitung mesin.
+ */
+export function priceCodeToDomain(row: PriceCodeRow): PriceCodeOption {
+  return { id: row.id, code: row.code, name: row.name };
+}
+
+export function priceCodesToDomain(rows: PriceCodeRow[]): PriceCodeOption[] {
+  return rows.map(priceCodeToDomain);
+}
+
+export function priceCodeToRow(option: PriceCodeOption): PriceCodeInsert {
+  return { id: option.id, code: option.code, name: option.name };
+}
 
 /**
  * Terjemahan bentuk TABEL ⇄ DOMAIN untuk isi price code (§4.6).

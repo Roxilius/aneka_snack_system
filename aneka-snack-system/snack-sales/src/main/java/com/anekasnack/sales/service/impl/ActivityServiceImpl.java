@@ -39,13 +39,13 @@ import java.util.UUID;
  * sembarangan:</b></p>
  *
  * <ol>
- *   <li><b>Outlet {@code PENDING_APPROVAL} BOLEH dikunjungi</b> (keputusan 21 Agu 2026).
- *       Yang ditolak {@code OUTLET_PENDING_APPROVAL} adalah TRANSAKSI di atasnya, persis
- *       bunyi pesan katalognya — "tidak bisa transaksi". Outlet buatan sales lahir
- *       {@code PENDING_APPROVAL} (UC-S-05) dan sales tetap berdiri di depan tokonya;
- *       menolak check-in di sana berarti kunjungan yang sah tidak tercatat sama sekali,
- *       sekaligus membuat pengisian koordinat (D13–D16) mustahil dijalankan untuk outlet
- *       yang justru paling membutuhkannya.</li>
+ *   <li><b>Status outlet tidak diperiksa sama sekali.</b> Dulu butir ini menjelaskan kenapa
+ *       outlet {@code PENDING_APPROVAL} tetap boleh dikunjungi meski tak boleh bertransaksi;
+ *       sejak 2 Sep 2026 status itu tidak ada lagi — outlet buatan sales lahir
+ *       {@code ACTIVE} (UC-S-05) dan boleh dikunjungi maupun ditransaksikan sejak menit
+ *       pertama. Yang tetap berlaku dari alasan lamanya: outlet yang baru didaftarkan dari
+ *       lapangan justru yang paling membutuhkan pengisian koordinat (D13–D16), sebab ia
+ *       lazimnya lahir tanpa titik.</li>
  *   <li><b>Kunjungan kedua yang masih terbuka TIDAK ditolak.</b> Check-in mengantre di
  *       perangkat dan dikirim belakangan; pagar "satu kunjungan terbuka" di server akan
  *       menolak kunjungan KEDUA yang benar-benar terjadi hanya karena yang pertama belum
@@ -53,6 +53,11 @@ import java.util.UUID;
  *       mengarahkan adalah layar, yang bisa melihat keadaan lokal.</li>
  *   <li><b>Pengisian koordinat outlet tidak boleh menjatuhkan check-in.</b> Lihat
  *       {@link #fillOutletCoordinates}.</li>
+ *   <li><b>Ia melahirkan DUA bentuk episode, bukan satu</b> (26 Agu 2026). {@code WALK_IN}
+ *       adalah penjualan kepada pembeli perorangan di depan van: tanpa outlet, tanpa
+ *       koordinat yang perlu diisikan ke master, dan tanpa "toko tutup". Sisanya — slip,
+ *       kuitansi, checkout — memakai rantai yang SAMA persis. Lihat
+ *       {@link #requireConsistentKind}.</li>
  * </ol>
  */
 @Slf4j
@@ -87,9 +92,16 @@ public class ActivityServiceImpl implements ActivityService {
                     "Trip belum berangkat atau sudah ditutup; kunjungan tidak bisa dicatat");
         }
 
-        OutletClientResponse outlet = outletClient.getOutlet(request.outletId())
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "Outlet " + request.outletId() + " tidak ditemukan"));
+        ActivityKind kind = requireConsistentKind(request);
+
+        /*
+         * Outlet dibaca HANYA pada kunjungan outlet. Walk-in tak punya satu pun untuk dibaca,
+         * dan `getOutlet(null)` bukan pertanyaan yang punya jawaban.
+         */
+        OutletClientResponse outlet = kind == ActivityKind.WALK_IN ? null
+                : outletClient.getOutlet(request.outletId())
+                        .orElseThrow(() -> new ResourceNotFoundException(
+                                "Outlet " + request.outletId() + " tidak ditemukan"));
 
         // Foto diperiksa SEBELUM apa pun tersimpan: URL yang bukan terbitan kita tidak boleh
         // sempat menempel pada kunjungan, walau sesaat.
@@ -107,14 +119,22 @@ public class ActivityServiceImpl implements ActivityService {
                     "Kunjungan dengan id " + id + " sudah ada");
         }
 
-        ActivityServiceType serviceType = request.serviceType() == null
-                ? ActivityServiceType.NORMAL : request.serviceType();
+        /*
+         * Walk-in DIPAKSA `NORMAL`, tidak sekadar berbaku `NORMAL`: `CLOSED` melahirkan
+         * episode yang langsung `COMPLETED`, dan penjualan di van yang lahir tertutup tak
+         * akan pernah bisa menjual apa pun — sales hanya bisa membuka yang baru, sambil
+         * meninggalkan catatan kosong yang ikut terhitung sebagai kedatangan.
+         */
+        ActivityServiceType serviceType = kind == ActivityKind.WALK_IN
+                ? ActivityServiceType.NORMAL
+                : (request.serviceType() == null
+                        ? ActivityServiceType.NORMAL : request.serviceType());
 
         Activity activity = new Activity();
         activity.setId(id);
         activity.setTripId(request.tripId());
         activity.setOutletId(request.outletId());
-        activity.setKind(ActivityKind.OUTLET_VISIT);
+        activity.setKind(kind);
         activity.setServiceType(serviceType);
         activity.setCheckInAt(request.checkInAt() == null ? LocalDateTime.now() : request.checkInAt());
         activity.setCheckInLat(request.checkInLat());
@@ -149,9 +169,45 @@ public class ActivityServiceImpl implements ActivityService {
         List<ActivityPhoto> photos = savePhotos(saved, request.photoUrls(), null,
                 saved.getCheckInAt());
 
-        fillOutletCoordinates(saved);
+        // Tak ada outlet, tak ada koordinat yang perlu diisikan — dan `fillOutletCoordinates`
+        // sendiri sudah menolak `outletId` null lewat panggilan yang pasti gagal.
+        if (kind != ActivityKind.WALK_IN) {
+            fillOutletCoordinates(saved);
+        }
 
-        return toResponse(saved, outlet.name(), salesName(salesUserId), photos);
+        return toResponse(saved, outlet == null ? null : outlet.name(),
+                salesName(salesUserId), photos);
+    }
+
+    /**
+     * Jenis episode yang KONSISTEN dengan outletnya (26 Agu 2026).
+     *
+     * <p><b>Kenapa disilang-validasi, bukan disimpulkan.</b> Menyimpulkan walk-in dari
+     * "{@code outletId} kosong" membuat setiap kehilangan parameter — URL mobile yang
+     * tertinggal, payload outbox yang cacat — berubah menjadi penjualan di van yang SAH.
+     * Tidak ada satu pun layar yang akan terlihat salah; yang hilang adalah kunjungan itu
+     * dari {@code COUNT(DISTINCT outlet_id)} yang menghitung "outlet dikunjungi" di dashboard
+     * dan peringkat sales. Kegagalan yang berbunyi jauh lebih murah daripada kegagalan yang
+     * menghasilkan dokumen yang benar untuk kejadian yang salah.</p>
+     *
+     * <p>DDL menegakkan aturan yang sama ({@code activities_walk_in_or_outlet}), tetapi
+     * pelanggaran CHECK sampai ke klien sebagai 500 tanpa keterangan apa pun.</p>
+     */
+    private static ActivityKind requireConsistentKind(CreateActivityRequest request) {
+        ActivityKind kind = request.kind() == null ? ActivityKind.OUTLET_VISIT : request.kind();
+        boolean punyaOutlet = request.outletId() != null;
+
+        if (kind == ActivityKind.WALK_IN && punyaOutlet) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Penjualan walk-in tidak menempel pada outlet mana pun; buang outletId "
+                            + "atau catat ini sebagai kunjungan outlet");
+        }
+        if (kind == ActivityKind.OUTLET_VISIT && !punyaOutlet) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Kunjungan outlet wajib menyebut outletId; untuk penjualan di depan van "
+                            + "kirim kind WALK_IN");
+        }
+        return kind;
     }
 
     @Override

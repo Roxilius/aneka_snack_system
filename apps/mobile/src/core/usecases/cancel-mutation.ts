@@ -96,10 +96,14 @@ export function cancelMutation(deps: CancelMutationDeps, clientId: string): Outb
    * terkirim dibatalkan lewat `POST /activities/{id}/cancel` (§7.4), yang me-rollback
    * seluruh turunannya — dan itu hanya bisa diputuskan server, sebab syaratnya bergantung
    * pada dokumen yang tak ada di perangkat (kuitansi mana menyentuh invoice mana).
+   *
+   * Sejak 1 Sep 2026 jalur itu SUDAH ADA di aplikasi (hub outlet, `features/activity`), jadi
+   * pesannya menunjuk ke sana alih-alih ke "kantor". Arahnya justru berbalik: pembatalan itu
+   * menolak berjalan selama kunjungan yang bersangkutan masih punya entri di antrean ini.
    */
   if (entry.status === "synced") {
     throw new FieldMutationError(
-      "Mutasi ini sudah terkirim ke server dan tidak bisa dibatalkan dari sini. Pembatalan kunjungan yang sudah terkirim dilakukan lewat kantor.",
+      "Mutasi ini sudah terkirim ke server dan tidak bisa dibatalkan dari sini. Untuk membatalkan kunjungannya beserta seluruh isinya, buka outletnya lalu pilih Batalkan kunjungan.",
     );
   }
 
@@ -164,6 +168,17 @@ export function cancelMutation(deps: CancelMutationDeps, clientId: string): Outb
   if (documentId) {
     if (entry.entity === "ACTIVITY") docs.removePendingActivity(documentId);
     if (entry.entity === "QUOTATION") docs.removeQuotation(documentId);
+    /*
+     * OUTLET ikut di sini — bukan di `revertSideEffects` — karena akibatnya bukan angka
+     * melainkan KEBERADAAN barisnya. Adapternya sekaligus mengeluarkannya dari rencana
+     * kunjungan trip berjalan: outlet yang barisnya hilang tapi tetap berdiri di rencana
+     * akan dibuka sales lalu memajang layar tanpa nama.
+     *
+     * Yang TIDAK ikut terbalik: kunjungan atau dokumen yang terlanjur dicatat di outlet itu.
+     * Keduanya entri antrean tersendiri yang akan ditolak server, dan layar Sinkron memang
+     * MENAHAN pembatalan selama masih ada entri yang menunjuknya.
+     */
+    if (entry.entity === "OUTLET") docs.removePendingOutlet(documentId);
     /*
      * KUITANSI sengaja TIDAK dibuang di sini melainkan di `revertSideEffects`, dan urutan itu
      * bukan kerapian: alokasinya — ke tagihan mana uangnya pergi, sebesar berapa — hanya
@@ -245,6 +260,20 @@ function revertSideEffects(deps: CancelMutationDeps, entity: OutboxEntity, paylo
      * Barang gratis mengurangi saldo van saat dicatat, jadi pembatalannya MENAMBAH kembali.
      * Kondisinya selalu `GOOD` (J14) — yang OBBF atau rusak tidak pernah diserahkan sebagai
      * contoh maupun bonus, jadi tak ada kondisi lain yang perlu dibalik.
+     */
+    balikkanStok(deps, entity, payload);
+    return;
+  }
+
+  if (entity === "SWAP") {
+    const swapId = payload["id"];
+    if (typeof swapId === "string") docs.removePendingSwap(swapId);
+
+    /*
+     * Swap menggeser saldo van ke DUA arah saat dicatat, jadi pembatalannya membalik
+     * keduanya: barang lama yang tadi masuk (kondisi returnya) dikurangi lagi, barang baru
+     * yang tadi keluar dikembalikan sebagai `GOOD`. `stockDeltasOf` sudah menyatakan
+     * keduanya dalam satu daftar, jadi tak ada arah yang bisa terlewat sendirian.
      */
     balikkanStok(deps, entity, payload);
     return;

@@ -98,7 +98,7 @@ class AuthControllerTest {
 
     private UserResponse sampleUser() {
         return new UserResponse(USER_ID, "owner@anekasnack.com", "Bapak Hasan", "+628123456789",
-                new UserResponse.RoleSummary(UUID.randomUUID(), "OWNER", List.of("outlet:approve", "receipt:void")),
+                new UserResponse.RoleSummary(UUID.randomUUID(), "OWNER", List.of("outlet:delete", "receipt:void")),
                 true, LocalDateTime.now(), LocalDateTime.now());
     }
 
@@ -140,7 +140,7 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.data.accessToken").value("access-jwt"))
                 .andExpect(jsonPath("$.data.accessExpiresIn").value(3600))
                 .andExpect(jsonPath("$.data.user.role.name").value("OWNER"))
-                .andExpect(jsonPath("$.data.user.role.permissions[0]").value("outlet:approve"));
+                .andExpect(jsonPath("$.data.user.role.permissions[0]").value("outlet:delete"));
     }
 
     @Test

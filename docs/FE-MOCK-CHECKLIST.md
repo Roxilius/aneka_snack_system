@@ -55,11 +55,12 @@ Setelah env terisi: web BFF forward ke Spring Boot; mobile sync engine pull `/sy
   `production-batches/`, `forecast/products/`, `products/[id]/`, dan
   `products/[id]/status/`, dan `categories/[id]/`. Semuanya kini punya padanan NYATA di backend — mock ini murni
   agar app bisa jalan tanpa Docker, bukan lagi penambal fitur yang belum ada.
-  Ditambahkan untuk layar Outlet: `provinces/` (+`[id]/`), `outlets/[id]/`,
-  `outlets/[id]/approve/`, `outlets/pending-approval/`, penolong `outlets/_validate.ts`,
-  dan `_lib/session.ts`. Yang terakhir menggantikan `Authentication` Spring: ia membaca
-  peran pemilik cookie supaya mode mock bisa meniru "outlet buatan non-owner lahir
-  PENDING_APPROVAL" dan menjaga `pending-approval` dengan `outlet:approve`. **Bukan
+  Ditambahkan untuk layar Outlet: `provinces/` (+`[id]/`), `outlets/[id]/`, penolong
+  `outlets/_validate.ts`, dan `_lib/session.ts`. **`outlets/[id]/approve/` dan
+  `outlets/pending-approval/` DIHAPUS 2 Sep 2026** bersama seluruh alur persetujuan outlet
+  (UC-O-06 & UC-O-07 dicabut) — daftar ini memang hanya menyusut. `isOwner` di
+  `_lib/session.ts` ikut hilang: satu-satunya pemakainya adalah `POST /outlets` yang dulu
+  menentukan status dari PERAN pembuatnya, dan outlet kini selalu lahir `ACTIVE`. **Bukan
   otorisasi frontend** — begitu env terisi, Spring yang menjaga dan berkas ini mati.
   Ditambahkan untuk layar Harga Outlet (§4.6): `price-codes/` (GET+POST),
   `price-codes/[id]/` (GET+PUT+DELETE), `price-codes/[id]/items/` (PUT, replace penuh),

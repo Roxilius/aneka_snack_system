@@ -83,4 +83,35 @@ export const tripsDao = {
     const row = tripToRow(trip, outlets);
     db.insert(trips).values(row).onConflictDoUpdate({ target: trips.id, set: row }).run();
   },
+
+  /**
+   * Sisipkan / keluarkan sebuah outlet dari rencana kunjungan trip AKTIF — dipakai
+   * pendaftaran outlet dari lapangan (UC-S-05) dan pembatalan entrinya.
+   *
+   * <b>Kenapa ia disentuh dari perangkat sama sekali.</b> Server memang menyisipkan outlet
+   * baru ke rute trip berjalan, tetapi jawabannya baru sampai pada sinkron BERIKUTNYA —
+   * dan di daerah tanpa sinyal itu berarti berjam-jam. Tanpa penyisipan lokal, outlet yang
+   * baru saja didaftarkan sales tidak muncul di Rencana kunjungan sampai ia menemukan
+   * sinyal, padahal ia sedang berdiri di depan tokonya.
+   *
+   * Pull berikutnya MENIMPA daftar ini apa adanya (`setActive`), jadi tak ada dua sumber
+   * kebenaran yang bisa menyimpang: yang lokal hanya menjembatani jarak waktunya.
+   *
+   * Diam-diam tidak melakukan apa-apa bila tak ada trip aktif — mendaftarkan outlet di luar
+   * trip adalah keadaan yang sah, dan layar yang MENGATAKAN akibatnya.
+   */
+  setOutletInActiveRoute(outletId: UUID, hadir: boolean): void {
+    const row = db.select().from(trips).where(eq(trips.isActive, true)).get();
+    if (!row) return;
+    const sekarang = tripToActive(row).outletsInRoute;
+    const sudahAda = sekarang.includes(outletId);
+    if (sudahAda === hadir) return;
+    const berikutnya = hadir
+      ? [...sekarang, outletId]
+      : sekarang.filter((id) => id !== outletId);
+    db.update(trips)
+      .set({ outletsInRoute: JSON.stringify(berikutnya) })
+      .where(eq(trips.id, row.id))
+      .run();
+  },
 };

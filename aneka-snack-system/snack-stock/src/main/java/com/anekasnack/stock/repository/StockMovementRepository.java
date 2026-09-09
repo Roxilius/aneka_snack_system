@@ -1,7 +1,9 @@
 package com.anekasnack.stock.repository;
 
 import com.anekasnack.stock.entity.StockMovement;
+import com.anekasnack.stock.client.StockExportTotals;
 import com.anekasnack.stock.client.StockMovementRef;
+import com.anekasnack.stock.client.StockMovementType;
 import com.anekasnack.stock.repository.projection.MovementTypeCount;
 import com.anekasnack.stock.repository.projection.ProductQty;
 import org.springframework.data.domain.Page;
@@ -94,4 +96,72 @@ public interface StockMovementRepository extends JpaRepository<StockMovement, UU
             """)
     List<MovementTypeCount> countByTypeBetween(@Param("from") LocalDateTime from,
                                                @Param("to") LocalDateTime to);
+
+    /**
+     * Ledger mutasi pada {@code [from, to)} untuk ekspor Laporan Stok (UC-O-26 §19).
+     *
+     * <p><b>Terpisah dari {@link #search} walau saringannya mirip</b>, dan bedanya
+     * menentukan: yang di sana menyaring {@code refType} (dipakai layar Mutasi), yang di
+     * sini menyaring {@code movementType}; batas atasnya di sini EKSKLUSIF supaya dua
+     * periode berurutan tidak menghitung ganda mutasi di perbatasan; dan urutannya MENAIK,
+     * sebab berkas ledger dibaca dari awal periode dan saldo berjalan hanya masuk akal bila
+     * barisnya menyusul urutan kejadian.</p>
+     *
+     * <p><b>{@code join fetch} kedua lokasi disengaja.</b> Baris ledger memajang asal DAN
+     * tujuan; tanpa fetch, membacanya di dalam perulangan perakit berkas menerbitkan dua
+     * query per baris — pada 50.000 baris itu 100.000 query untuk satu berkas.
+     * {@code left join} karena keduanya memang boleh null: {@code IN} tak punya asal,
+     * {@code OUT} tak punya tujuan.</p>
+     *
+     * <p>{@code cast(:from as timestamp)} pada cek null WAJIB dengan alasan yang sudah
+     * dicatat di {@link #search}.</p>
+     */
+    @Query("""
+            select m from StockMovement m
+            left join fetch m.fromLocation
+            left join fetch m.toLocation
+            where m.createdAt >= :from
+              and m.createdAt < :to
+              and (:productId is null or m.productId = :productId)
+              and (:locationId is null or m.fromLocation.id = :locationId or m.toLocation.id = :locationId)
+              and (:movementType is null or m.movementType = :movementType)
+              and (:userId is null or m.createdByUserId = :userId)
+            order by m.createdAt asc
+            """)
+    List<StockMovement> searchForExport(@Param("from") LocalDateTime from,
+                                        @Param("to") LocalDateTime to,
+                                        @Param("productId") UUID productId,
+                                        @Param("locationId") UUID locationId,
+                                        @Param("movementType") StockMovementType movementType,
+                                        @Param("userId") UUID userId,
+                                        Pageable pageable);
+
+    /**
+     * Rekap {@link #searchForExport} atas SELURUH hasil saringan — bukan atas baris yang
+     * terambil, yang dibatasi {@code maxRows}.
+     *
+     * <p><b>Keempat jenis dipisah, tidak dijumlahkan jadi satu angka bersih.</b> Masuk 100
+     * dan keluar 100 menghasilkan nol, dan satu angka "0" pada periode yang justru paling
+     * sibuk menyembunyikan tepat apa yang dicari pembacanya.</p>
+     *
+     * <p>Penyaringnya WAJIB tetap identik dengan {@link #searchForExport}; rekap yang
+     * penyaringnya menyimpang dari daftarnya adalah cacat yang paling sulit terlihat.</p>
+     */
+    @Query("""
+            select new com.anekasnack.stock.client.StockExportTotals(
+                count(m),
+                coalesce(sum(case when m.movementType = com.anekasnack.stock.client.StockMovementType.IN then m.qty else 0 end), 0L),
+                coalesce(sum(case when m.movementType = com.anekasnack.stock.client.StockMovementType.OUT then m.qty else 0 end), 0L),
+                coalesce(sum(case when m.movementType = com.anekasnack.stock.client.StockMovementType.ADJUSTMENT then m.qty else 0 end), 0L),
+                coalesce(sum(case when m.movementType = com.anekasnack.stock.client.StockMovementType.TRANSFER then m.qty else 0 end), 0L))
+            from StockMovement m
+            where m.createdAt >= :from
+              and m.createdAt < :to
+              and (:productId is null or m.productId = :productId)
+              and (:locationId is null or m.fromLocation.id = :locationId or m.toLocation.id = :locationId)
+            """)
+    StockExportTotals sumForExport(@Param("from") LocalDateTime from,
+                                   @Param("to") LocalDateTime to,
+                                   @Param("productId") UUID productId,
+                                   @Param("locationId") UUID locationId);
 }

@@ -11,6 +11,7 @@ import com.anekasnack.platform.client.ErrorCode;
 import com.anekasnack.platform.client.FileKind;
 import com.anekasnack.platform.client.FileStorageClient;
 import com.anekasnack.sales.entity.Activity;
+import com.anekasnack.sales.entity.ActivityKind;
 import com.anekasnack.sales.entity.Invoice;
 import com.anekasnack.sales.entity.InvoiceItem;
 import com.anekasnack.sales.entity.InvoiceStatus;
@@ -48,17 +49,18 @@ import java.util.stream.Collectors;
 /**
  * Stock in slip (API_CONTRACT §8.1) — konsinyasi maupun direct sale.
  *
- * <p><b>Empat pagar yang berdiri sebelum satu barang pun bergerak</b>, dan urutannya
+ * <p><b>Tiga pagar yang berdiri sebelum satu barang pun bergerak</b>, dan urutannya
  * disengaja: yang paling murah dan paling sering gagal diperiksa lebih dulu.</p>
+ *
+ * <p>Dulu EMPAT. Pagar kedua — "outlet harus sudah disetujui owner" — dicabut 2 Sep 2026
+ * bersama seluruh alur persetujuan outlet: outlet buatan sales kini lahir {@code ACTIVE}
+ * dan langsung boleh bertransaksi, sebab koordinasinya sudah terjadi di luar sistem sebelum
+ * outletnya dibuat.</p>
  *
  * <ol>
  *   <li><b>Kunjungan harus TERBUKA dan bukan "toko tutup".</b> Kunjungan
  *       {@code serviceType = CLOSED} langsung {@code COMPLETED} sejak check-in dan tidak
  *       boleh punya transaksi apa pun (§7.1) — outlet yang tertutup tidak menerima barang.</li>
- *   <li><b>Outlet harus sudah disetujui.</b> {@code PENDING_APPROVAL} boleh DIKUNJUNGI
- *       (keputusan 21 Agu 2026) tetapi tidak boleh bertransaksi: outlet yang belum diperiksa
- *       owner bisa langsung punya piutang, dan persetujuan outlet kehilangan artinya sebagai
- *       kendali.</li>
  *   <li><b>Satu slip terbuka per outlet</b> (J10). Invarian inilah yang membuat menu Balance
  *       stock punya jawaban TUNGGAL dan bisa benar-benar hilang saat tak ada pekerjaan;
  *       begitu dua slip terbuka berdampingan, sisa titipan di toko berhenti bisa dihitung
@@ -72,6 +74,25 @@ import java.util.stream.Collectors;
  * direct sale sama-sama memindahkannya ke sana: barang yang lenyap dari ledger lalu muncul
  * kembali saat diretur membuat "berapa barang kita di toko orang" tak punya jawaban. Yang
  * mengosongkan lokasi itu adalah balance stock, bukan dokumen ini.</p>
+ *
+ * <h2>Penjualan WALK-IN memakai kelas yang SAMA (26 Agu 2026)</h2>
+ *
+ * <p>Bukan cabang yang ditempelkan, melainkan konsekuensi dari keputusan bahwa penjualan di
+ * depan van adalah kunjungan biasa yang kebetulan tak beroutlet. Empat hal berbeda, dan
+ * keempatnya diturunkan dari {@code activity.kind} — <b>bukan</b> dari "{@code outletId}
+ * kosong", sebab yang boleh menentukan bentuk sebuah dokumen adalah kunjungan yang
+ * melahirkannya, bukan klaim di badan permintaan:</p>
+ *
+ * <ol>
+ *   <li>dua pagar outlet DILEWATI — tak ada outlet untuk diperiksa status persetujuannya,
+ *       dan invarian "satu slip terbuka per outlet" (J10) berlingkup outlet sehingga tak
+ *       punya subjek di sini;</li>
+ *   <li>harga dari price code <b>walk-in</b> ({@code PriceClient.getWalkInPrice});</li>
+ *   <li>{@code confirmWithInvoice} wajib {@code true} — lihat
+ *       {@link #requireDirectSaleForWalkIn};</li>
+ *   <li>barang keluar dari LEDGER, bukan pindah ke lokasi outlet — lihat
+ *       {@link #moveStockOutOfVan}.</li>
+ * </ol>
  */
 @Slf4j
 @Service
@@ -103,8 +124,21 @@ public class QuotationServiceImpl implements QuotationService {
                 "slip tidak bisa diterbitkan");
         Activity activity = visitGuard.requireOpenActivity(request.activityId(), request.outletId(),
                 salesUserId);
-        OutletClientResponse outlet = requireSellableOutlet(request.outletId());
-        requireNoOpenQuotation(request.outletId());
+        boolean walkIn = activity.getKind() == ActivityKind.WALK_IN;
+        requireOutletMatchesKind(request.outletId(), walkIn);
+
+        /*
+         * Dua pagar outlet hanya berlaku bila ada outletnya. Pada walk-in keduanya tak punya
+         * subjek: tidak ada baris master yang bisa diperiksa persetujuannya, dan invarian
+         * "satu slip terbuka per outlet" (J10) menjaga sesuatu yang tak ada di sini — setiap
+         * penjualan di van berdiri sendiri dan tuntas di kunjungan yang sama.
+         */
+        OutletClientResponse outlet = walkIn ? null : requireSellableOutlet(request.outletId());
+        if (walkIn) {
+            requireDirectSaleForWalkIn(request);
+        } else {
+            requireNoOpenQuotation(request.outletId());
+        }
 
         // Foto diperiksa SEBELUM apa pun tersimpan: URL yang bukan terbitan kita tidak boleh
         // sempat menempel pada slip, walau sesaat. Pola `ActivityServiceImpl.checkIn`.
@@ -116,7 +150,7 @@ public class QuotationServiceImpl implements QuotationService {
                     "Stock in slip dengan id " + id + " sudah ada");
         }
 
-        List<PricedItem> items = priceItems(request);
+        List<PricedItem> items = priceItems(request, walkIn);
         long subtotal = items.stream().mapToLong(PricedItem::subtotal).sum();
 
         Quotation quotation = new Quotation();
@@ -135,20 +169,27 @@ public class QuotationServiceImpl implements QuotationService {
          * Kolomnya sengaja dilebarkan ke 200 menyamai nama outlet: lebih pendek berarti
          * toko bernama panjang menggagalkan seluruh slip dengan galat database.
          */
-        quotation.setCustomerName(outlet.name());
-        quotation.setCustomerPhone(outlet.contactPhone());
-        quotation.setWalkIn(false);
+        quotation.setCustomerName(walkIn ? request.customerName() : outlet.name());
+        quotation.setCustomerPhone(walkIn ? request.customerPhone() : outlet.contactPhone());
+        quotation.setWalkIn(walkIn);
         quotation.setStatus(request.confirmWithInvoice()
                 ? QuotationStatus.SUCCESS : QuotationStatus.PENDING);
         /*
-         * Direct sale ditandai SUDAH DIRETUR sejak lahir? TIDAK — dan itu keputusan yang
-         * mudah salah. `isReturned` menjawab "sudah di-balance?", dan direct sale pun perlu
+         * WALK-IN lahir SUDAH ber-`isReturned = true`; slip outlet TIDAK.
+         *
+         * Walk-in: barangnya tidak tertinggal di rak siapa pun — ia dibawa pulang pembeli dan
+         * sudah keluar dari ledger pada dokumen ini juga. Tidak akan pernah ada balance
+         * atasnya, jadi menandainya "belum diretur" melahirkan pekerjaan hantu yang ikut
+         * terhitung oleh setiap penyaring `isReturned = false` yang kelak ditulis.
+         *
+         * Slip outlet, termasuk DIRECT SALE, tetap `false` — dan itu keputusan yang mudah
+         * salah. `isReturned` menjawab "sudah di-balance?", dan direct sale pun perlu
          * di-balance: barangnya fisik ada di toko sampai kunjungan berikutnya, dan yang
-         * mengembalikan sisanya ke van adalah balance stock (§9.1.2). Menandainya lunas
-         * sejak awal membuat barang itu menghilang dari menu balance, lalu menggantung
-         * selamanya di saldo lokasi outlet.
+         * mengembalikan sisanya ke van adalah balance stock (§9.1.2). Menandainya lunas sejak
+         * awal membuat barang itu menghilang dari menu balance, lalu menggantung selamanya di
+         * saldo lokasi outlet.
          */
-        quotation.setReturned(false);
+        quotation.setReturned(walkIn);
         quotation.setSubtotal(subtotal);
         quotation.setNotes(request.notes());
         quotation.setCreatedByUserId(salesUserId);
@@ -174,27 +215,74 @@ public class QuotationServiceImpl implements QuotationService {
 
         List<String> photoUrls = savePhotos(saved, request.photoUrls());
 
-        moveStockToOutlet(saved, trip, outlet, items, salesUserId);
+        if (walkIn) {
+            moveStockOutOfVan(saved, trip, items, salesUserId);
+        } else {
+            moveStockToOutlet(saved, trip, outlet, items, salesUserId);
+        }
 
         Invoice invoice = request.confirmWithInvoice()
                 ? issueInvoice(request, saved, outlet, items, subtotal, salesUserId)
                 : null;
 
-        log.info("Stock in slip {} terbit untuk outlet {} ({}), subtotal {}",
-                saved.getDocNo(), request.outletId(),
+        log.info("Stock in slip {} terbit untuk {} ({}), subtotal {}",
+                saved.getDocNo(),
+                walkIn ? "walk-in" : "outlet " + request.outletId(),
                 request.confirmWithInvoice() ? "direct sale" : "konsinyasi", subtotal);
 
         return toResponse(saved, items, invoice, photoUrls);
     }
 
+    /**
+     * Outlet yang boleh menerima barang — kini cukup outlet yang ADA.
+     *
+     * <p>Pagar {@code OUTLET_PENDING_APPROVAL} dicabut 2 Sep 2026 bersama seluruh alur
+     * persetujuan outlet: tak ada lagi keadaan "belum disetujui" yang bisa ditolak. Method
+     * ini tetap berdiri karena resolusi outlet-nya sendiri masih perlu — id yang tak dikenal
+     * harus 404, bukan 500 dari {@code Optional} kosong yang menyeberang lebih jauh.</p>
+     */
     private OutletClientResponse requireSellableOutlet(UUID outletId) {
-        OutletClientResponse outlet = outletClient.getOutlet(outletId)
+        return outletClient.getOutlet(outletId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Outlet " + outletId + " tidak ditemukan"));
-        if ("PENDING_APPROVAL".equals(outlet.status())) {
-            throw new BusinessException(ErrorCode.OUTLET_PENDING_APPROVAL);
+    }
+
+    /**
+     * {@code outletId} yang KONSISTEN dengan jenis kunjungannya (26 Agu 2026).
+     *
+     * <p>Berdiri walau {@link VisitGuard} sudah mencocokkan keduanya, sebab pencocokan di sana
+     * hanya berjalan SATU arah: {@code outletId} null berarti "tidak dicocokkan", jadi slip
+     * kunjungan outlet yang kehilangan outletnya lolos begitu saja lalu jatuh sebagai 500 di
+     * pembacaan master. Pesan yang menyebut apa yang kurang jauh lebih murah daripada galat
+     * tanpa keterangan pada dokumen yang sedang dibacakan ke pemilik toko.</p>
+     */
+    private static void requireOutletMatchesKind(UUID outletId, boolean walkIn) {
+        if (walkIn && outletId != null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Kunjungan ini penjualan walk-in; slipnya tidak menempel pada outlet mana pun");
         }
-        return outlet;
+        if (!walkIn && outletId == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Slip kunjungan outlet wajib menyebut outletId");
+        }
+    }
+
+    /**
+     * Walk-in wajib LANGSUNG ditagihkan (26 Agu 2026).
+     *
+     * <p>Konsinyasi berarti barang ditinggal untuk dihitung pada kunjungan berikutnya, dan
+     * pembeli perorangan di depan van tidak akan dikunjungi lagi: tak ada outlet yang bisa
+     * didatangi, dan tak ada lokasi stok yang bisa menampung titipannya. Barangnya akan keluar
+     * dari van menuju ketiadaan tanpa satu pun dokumen yang kelak menagih atau
+     * mengembalikannya — kerugian yang tidak terlihat sebagai kerugian di layar mana pun,
+     * sebab slipnya sendiri sah dan angkanya benar.</p>
+     */
+    private static void requireDirectSaleForWalkIn(CreateQuotationRequest request) {
+        if (!request.confirmWithInvoice()) {
+            throw new BusinessException(ErrorCode.WALK_IN_REQUIRES_INVOICE,
+                    "Penjualan di depan van wajib langsung ditagihkan; barang tidak bisa "
+                            + "dititipkan kepada pembeli perorangan");
+        }
     }
 
     /** J10 — satu slip terbuka per outlet; pesannya menyebut dokumen penghalangnya. */
@@ -217,15 +305,24 @@ public class QuotationServiceImpl implements QuotationService {
      * akan berbeda dari tagihannya, dan yang menanggung selisihnya adalah sales yang sudah
      * pergi. Menolak keduanya di sini membuat perbedaan itu ketahuan saat orangnya masih
      * berdiri di sana.</p>
+     *
+     * <p><b>Walk-in memakai price code TERSENDIRI</b> (26 Agu 2026), bukan harga dasar dan
+     * bukan price code outlet mana pun — pembeli perorangan bukan golongan pelanggan yang
+     * sama dengan toko yang mengambil sekardus. Aturan pencocokannya identik; yang berbeda
+     * hanya dari mana angka pembandingnya diambil.</p>
      */
-    private List<PricedItem> priceItems(CreateQuotationRequest request) {
+    private List<PricedItem> priceItems(CreateQuotationRequest request, boolean walkIn) {
         List<PricedItem> priced = new ArrayList<>();
         for (CreateQuotationRequest.Item item : request.items()) {
-            long effective = priceClient.getEffectivePrice(request.outletId(), item.productId());
+            long effective = walkIn
+                    ? priceClient.getWalkInPrice(item.productId())
+                    : priceClient.getEffectivePrice(request.outletId(), item.productId());
             if (item.unitPrice() != effective) {
                 throw new BusinessException(ErrorCode.UNIT_PRICE_MISMATCH,
-                        "Harga produk " + item.productId() + " di outlet ini " + effective
-                                + ", bukan " + item.unitPrice() + "; segarkan katalog lalu ulangi");
+                        "Harga produk " + item.productId()
+                                + (walkIn ? " untuk penjualan walk-in " : " di outlet ini ")
+                                + effective + ", bukan " + item.unitPrice()
+                                + "; segarkan katalog lalu ulangi");
             }
             priced.add(new PricedItem(item.productId(), item.qty(), effective));
         }
@@ -259,11 +356,45 @@ public class QuotationServiceImpl implements QuotationService {
     }
 
     /**
+     * Barang WALK-IN keluar dari LEDGER, bukan pindah lokasi (26 Agu 2026).
+     *
+     * <p><b>Bedanya dengan {@link #moveStockToOutlet} bukan penyederhanaan.</b> Lokasi
+     * {@code OUTLET} ada supaya pertanyaan "berapa barang kita di toko orang" punya jawaban
+     * sampai balance stock mengosongkannya. Pembeli perorangan tidak punya rak yang akan
+     * dihitung siapa pun: barangnya dibawa pulang saat itu juga, dan saldo lokasi yang
+     * dibuatkan untuknya akan menggantung selamanya tanpa satu pun dokumen yang bisa
+     * menutupnya.</p>
+     *
+     * <p>{@code toLocationId} null — pola yang sama dengan FOC
+     * ({@code CheckoutServiceImpl.moveStockOutOfVan}) dan dengan qty LAKU pada balance stock.
+     * Kondisinya selalu {@code GOOD} (J14).</p>
+     */
+    private void moveStockOutOfVan(Quotation quotation, TripClientResponse trip,
+                                   List<PricedItem> items, UUID salesUserId) {
+        List<StockClient.MoveCommand> commands = items.stream()
+                .map(item -> new StockClient.MoveCommand(
+                        item.productId(), trip.vanLocationId(), null, item.qty(),
+                        StockCondition.GOOD, StockMovementType.OUT,
+                        StockMovementRef.QUOTATION, quotation.getId(), quotation.getDocNo(),
+                        salesUserId, null,
+                        // Zona DIWARISI dokumennya, bukan dibaca server (server berjalan UTC).
+                        quotation.getCreatedTz()))
+                .toList();
+        stockClient.moveAll(commands);
+    }
+
+    /**
      * Invoice direct sale — {@code due_date} MEWARISI termin outlet (D3).
      *
      * <p>Sebelum termin punya kolomnya sendiri, {@code due_date} tak punya asal-usul dan
      * selalu null, sehingga sebaran umur piutang (§13.1a) mustahil menyatakan satu baris pun
      * {@code OVERDUE}. Termin 0 sah dan berarti tunai: jatuh tempo pada hari yang sama.</p>
+     *
+     * <p><b>Walk-in ber-{@code due_date} NULL</b>, dan itu bukan termin yang terlupa: V011
+     * sendiri menuliskannya sebagai "NULL = cash/walk-in". Jatuh tempo hanya berarti bagi
+     * tagihan yang boleh menunggu, sedangkan walk-in wajib dibayar di tempat — dan tanggal
+     * jatuh tempo pada tagihan yang tak pernah boleh menunggak akan memunculkannya di
+     * sebaran umur piutang sebagai baris tanpa outlet yang tak bisa ditagih siapa pun.</p>
      */
     private Invoice issueInvoice(CreateQuotationRequest request, Quotation quotation,
                                  OutletClientResponse outlet, List<PricedItem> items,
@@ -279,13 +410,19 @@ public class QuotationServiceImpl implements QuotationService {
         invoice.setId(invoiceId);
         invoice.setDocNo(documentNumberClient.next(INVOICE_PREFIX));
         invoice.setQuotation(quotation);
+        // Kunjungan yang MENERBITKAN tagihan ini — di jalur direct sale ia selalu kunjungan
+        // pemilik slipnya juga, tapi kolomnya tetap diisi: pembatalan (§7.4) membedakan
+        // tagihan yang lahir dari balance-nya sendiri dari yang sudah berdiri sejak slip
+        // dibuat, dan kolom yang hanya terisi di SALAH SATU jalur penerbit membuat
+        // pembedaan itu berarti "null = terbit di sini" pada separuh data.
+        invoice.setActivityId(quotation.getActivity() == null ? null : quotation.getActivity().getId());
         invoice.setOutletId(request.outletId());
         invoice.setTripId(request.tripId());
         invoice.setTotalAmount(subtotal);
         invoice.setPaidAmount(0L);
         invoice.setStatus(InvoiceStatus.UNPAID);
         invoice.setIssuedAt(issuedAt);
-        invoice.setDueDate(issuedAt.toLocalDate()
+        invoice.setDueDate(outlet == null ? null : issuedAt.toLocalDate()
                 .plusDays(outlet.paymentTermDays() == null ? 0 : outlet.paymentTermDays()));
         invoice.setCreatedByUserId(salesUserId);
         // Invoice MEWARISI zona quotation-nya, tidak membaca zona server: dokumen turunan

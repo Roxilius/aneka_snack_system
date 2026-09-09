@@ -14,6 +14,8 @@ import com.anekasnack.auth.security.session.WebSessionService;
 import com.anekasnack.auth.service.RefreshTokenStore;
 import com.anekasnack.auth.service.UserResponseAssembler;
 import com.anekasnack.auth.service.UserService;
+import com.anekasnack.common.event.AuditLogPublisher;
+import com.anekasnack.common.event.AuditSnapshot;
 import com.anekasnack.common.exception.BusinessException;
 import com.anekasnack.common.exception.ResourceNotFoundException;
 import com.anekasnack.common.paging.PageResponses;
@@ -44,6 +46,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class UserServiceImpl implements UserService {
 
+    private final AuditLogPublisher auditLogPublisher;
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
     private final UserResponseAssembler assembler;
@@ -79,7 +82,10 @@ public class UserServiceImpl implements UserService {
         user.setRole(role);
         // saveAndFlush: @CreationTimestamp baru terisi saat flush — tanpa ini
         // createdAt di response create selalu null.
-        UserResponse response = assembler.toResponse(userRepository.saveAndFlush(user));
+        User saved = userRepository.saveAndFlush(user);
+        UserResponse response = assembler.toResponse(saved);
+        auditLogPublisher.publish("users", saved.getId(), "CREATE",
+                null, auditSnapshot(saved), "Pengguna '" + saved.getEmail() + "' dibuat");
         log.info("User {} dibuat dengan role {}", response.email(), role.getName());
         return response;
     }
@@ -111,6 +117,8 @@ public class UserServiceImpl implements UserService {
             throw new BusinessException(ErrorCode.DUPLICATE_RESOURCE,
                     "User dengan email '" + request.email() + "' sudah ada");
         }
+        // Potret DULU — entity dirty-checked; sesudah setter, before == after.
+        Map<String, Object> before = auditSnapshot(user);
         user.setEmail(request.email());
         user.setFullName(request.fullName());
         user.setPhone(request.phone());
@@ -119,6 +127,8 @@ public class UserServiceImpl implements UserService {
         // Ganti role / nonaktif berlaku SEKETIKA di token lama (evict
         // after-commit): filter membaca akses user dari cache ini.
         rolePermissionCache.evictUser(id);
+        auditLogPublisher.publish("users", id, "UPDATE",
+                before, auditSnapshot(user), "Pengguna '" + user.getEmail() + "' diubah");
         return assembler.toResponse(user);
     }
 
@@ -130,9 +140,12 @@ public class UserServiceImpl implements UserService {
                     "Tidak bisa menghapus akun sendiri");
         }
         User user = findUser(id);
+        Map<String, Object> before = auditSnapshot(user);
         // @SQLDelete pada User: delete() = soft delete (set deleted_at).
         userRepository.delete(user);
         rolePermissionCache.evictUser(id);
+        auditLogPublisher.publish("users", id, "DELETE",
+                before, null, "Pengguna '" + user.getEmail() + "' dihapus");
         log.info("User {} dihapus (soft)", user.getEmail());
     }
 
@@ -152,6 +165,14 @@ public class UserServiceImpl implements UserService {
         // memutus akses lama tidak menyelesaikan apa pun.
         webSessionService.deleteAllForUser(id, null);
         refreshTokenStore.revokeAll(id);
+        /*
+         * before/after sengaja KEDUANYA null. Yang berubah adalah satu-satunya field yang
+         * tidak boleh pernah muncul di layar audit, dan sepasang objek kosong berdampingan
+         * di dialog terbaca sebagai "tidak ada yang berubah" — persis kebalikan dari yang
+         * terjadi. Ringkasannyalah yang membawa seluruh kabarnya.
+         */
+        auditLogPublisher.publish("users", id, "UPDATE", null, null,
+                "Password '" + user.getEmail() + "' di-reset; seluruh sesinya diputus");
         log.info("Password user {} di-reset oleh {}", user.getEmail(), selfId);
     }
 
@@ -204,6 +225,30 @@ public class UserServiceImpl implements UserService {
     private User findUser(UUID id) {
         return userRepository.findByIdWithRole(id)
                 .orElseThrow(() -> new ResourceNotFoundException("User " + id + " tidak ditemukan"));
+    }
+
+    /**
+     * Potret pengguna untuk jejak audit (FR-AUDIT-01).
+     *
+     * <p><b>ALLOWLIST, dan itu bukan gaya penulisan melainkan pagar.</b> Yang menerima
+     * potret ini men-serialisasi objek apa pun yang diberikan kepadanya, jadi menyerahkan
+     * entity {@link User} langsung akan menyalin {@code passwordHash} ke
+     * {@code reporting.audit_logs} — tabel yang justru DIPAJANG di layar owner oleh
+     * UC-O-24. Field baru pada {@code User} tidak ikut ke sini dengan sendirinya, dan itu
+     * memang arah kegagalan yang diinginkan: jejak yang kurang satu field bisa diperbaiki,
+     * kredensial yang bocor ke tabel yang bisa dibaca tidak.
+     *
+     * <p>Jangan pernah mengganti method ini dengan refleksi, {@code valueToTree}, atau
+     * salinan seluruh baris.
+     */
+    private Map<String, Object> auditSnapshot(User user) {
+        return AuditSnapshot.of()
+                .put("email", user.getEmail())
+                .put("fullName", user.getFullName())
+                .put("phone", user.getPhone())
+                .put("role", user.getRole() == null ? null : user.getRole().getName())
+                .put("isActive", user.isActive())
+                .build();
     }
 
     private Role findRole(UUID roleId) {

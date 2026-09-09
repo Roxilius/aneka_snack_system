@@ -46,6 +46,57 @@ public record SyncPullResponse(
         List<ProductItem> products,
         List<OutletItem> outletsAssigned,
         List<PriceCodeItem> priceCodeItems,
+        /**
+         * Price code yang menghargai penjualan WALK-IN; {@code null} bila memang tak ada
+         * (26 Agu 2026).
+         *
+         * <p><b>Kenapa ia ikut sebagai field akar dan bukan disimpulkan dari
+         * {@link PriceCodeItem}.</b> Perangkat meresolusi harga SENDIRI saat offline
+         * ({@code createPriceResolver} di {@code @anekasnack/calc}), dan resolver itu bertanya
+         * memakai {@code priceCodeId}. Penanda price code walk-in di server adalah KODE-nya,
+         * dan kode tidak ikut terkirim di sini — jadi tanpa field ini perangkat memegang
+         * harganya tetapi tidak tahu yang mana miliknya, dan penjualan di van jatuh ke harga
+         * dasar tepat ketika sinyalnya hilang.</p>
+         *
+         * <p>Isinya SELALU ikut di {@code priceCodeItems}, bahkan bila tak satu pun outlet
+         * sales ini memakainya — kebalikan dari pagar (a) §15.1, dan itu disengaja: yang
+         * dikirim bukan struktur harga golongan pelanggan yang tak dikunjunginya, melainkan
+         * harga yang memang akan ia pakai sendiri hari itu.</p>
+         *
+         * <p>{@code null} bukan kegagalan: owner boleh menghapus atau menonaktifkan price code
+         * itu, dan perangkat menerjemahkannya sebagai "pakai harga dasar" — jawaban yang sama
+         * dengan yang diberikan server.</p>
+         */
+        UUID walkInPriceCodeId,
+        /**
+         * Seluruh provinsi aktif — bahan isian WAJIB pada form outlet baru (UC-S-05,
+         * ditambahkan 2 Sep 2026).
+         *
+         * <p><b>Kenapa ia ikut muatan sinkron dan bukan endpoint tersendiri.</b>
+         * {@code province_id} NOT NULL di master maupun di cache SQLite, sementara form itu
+         * dipakai justru di daerah tanpa jaringan — kedai yang belum terdaftar ada di sana,
+         * bukan di kota. Daftar yang hanya bisa diambil saat online membuat satu-satunya
+         * isian yang tak bisa ditebak sales menjadi isian yang mengunci seluruh formnya.</p>
+         *
+         * <p>38 baris yang bertambah dalam hitungan dekade: lebih kecil daripada satu foto
+         * bukti, dan tidak berlingkup sales mana pun — jadi ia dikirim UTUH, tanpa paginasi
+         * dan tanpa penyaring.</p>
+         */
+        List<ProvinceItem> provinces,
+        /**
+         * Golongan harga aktif beserta NAMANYA — pilihan opsional pada form outlet baru.
+         *
+         * <p><b>Namanya sengaja bukan {@code priceCodes}.</b> {@link #priceCodeItems} di
+         * atas adalah daftar HARGA yang sudah diratakan per (golongan, produk); yang ini
+         * daftar LABEL untuk dipilih orang. Dua field bernama mirip di satu payload pasti
+         * tertukar suatu hari, dan yang tertukar di sini adalah harga.</p>
+         *
+         * <p><b>Ini bukan pelonggaran izin {@code price_code:read}.</b> Sales tetap tak
+         * boleh memanggil {@code GET /price-codes}; yang berubah hanya muatan sinkron yang
+         * lingkupnya ditetapkan server. Konsekuensinya diterima sadar: sales kini melihat
+         * nama seluruh golongan harga, meski tetap tidak melihat isinya.</p>
+         */
+        List<PriceCodeOption> priceCodeOptions,
         ActiveTripItem activeTrip,
         List<InvoiceItem> outstandingInvoices,
         List<ReceivableItem> receivables,
@@ -101,6 +152,25 @@ public record SyncPullResponse(
             UUID provinceId, String provinceName,
             BigDecimal latitude, BigDecimal longitude, String status,
             UUID priceCodeId, String contactPhone) {
+    }
+
+    /**
+     * Provinsi — id dan nama saja.
+     *
+     * <p>{@code code} tidak ikut: layar mobile memilih provinsi lewat namanya, dan field
+     * yang dikirim tanpa ada yang membacanya hanya memperbesar paket di jaringan lapangan.</p>
+     */
+    public record ProvinceItem(UUID id, String name) {
+    }
+
+    /**
+     * Golongan harga sebagai PILIHAN — id, kode, nama. Tanpa isinya.
+     *
+     * <p>Sales memilih golongan dengan menyebut keduanya ("A — Harga Grosir"), sama seperti
+     * owner di layar web: kode saja terlalu pendek untuk dikenali, nama saja membuat dua
+     * golongan bernama mirip tak terbedakan.</p>
+     */
+    public record PriceCodeOption(UUID id, String code, String name) {
     }
 
     /**
@@ -188,11 +258,12 @@ public record SyncPullResponse(
     }
 
     /**
-     * Slip, balance, & kuitansi trip berjalan — bentuk cache-nya, bukan bentuk dokumennya
-     * di server.
+     * Slip, balance, kuitansi, barang gratis, & tukar barang trip berjalan — bentuk cache-nya,
+     * bukan bentuk dokumennya di server.
      */
     public record VisitDocuments(List<VisitQuotation> quotations, List<VisitBalance> balances,
-                                 List<VisitReceipt> receipts, List<VisitFoc> foc) {
+                                 List<VisitReceipt> receipts, List<VisitFoc> foc,
+                                 List<VisitSwap> swaps) {
     }
 
     /**
@@ -202,6 +273,13 @@ public record SyncPullResponse(
      */
     public record VisitQuotation(
             UUID id, String docNo, UUID activityId, UUID outletId, UUID tripId,
+            /**
+             * Tagihan yang lahir dari slip ini; {@code null} pada konsinyasi yang belum
+             * di-balance (26 Agu 2026). Dipakai pembayaran WALK-IN untuk menemukan tagihan
+             * penjualan ITU — tagihan walk-in ber-{@code outletId} null, jadi tak ada sisi
+             * kedua yang bisa mencocokkannya.
+             */
+            UUID invoiceId,
             String status, boolean isReturned, long subtotal, String notes,
             LocalDateTime createdAt, String createdTz, List<VisitLine> items,
             List<String> photoUrls) {
@@ -240,6 +318,33 @@ public record SyncPullResponse(
             boolean isWalkIn, String reason, long totalValue, String notes,
             LocalDateTime givenAt, String createdTz, List<VisitLine> items,
             List<String> photoUrls) {
+    }
+
+    /**
+     * Tukar barang trip ini (29 Agu 2026) — nol uang, invoice asal tak berubah.
+     *
+     * <p><b>Kenapa ia ikut muatan sinkron</b> padahal tak menggeser satu rupiah pun: alasannya
+     * sama dengan keempat dokumen di atas — riwayat kunjungan di perangkat harus selamat dari
+     * ganti HP. Yang hilang bila ia absen bukan angka melainkan BUKTI: pemilik toko yang
+     * bertanya "yang rusak minggu lalu jadi diganti tidak" hanya bisa dijawab dari perangkat
+     * yang kebetulan mencatatnya, dan fotonya ikut hilang bersamanya.</p>
+     *
+     * <p><b>Tak ada field keadaan.</b> Swap tuntas pada saat ia dibuat, jadi tidak ada "belum
+     * tuntas" yang bisa disaring perangkat.</p>
+     */
+    public record VisitSwap(
+            UUID id, UUID quotationId, String quotationDocNo, UUID activityId, UUID outletId,
+            UUID tripId, String notes, LocalDateTime createdAt, String createdTz,
+            List<VisitSwapLine> items, List<String> photoUrls) {
+    }
+
+    /**
+     * Baris tukar: satu produk, dua arah.
+     *
+     * <p>{@code returnedCondition} adalah kondisi barang yang MASUK van; yang keluar selalu
+     * {@code GOOD}, jadi ia tak perlu field sendiri.</p>
+     */
+    public record VisitSwapLine(UUID productId, int qty, String returnedCondition) {
     }
 
     /** Baris slip. Harga adalah SNAPSHOT saat dokumen terbit, bukan harga hari ini. */

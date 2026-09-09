@@ -19,6 +19,7 @@ function makeRow(over: Partial<OutletRow> = {}): OutletRow {
     longitude: 100.35,
     status: "ACTIVE",
     synced: true,
+    localCreatedAt: null,
     ...over,
   };
 }

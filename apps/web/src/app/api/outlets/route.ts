@@ -7,7 +7,7 @@ import {
   pageOf,
 } from "@/shared/api/response";
 import { insertOutlet, listOutlets, outletCodeTaken } from "@/server/mock-store";
-import { currentUser, isOwner } from "@/app/api/_lib/session";
+import { currentUser } from "@/app/api/_lib/session";
 import { outletFieldsOf, validateOutletBody } from "./_validate";
 import type { Outlet } from "@anekasnack/types";
 
@@ -53,21 +53,15 @@ export async function POST(req: Request) {
   }
 
   /**
-   * Aturan FR-MD-04, meniru `OutletServiceImpl.create`: owner tidak perlu menunggu
-   * persetujuan dirinya sendiri, pendaftaran dari lapangan menunggu. Klien TIDAK
-   * mengirim `status` — kalaupun ia mengirimnya, nilai di bawah yang menang.
+   * Meniru `OutletServiceImpl.create`: outlet selalu lahir ACTIVE, siapa pun pembuatnya
+   * (persetujuan DICABUT 2 Sep 2026). Klien TIDAK mengirim `status` — kalaupun ia
+   * mengirimnya, nilai di bawah yang menang.
    */
-  const owner = isOwner(user);
-  const now = new Date().toISOString();
   const created: Outlet = {
     id: crypto.randomUUID(),
     ...outletFieldsOf(result.body),
-    status: owner ? "ACTIVE" : "PENDING_APPROVAL",
-    createdAt: now,
-    // Owner: approvedAt terisi tapi approvalNotes tetap null — tidak ada catatan
-    // persetujuan pada outlet yang tak pernah melewati antrean.
-    approvedAt: owner ? now : null,
-    approvalNotes: null,
+    status: "ACTIVE",
+    createdAt: new Date().toISOString(),
   };
   return apiCreated(insertOutlet(created), req);
 }
