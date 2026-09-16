@@ -3350,7 +3350,7 @@ dilakukan aktor:
 | `/owner/invoices` | — (daftar penjualan se-perusahaan, TECH_DEBT T-4) | `under-construction` |
 | `/owner/reports` | UC-O-22 ✅, UC-O-26 ✅ | penuh: laporan FOC + form ekspor & riwayat job |
 | `/owner/audit-logs` | UC-O-24 | ✅ |
-| `/owner/settings` | UC-O-25 | `under-construction` |
+| `/owner/settings` | UC-O-25 | ✅ (3 Sep 2026) |
 | `/owner/roles` (+ `[id]`) | UC-O-14 | ✅ (9 Sep 2026, melunasi TECH_DEBT T-8) |
 | `/warehouse/dashboard` | UC-W-01 | ✅ |
 | `/warehouse/production-batches` | UC-W-02 | ✅ |

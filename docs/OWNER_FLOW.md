@@ -59,7 +59,8 @@ Dokumen ini melengkapi [PRD.md](PRD.md), [PDD.md](PDD.md), [DB_SCHEMA.md](DB_SCH
 ### 1.3 Referensi
 
 - [PRD.md](PRD.md) — definisi requirement & user stories Owner (§9.1, §10).
-- [PDD.md](PDD.md) — arsitektur, activity diagram, state diagram, design system.
+- [PDD.md](PDD.md) — arsitektur, state diagram, design system.
+- [activity-diagram.md](activity-diagram.md) — activity diagram per use case (dipindah dari PDD §4, 12 Sep 2026).
 - [DB_SCHEMA.md](DB_SCHEMA.md) — tabel `audit_logs`, `system_settings`, `notifications`, `bulk_imports`.
 - [API_CONTRACT.md](API_CONTRACT.md) — endpoint `/audit-logs/*`, `/system-settings/*`, `/performance/*`, `/notifications/*`, `/reports/*/export`, `/bulk-imports/*`, `/monitoring/trips/{id}`.
 

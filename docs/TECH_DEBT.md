@@ -274,9 +274,9 @@ di `(owner)` − 1 yang memakai `shared/ui/under-construction` = 24, ditambah 10
   bisa dibedakan dari laporan yang dihapus dari rencana. Sengaja TIDAK memakai
   `shared/ui/under-construction` — kalimat bakunya ("tampilannya belum dibuat") kini
   keliru dan akan membuat laporan FOC di atasnya ikut terbaca belum selesai. **Di antara
-  MENU web tidak ada lagi yang backend-nya siap tetapi layarnya belum ada** — satu-satunya
-  pengecualian yang tersisa adalah matriks izin per peran (T-8), yang memang sengaja belum
-  punya menu sendiri.
+  MENU web tidak ada lagi yang backend-nya siap tetapi layarnya belum ada.** Pengecualian
+  terakhirnya — matriks izin per peran (T-8) — DILUNASI 9 Sep 2026: `/owner/roles` kini
+  punya menu sendiri (`Peran & Izin`), jadi kalimat ini tak lagi menyimpan perkecualian.
 - **`/owner/performance` (+ `[userId]`) mendarat 15 Agu 2026** (UC-O-23) bersama
   endpointnya (§14.5–§14.6). Ia layar pertama yang membalas daftar **tanpa metadata
   paginasi** — peringkat yang terpotong halaman bukan peringkat — dan satu-satunya layar

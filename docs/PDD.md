@@ -17,6 +17,9 @@
 | 2.0 | 15 Juli 2026 | Fajri K. M. | Menyesuaikan [PRD.md](PRD.md) v3.0: §2.4 Pola Arsitektur backend **modular monolith** (`-client`/`-impl` + ArchUnit) beserta pemetaan modul & aturan relasi antar modul; §9.6 alur autentikasi web (httpOnly cookie via BFF) vs mobile (Keychain); §2.2 deployment dua service aplikasi |
 | 2.1 | 16 Juli 2026 | Fajri K. M. | Amandemen §9.1/§9.4/§9.6 mengikuti implementasi FR-AUTH: refresh token disimpan **Redis** (bukan tabel `refresh_tokens`); login web `platform=WEB` memakai **opaque session di backend** (cookie sid `asnack_sid`, JWT server-side, transparent refresh) — menggantikan penyimpanan token oleh BFF; endpoint `/auth/refresh` menjadi mobile-only. Lihat [API_CONTRACT.md](API_CONTRACT.md) v2.1 §2 dan [DB_SCHEMA.md](DB_SCHEMA.md) v1.1 §3.1 |
 | 2.2 | 19 Juli 2026 | Fajri K. M. | Penyesuaian dari pendalaman alur bisnis (lihat §7): opname van akhir trip dikerjakan gudang, stok van dikosongkan tiap trip, konsinyasi dan titip barang bisa lintas trip, pembayaran berdiri sendiri, dan urutan kegiatan di outlet diperjelas. Cakupan MVP bertambah (cargo, titip, biaya trip, setoran) dengan tiga fitur baru: permintaan top-up, swap, dan packing list. Selaras dengan PRD, DB_SCHEMA, dan API_CONTRACT. |
+| 2.3 | 12 Sep 2026 | Fajri K. M. | §4 Activity Diagram **dipindah** ke [activity-diagram.md](activity-diagram.md): satu diagram UML (PlantUML, ber-*swimlane*) per use case aktif di [USE_CASE_MODEL.md](USE_CASE_MODEL.md). Tiga diagram lama di §4 dihapus karena sudah menyimpang dari alur yang berlaku. |
+| 2.4 | 12 Sep 2026 | Fajri K. M. | §5 Sequence Diagram **dipindah** ke [diagrams/sequence/](diagrams/sequence/): satu berkas draw.io per use case, gaya BCE dengan nama Controller/Service/Entity dan method sesuai kode. Tiga diagram lama di §5 dihapus. |
+| 2.5 | 12 Sep 2026 | Fajri K. M. | §6.3 Class Diagram Backend **dipindah** ke [diagrams/class/](diagrams/class/): ikhtisar + halaman rinci per modul (57 entity, atribut & tipe dari kode, relasi JPA vs rujukan UUID dibedakan). §6.1/§6.2 (model frontend) tetap. |
 
 ### Daftar Isi
 1. [Pendahuluan](#1-pendahuluan)
@@ -44,7 +47,7 @@ Product Design Document (PDD) ini merupakan dokumen perancangan teknis sistem ya
 PDD mencakup desain:
 - Arsitektur sistem keseluruhan (deployment, layer, pola arsitektur).
 - Use Case Diagram & spesifikasi detail untuk 3 use case kritis.
-- Activity Diagram untuk 3 alur utama (per peran).
+- Activity Diagram — sejak 12 Sep 2026 di berkas tersendiri, [activity-diagram.md](activity-diagram.md) (satu per use case).
 - Sequence Diagram untuk 3 skenario kritis (per peran).
 - Class Diagram domain frontend & backend.
 - State Diagram untuk lifecycle entity penting (Trip, Activity, Quotation, Invoice, Receipt, Outlet, Sync queue).
@@ -505,312 +508,27 @@ graph LR
 
 ## 4. Activity Diagram
 
-### 4.1 Owner — Kelola Outlet & Lihat Dashboard
+Activity diagram **dipindah ke [activity-diagram.md](activity-diagram.md)** (12 Sep 2026): satu
+diagram UML (PlantUML, ber-*swimlane*) untuk setiap use case aktif di
+[USE_CASE_MODEL.md](USE_CASE_MODEL.md), ditambah diagram rangkaian kunjungan outlet.
 
-**Gambar 4.1** Activity Diagram Owner
-
-```mermaid
-flowchart TD
-    Start([Mulai]) --> Login{Login berhasil?}
-    Login -- Tidak --> Error[Tampil error] --> Login
-    Login -- Ya --> Dashboard[Tampil Dashboard Owner]
-    Dashboard --> Choice{Pilih aksi}
-    Choice -- Lihat KPI --> ViewKPI[Total sales, top product, low stock]
-    Choice -- Kelola Outlet --> ListOutlet[Tampil daftar outlet]
-    ListOutlet --> SelectOutlet[Pilih outlet]
-    SelectOutlet --> EditDecision{Ubah / Nonaktifkan?}
-    EditDecision -- Ubah --> PUTOutlet[PUT /outlets id]
-    PUTOutlet --> StatusActive[Outlet status = ACTIVE]
-    EditDecision -- Nonaktifkan --> StatusInactive[Outlet status = INACTIVE]
-    StatusActive --> Dashboard
-    StatusInactive --> Dashboard
-    Choice -- Logout --> Logout[POST /auth/logout] --> End([Selesai])
-    ViewKPI --> Dashboard
-```
-
-### 4.2 Warehouse — Van Loading & Stock Movement
-
-**Gambar 4.2** Activity Diagram Warehouse
-
-```mermaid
-flowchart TD
-    Start([Mulai]) --> Login[Login Warehouse]
-    Login --> Dashboard[Dashboard Warehouse]
-    Dashboard --> Pick{Pilih aksi}
-
-    Pick -- Production Input --> CreateBatch[Input product + qty + batch_code + production_date]
-    CreateBatch --> POSTProd[POST /production-batches]
-    POSTProd --> StockInWarehouse[Stock movement IN ke warehouse]
-    StockInWarehouse --> Dashboard
-
-    Pick -- Van Loading H-1 --> SelectTrip[Pilih trip]
-    SelectTrip --> InputItems[Input items + qty per produk]
-    InputItems --> ConfirmWithSales[Konfirmasi bersama sales]
-    ConfirmWithSales --> POSTLoading[POST /trips id van-loadings]
-    POSTLoading --> MoveOutWarehouse[Stock OUT warehouse]
-    MoveOutWarehouse --> MoveInVan[Stock IN van]
-    MoveInVan --> TripInProgress[Trip status = IN_PROGRESS]
-    TripInProgress --> Dashboard
-
-    Pick -- Cargo Shipment --> CreateCargo[Input expedition + tracking + items + destination]
-    CreateCargo --> POSTCargo[POST /cargo/shipments]
-    POSTCargo --> MoveCargoInTransit[Stock IN CARGO_IN_TRANSIT]
-    MoveCargoInTransit --> Dashboard
-
-    Pick -- Stock Opname --> InputActualQty[Input qty fisik per produk per kondisi]
-    InputActualQty --> POSTOpname[POST /stock/opnames]
-    POSTOpname --> AutoAdjust{Discrepancy != 0?}
-    AutoAdjust -- Ya --> GenAdjustment[Generate stock movement ADJUSTMENT]
-    AutoAdjust -- Tidak --> NoChange[Tidak ada perubahan]
-    GenAdjustment --> Dashboard
-    NoChange --> Dashboard
-
-    Dashboard --> Logout([Logout])
-```
-
-### 4.3 Sales — Trip Lifecycle Lengkap
-
-**Gambar 4.3** Activity Diagram Sales Staff (alur utama trip)
-
-```mermaid
-flowchart TD
-    Start([Mulai Trip]) --> Login[Login Sales di HP]
-    Login --> SyncPull[GET /sync/pull: cache products, outlets, prices, receivables]
-    SyncPull --> TripActive[Trip status IN_PROGRESS]
-    TripActive --> Routine{Pilih aktivitas}
-
-    Routine -- Visit Outlet --> CheckIn[Check-in: GPS lat/lng + foto outlet]
-    CheckIn --> ActivityStarted[Activity STARTED]
-    ActivityStarted --> AtOutlet{Outlet buka?}
-
-    AtOutlet -- Tidak --> Cancel[Cancel activity dengan reason]
-    Cancel --> RollbackData[Server rollback stock return jika ada]
-    RollbackData --> TripActive
-
-    AtOutlet -- Ya --> InOutletAction{Aksi di outlet}
-
-    InOutletAction -- Stock In Slip --> InputItems[Input items + qty]
-    InputItems --> ConfirmInvoice{Confirm with invoice?}
-    ConfirmInvoice -- Ya --> DirectSale[Create Quotation SUCCESS + Invoice]
-    ConfirmInvoice -- Tidak --> Konsinyasi[Create Quotation PENDING]
-    DirectSale --> InOutletAction
-    Konsinyasi --> InOutletAction
-
-    InOutletAction -- Balance Stock --> ReturnItems[Input qty_good/qty_obbf/qty_spoiled]
-    ReturnItems --> CheckLastQuot{Last quotation status?}
-    CheckLastQuot -- PENDING --> AutoInvoice[Auto-create Invoice untuk qty laku]
-    CheckLastQuot -- SUCCESS --> OnlyReturn[Hanya stock return]
-    AutoInvoice --> InOutletAction
-    OnlyReturn --> InOutletAction
-
-    InOutletAction -- Payment --> SelectInvoices[Pilih invoice outstanding]
-    SelectInvoices --> InputAmount[Input cash + transfer + evidence]
-    InputAmount --> CreateReceipt[POST /receipts dengan FIFO allocation]
-    CreateReceipt --> Print[Cetak struk thermal]
-    Print --> CheckoutPage
-
-    InOutletAction -- Walk-in --> WalkInStart[POST /activities kind WALK_IN]
-    WalkInStart --> WalkInSlip[POST /quotations confirmWithInvoice true]
-    WalkInSlip --> InputAmount
-    InputAmount --> Print
-
-    CheckoutPage[Checkout Page: review ringkasan]
-    CheckoutPage --> FocDecision{Beri FOC?}
-    FocDecision -- Tidak --> POSTCheckoutNoFoc[POST /checkout tanpa foc]
-    FocDecision -- Ya --> InputFoc[Input items FOC + reason + foto bukti WAJIB]
-    InputFoc --> POSTCheckoutWithFoc[POST /checkout dengan foc]
-    POSTCheckoutNoFoc --> CompleteActivity[Activity COMPLETED]
-    POSTCheckoutWithFoc --> CompleteActivity
-    CompleteActivity --> TripActive
-
-    InOutletAction -- Selesai tanpa transaksi --> CheckoutPage
-
-    Routine -- Pickup Cargo --> CargoPickupAction[POST /cargo/shipments/id/pickup]
-    CargoPickupAction --> CargoSplit{Van penuh?}
-    CargoSplit -- Penuh --> Titip[Sebagian titip di loket]
-    CargoSplit -- Tidak --> AllInVan[Semua masuk van]
-    Titip --> TripActive
-    AllInVan --> TripActive
-
-    Routine -- Catat Expense --> ExpenseForm[Form: kategori + amount + foto opsional]
-    ExpenseForm --> POSTExpense[POST /expenses]
-    POSTExpense --> TripActive
-
-    Routine -- Tutup Trip --> OpnameVan[Opname akhir van: qty fisik per produk]
-    OpnameVan --> SetorUang[Setor cash ke owner]
-    SetorUang --> POSTClose[POST /trips/id/close]
-    POSTClose --> TripClosed[Trip status CLOSED]
-    TripClosed --> End([Selesai])
-```
+Tiga diagram yang dulu ada di sini (Gambar 4.1–4.3, 27 Mei 2026) sudah dihapus. Diagram itu
+ditulis sebelum alur finalnya ada dan sudah menyimpang dari kode — misalnya outlet tutup
+digambar sebagai *cancel activity*, padahal yang berlaku adalah check-in dengan
+`serviceType = CLOSED` (UC-S-06).
 
 ---
 
 ## 5. Sequence Diagram
 
-### 5.1 Owner Dashboard Load
+Sequence diagram **dipindah ke [diagrams/sequence/](diagrams/sequence/)** (12 Sep 2026): satu berkas
+draw.io per use case aktif di [USE_CASE_MODEL.md](USE_CASE_MODEL.md), bergaya BCE
+(Boundary–Control–Entity) dengan nama Controller, Service, Entity, dan method sesuai kode.
+Cara membacanya ada di [diagrams/sequence/README.md](diagrams/sequence/README.md).
 
-**Gambar 5.1** Sequence Diagram Owner Dashboard Load
-
-```mermaid
-sequenceDiagram
-    actor Owner
-    participant Web as Next.js Web
-    participant API as Spring Boot API
-    participant Auth as JWT Filter
-    participant Svc as Dashboard Service
-    participant DB as PostgreSQL
-
-    Owner->>Web: Buka aplikasi web
-    Web->>Web: Cek access token di localStorage
-    alt Token expired
-        Web->>API: POST /auth/refresh
-        API-->>Web: new accessToken + refreshToken
-    end
-    Web->>API: GET /dashboard/owner?period=month
-    API->>Auth: Validate JWT
-    Auth-->>API: claims.role = OWNER, permission OK
-    API->>Svc: getDashboard(period=month, userId)
-    Svc->>DB: SELECT SUM(total_amount) FROM invoices WHERE issued_at >= start_of_month
-    DB-->>Svc: totalSales
-    Svc->>DB: SELECT product_id, SUM(qty) FROM invoice_items GROUP BY product_id ORDER BY ... LIMIT 5
-    DB-->>Svc: topProducts
-    Svc->>DB: SELECT DATE(issued_at), SUM(total_amount) FROM invoices GROUP BY DATE ORDER BY DATE DESC LIMIT 30
-    DB-->>Svc: salesTrend
-    Svc->>DB: SELECT COUNT(*) FROM stock_balances WHERE qty < products.low_stock_threshold
-    DB-->>Svc: lowStockCount
-    Svc->>DB: SELECT * FROM receivables WHERE status IN ('PENDING','PARTIAL','OVERDUE')
-    DB-->>Svc: receivables
-    Svc-->>API: DashboardDto
-    API-->>Web: ApiResponse with KPI data
-    Web->>Web: Render chart + cards
-    Web-->>Owner: Tampil dashboard
-```
-
-> **Amandemen 16 Jul 2026:** langkah 2–3 diagram di atas (cek token di
-> localStorage + panggil `/auth/refresh` dari web) sudah tidak berlaku.
-> Klien web memakai cookie sid httpOnly; access token expired ditangani
-> **transparent refresh** oleh backend (`SessionResolveFilter`) tanpa
-> intervensi klien — lihat §9.6. Sisa alur (validasi JWT → service → DB)
-> tetap berlaku.
-
-### 5.2 Warehouse Submit Stock Movement (Production Batch)
-
-**Gambar 5.2** Sequence Diagram Production Batch Input
-
-```mermaid
-sequenceDiagram
-    actor WH as Warehouse Staff
-    participant App as Next.js Web
-    participant API as Spring Boot
-    participant Idem as Idempotency Interceptor
-    participant Svc as ProductionService
-    participant DocSvc as DocumentNumberService
-    participant StockSvc as StockMovementService
-    participant DB as PostgreSQL
-
-    WH->>App: Input product, qty, batch_code, production_date
-    App->>App: Generate UUID v4 idempotency_key
-    App->>API: POST /production-batches<br/>Header X-Idempotency-Key
-    API->>Idem: Check idempotency_keys
-    alt Key already exists
-        Idem-->>App: Cached response (200/201)
-    else New key
-        Idem->>Svc: createBatch(payload)
-        Svc->>DB: Validasi product exists, warehouse location valid
-        DB-->>Svc: OK
-        Svc->>DocSvc: next("PB")
-        DocSvc->>DB: SELECT FROM document_sequences WHERE prefix='PB' AND year=2026 FOR UPDATE
-        DB-->>DocSvc: row (last_seq=42)
-        DocSvc->>DB: UPDATE document_sequences SET last_seq=43
-        DocSvc-->>Svc: "PB-0526-000043"
-        Svc->>DB: INSERT INTO production_batches
-        Svc->>StockSvc: move(productId, null, warehouseLocId, qty, GOOD, IN, PRODUCTION, batchId)
-        StockSvc->>DB: INSERT stock_movements
-        StockSvc->>DB: UPSERT stock_balances (qty += :qty)
-        DB-->>StockSvc: OK
-        Svc-->>Idem: ProductionBatchDto with docNo
-        Idem->>DB: INSERT idempotency_keys (key, response_body, expires_at = NOW + 24h)
-        Idem-->>App: ApiResponse 201
-    end
-    App-->>WH: Tampil sukses + docNo
-```
-
-### 5.3 Sales Quotation Offline → Online Sync (paling kritis)
-
-**Gambar 5.3** Sequence Diagram Quotation Offline + Sync dengan Idempotency
-
-```mermaid
-sequenceDiagram
-    actor Sales
-    participant Mob as React Native
-    participant Local as SQLite Lokal<br/>(op-sqlite + Drizzle)
-    participant Net as Connectivity
-    participant Sync as Sync Worker
-    participant API as Spring Boot
-    participant Idem as snack-platform<br/>(Idempotency)
-    participant Svc as snack-sales<br/>(QuotationService)
-    participant DocSvc as snack-platform-client<br/>(DocumentNumberClient)
-    participant Stock as snack-stock-client<br/>(StockClient)
-    participant DB as PostgreSQL
-
-    Sales->>Mob: Stock In Slip menu, input items, confirmWithInvoice=true
-    Mob->>Mob: Generate UUID v4 idempotency_key
-    Mob->>Net: Cek koneksi
-    alt OFFLINE
-        Mob->>Local: INSERT pending_sync (key, type=quotation, payload, status=PENDING)
-        Local-->>Mob: pending_id
-        Mob-->>Sales: Tampil "Tersimpan offline, akan disinkron"
-        Note over Sales,Local: Beberapa jam kemudian...
-        Net->>Sync: Online detected
-        Sync->>Local: SELECT * FROM pending_sync WHERE status='PENDING' ORDER BY created_at ASC
-        Local-->>Sync: List queued items
-        loop Per item
-            Sync->>Local: UPDATE pending_sync SET status='SYNCING'
-            Sync->>API: POST /quotations<br/>Header X-Idempotency-Key
-            API->>Idem: Check key
-            alt Key not exists
-                Idem->>Svc: createQuotation(payload)
-                Svc->>Stock: getBalance(van, product) — via -client
-                alt Stock insufficient
-                    Stock-->>Svc: stok kurang
-                    Svc-->>Idem: 422 STOCK_INSUFFICIENT
-                    Idem->>DB: INSERT idempotency_keys (cached 422)
-                    Idem-->>Sync: 422
-                    Sync->>Local: UPDATE status='FAILED', error_msg
-                    Sync-->>Sales: Notifikasi: sync gagal, perlu manual handle
-                else Stock OK
-                    Svc->>DocSvc: next("SI") — via -client
-                    DocSvc-->>Svc: "SI-0526-000123"
-                    Svc->>DocSvc: next("IN") if confirmWithInvoice
-                    DocSvc-->>Svc: "IN-0526-000123"
-                    Svc->>DB: INSERT quotation + items + invoice + invoice_items
-                    Svc->>Stock: reduceStock(van → outlet) — via -client
-                    Stock->>DB: stock_movements + stock_balances update
-                    Svc-->>Idem: 201 with response body
-                    Idem->>DB: INSERT idempotency_keys (cached 201)
-                    Idem-->>Sync: 201
-                    Sync->>Local: UPDATE status='SYNCED', remote_id, remote_doc_no
-                end
-            else Key exists (retry)
-                Idem-->>Sync: Cached 201 response
-                Sync->>Local: UPDATE status='SYNCED'
-            end
-        end
-        Sync-->>Sales: Notifikasi: X dokumen tersinkron
-    else ONLINE
-        Mob->>API: POST /quotations dengan idempotency key
-        API->>Idem: Check key
-        Idem->>Svc: createQuotation
-        Svc->>DocSvc: next("SI") — via -client
-        DocSvc-->>Svc: docNo
-        Svc->>DB: persist
-        Svc-->>Mob: 201
-        Mob->>Local: INSERT records dengan status='SYNCED' (cache local mirror)
-        Mob-->>Sales: Tampil sukses + docNo
-    end
-```
-
-**Batas modul pada alur ini.** `snack-sales` tidak pernah menyentuh tabel `stock_balances` atau `document_sequences` secara langsung — keduanya milik modul lain dan hanya dapat diakses melalui interface `-client` (§2.4.2). Seluruh rangkaian di atas berjalan dalam **satu transaksi Spring** (`@Transactional`), sehingga panggilan lintas modul tetap atomik: bila `reduceStock` gagal, penyimpanan quotation ikut *rollback*. Inilah keunggulan modular monolith dibanding microservices pada kasus ini — batas domain tetap tegas, tetapi konsistensi transaksional tidak perlu ditebus dengan pola saga/kompensasi.
+Tiga diagram yang dulu ada di sini (5.1 Owner Dashboard Load, 5.2 Warehouse Submit Stock
+Movement, 5.3 Sales Quotation Offline → Online Sync) sudah dihapus: ketiganya ditulis sebelum
+implementasinya ada, dan padanannya kini adalah UC-O-01, UC-W-02/UC-W-03, dan UC-S-03/UC-S-10.
 
 ---
 
@@ -1020,77 +738,11 @@ classDiagram
 
 ### 6.3 Class Diagram Backend (Spring Boot)
 
-**Gambar 6.3** Class Diagram Backend (per modul Sales sebagai contoh)
-
-```mermaid
-classDiagram
-    class QuotationController {
-        +createQuotation(request) ApiResponse~QuotationDto~
-        +list(filter) PageResponse~QuotationDto~
-        +getById(id) ApiResponse~QuotationDto~
-    }
-
-    class QuotationService {
-        -QuotationRepository repo
-        -InvoiceService invoiceSvc
-        -DocumentNumberService docSvc
-        -StockMovementService stockSvc
-        +createQuotation(payload, userId) QuotationDto
-    }
-
-    class InvoiceService {
-        -InvoiceRepository repo
-        -DocumentNumberService docSvc
-        +createFromQuotation(quotation) Invoice
-        +allocatePayment(invoiceIds, amount) List~Allocation~
-    }
-
-    class DocumentNumberService {
-        -DocumentSequenceRepository repo
-        +next(prefix) String
-    }
-
-    class StockMovementService {
-        -StockMovementRepository moveRepo
-        -StockBalanceRepository balRepo
-        +move(productId, from, to, qty, condition, refType, refId)
-    }
-
-    class Quotation {
-        <<entity>>
-        +UUID id
-        +String docNo
-        +UUID outletId
-        +UUID tripId
-        +QuotationStatus status
-        +Boolean isReturned
-        +Long subtotal
-    }
-
-    class QuotationItem {
-        <<entity>>
-        +UUID id
-        +UUID quotationId
-        +UUID productId
-        +Integer qty
-        +Long unitPrice
-    }
-
-    class QuotationRepository {
-        <<interface>>
-        +save(Quotation)
-        +findById(id)
-        +findByOutletIdAndStatus(...)
-    }
-
-    QuotationController --> QuotationService
-    QuotationService --> InvoiceService
-    QuotationService --> DocumentNumberService
-    QuotationService --> StockMovementService
-    QuotationService --> QuotationRepository
-    QuotationRepository --> Quotation
-    Quotation "1" --> "*" QuotationItem
-```
+Class diagram entity backend **dipindah ke [diagrams/class/](diagrams/class/)** (12 Sep 2026): satu
+ikhtisar seluruh modul ditambah satu halaman rinci per modul, berisi 57 entity JPA dengan atribut dan
+tipe persis seperti di kode. Cara membaca dan cara memasukkannya ke Word ada di
+[diagrams/class/README.md](diagrams/class/README.md). §6.1 dan §6.2 di atas tetap di sini — keduanya
+model TypeScript di sisi frontend/mobile, bukan entity backend.
 
 ### 6.4 Pattern yang Diterapkan
 
